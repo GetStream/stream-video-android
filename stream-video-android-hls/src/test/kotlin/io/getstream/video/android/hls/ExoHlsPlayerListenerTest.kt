@@ -69,64 +69,118 @@ internal class ExoHlsPlayerListenerTest {
     }
 
     @Test
-    fun `resuming far behind the live edge jumps to it`() {
-        givenLive(positionMs = 30_000, livePositionMs = 150_000)
+    fun `resuming behind the live edge jumps to it`() {
+        givenLive(positionMs = 140_000, livePositionMs = 150_000)
 
-        listener.onPlaybackStateChanged(Player.STATE_READY)
+        playThenResume()
 
-        verify { player.seekToDefaultPosition() }
+        verify(exactly = 1) { player.seekToDefaultPosition() }
     }
 
     @Test
-    fun `resuming near the live edge stays where it is`() {
-        givenLive(positionMs = 140_000, livePositionMs = 150_000)
+    fun `resuming within the target offset of the live edge stays where it is`() {
+        givenLive(positionMs = 140_000, livePositionMs = 150_000, targetOffsetMs = 12_000)
 
-        listener.onPlaybackStateChanged(Player.STATE_READY)
+        playThenResume()
 
         verify(exactly = 0) { player.seekToDefaultPosition() }
     }
 
     @Test
-    fun `a playlist refresh that moves the live position far ahead jumps to it`() {
+    fun `the first play does not jump`() {
         givenLive(positionMs = 30_000, livePositionMs = 150_000)
 
+        listener.onIsPlayingChanged(true)
         listener.onTimelineChanged(
             player.currentTimeline,
             Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE,
         )
 
-        verify { player.seekToDefaultPosition() }
+        verify(exactly = 0) { player.seekToDefaultPosition() }
     }
 
     @Test
-    fun `only a ready live stream is checked`() {
+    fun `the first playlist refresh after resuming jumps if the live edge moved ahead`() {
+        givenLive(positionMs = 140_000, livePositionMs = 145_000)
+        playThenResume()
+        verify(exactly = 0) { player.seekToDefaultPosition() }
+
+        every { player.currentTimeline } returns liveTimeline(defaultPositionMs = 150_000)
+        listener.onTimelineChanged(
+            player.currentTimeline,
+            Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE,
+        )
+        listener.onTimelineChanged(
+            player.currentTimeline,
+            Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE,
+        )
+
+        verify(exactly = 1) { player.seekToDefaultPosition() }
+    }
+
+    @Test
+    fun `playlist refreshes during steady playback do not jump`() {
         givenLive(positionMs = 30_000, livePositionMs = 150_000)
-        every { player.playbackState } returns Player.STATE_BUFFERING
-        listener.onPlaybackStateChanged(Player.STATE_BUFFERING)
-        every { player.playbackState } returns Player.STATE_READY
-        every { player.isCurrentMediaItemLive } returns false
-        listener.onPlaybackStateChanged(Player.STATE_READY)
+
+        listener.onIsPlayingChanged(true)
+        repeat(3) {
+            listener.onTimelineChanged(
+                player.currentTimeline,
+                Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE,
+            )
+        }
 
         verify(exactly = 0) { player.seekToDefaultPosition() }
     }
 
     @Test
-    fun `the jump threshold is the allowed drift behind the live position`() {
-        assertThat(isFarBehindLiveEdge(positionMs = 35_000, livePositionMs = 50_000)).isFalse()
-        assertThat(isFarBehindLiveEdge(positionMs = 34_000, livePositionMs = 50_000)).isTrue()
-        assertThat(isFarBehindLiveEdge(positionMs = 0, livePositionMs = C.TIME_UNSET)).isFalse()
+    fun `a stream that is not live or not playing is not checked`() {
+        givenLive(positionMs = 30_000, livePositionMs = 150_000)
+        every { player.isCurrentMediaItemLive } returns false
+        playThenResume()
+
+        every { player.isCurrentMediaItemLive } returns true
+        every { player.isPlaying } returns false
+        listener.onTimelineChanged(
+            player.currentTimeline,
+            Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE,
+        )
+
+        verify(exactly = 0) { player.seekToDefaultPosition() }
     }
 
-    private fun givenLive(positionMs: Long, livePositionMs: Long) {
-        every { player.playbackState } returns Player.STATE_READY
+    @Test
+    fun `the jump threshold is the target offset, or 6 seconds without one`() {
+        assertThat(isBehindLiveEdge(44_000, 50_000, targetOffsetMs = C.TIME_UNSET)).isFalse()
+        assertThat(isBehindLiveEdge(43_999, 50_000, targetOffsetMs = C.TIME_UNSET)).isTrue()
+        assertThat(isBehindLiveEdge(38_000, 50_000, targetOffsetMs = 12_000)).isFalse()
+        assertThat(isBehindLiveEdge(37_999, 50_000, targetOffsetMs = 12_000)).isTrue()
+        assertThat(isBehindLiveEdge(0, C.TIME_UNSET, targetOffsetMs = C.TIME_UNSET)).isFalse()
+    }
+
+    private fun playThenResume() {
+        listener.onIsPlayingChanged(true)
+        listener.onIsPlayingChanged(false)
+        listener.onIsPlayingChanged(true)
+    }
+
+    private fun givenLive(
+        positionMs: Long,
+        livePositionMs: Long,
+        targetOffsetMs: Long = C.TIME_UNSET,
+    ) {
+        every { player.isPlaying } returns true
         every { player.isCurrentMediaItemLive } returns true
         every { player.currentPosition } returns positionMs
         every { player.currentMediaItemIndex } returns 0
-        every { player.currentTimeline } returns liveTimeline(livePositionMs)
+        every { player.currentTimeline } returns liveTimeline(livePositionMs, targetOffsetMs)
     }
 
     @OptIn(UnstableApi::class)
-    private fun liveTimeline(defaultPositionMs: Long): Timeline = SinglePeriodTimeline(
+    private fun liveTimeline(
+        defaultPositionMs: Long,
+        targetOffsetMs: Long = C.TIME_UNSET,
+    ): Timeline = SinglePeriodTimeline(
         /* durationUs = */
         200_000_000L,
         /* isSeekable = */
@@ -145,7 +199,12 @@ internal class ExoHlsPlayerListenerTest {
                 window: Timeline.Window,
                 defaultPositionProjectionUs: Long,
             ): Timeline.Window = super.getWindow(windowIndex, window, defaultPositionProjectionUs)
-                .also { it.defaultPositionUs = defaultPositionMs * 1_000 }
+                .also {
+                    it.defaultPositionUs = defaultPositionMs * 1_000
+                    it.liveConfiguration = MediaItem.LiveConfiguration.Builder()
+                        .setTargetOffsetMs(targetOffsetMs)
+                        .build()
+                }
         }
     }
 

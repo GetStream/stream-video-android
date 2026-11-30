@@ -326,10 +326,14 @@ internal fun hlsPlaybackStateOf(
 }
 
 /**
- * Publishes the stream's aspect ratio and keeps playback near the live edge: it rejoins the edge
- * when playback falls behind the live window, and when playback resumes far behind it, for
- * example after a long stall on a playlist that keeps the whole broadcast. Other errors are left
- * to the player's default handling.
+ * Publishes the stream's aspect ratio and keeps playback near the live edge.
+ *
+ * A live stream that stops playing falls behind its edge: a stall, or a pause for audio focus or
+ * unplugged headphones, resumes where it stopped while the broadcast moved on. When playback
+ * resumes, the listener jumps to the live edge if it is behind by more than the stream's target
+ * live offset, see [isBehindLiveEdge]. The first play is not a resume. It also rejoins the edge
+ * when playback falls behind the live window. Other errors are left to the player's default
+ * handling.
  */
 internal class ExoHlsPlayerListener(
     private val player: Player,
@@ -337,33 +341,44 @@ internal class ExoHlsPlayerListener(
 ) : Player.Listener {
 
     private val window = Timeline.Window()
+    private var hasPlayed = false
+
+    /** Set when playback resumes, cleared by the next playlist refresh. */
+    private var resumed = false
 
     override fun onVideoSizeChanged(videoSize: VideoSize) {
         videoAspectRatioOf(videoSize)?.let(onVideoAspectRatio)
     }
 
-    override fun onPlaybackStateChanged(playbackState: Int) {
-        jumpToLiveEdgeIfFarBehind()
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (!isPlaying) return
+        if (hasPlayed) {
+            resumed = true
+            jumpToLiveEdgeIfBehind()
+        }
+        hasPlayed = true
     }
 
-    // The playlist refresh that moves the live position can arrive after playback is ready again.
+    // The playlist refresh that moves the live position can arrive after playback resumed.
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-        jumpToLiveEdgeIfFarBehind()
+        if (!resumed || reason != Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) return
+        resumed = false
+        jumpToLiveEdgeIfBehind()
     }
 
-    private fun jumpToLiveEdgeIfFarBehind() {
-        if (player.playbackState != Player.STATE_READY || !player.isCurrentMediaItemLive) return
+    private fun jumpToLiveEdgeIfBehind() {
+        if (!player.isPlaying || !player.isCurrentMediaItemLive) return
         val timeline = player.currentTimeline
         if (timeline.isEmpty) return
         // Measured against the default position, the live start point, rather than the live
         // offset, which needs program date times that the playlist may not carry.
-        val livePositionMs = timeline.getWindow(
-            player.currentMediaItemIndex,
-            window,
-        ).defaultPositionMs
-        if (isFarBehindLiveEdge(player.currentPosition, livePositionMs)) {
-            player.seekToDefaultPosition()
-        }
+        val liveWindow = timeline.getWindow(player.currentMediaItemIndex, window)
+        val behind = isBehindLiveEdge(
+            positionMs = player.currentPosition,
+            livePositionMs = liveWindow.defaultPositionMs,
+            targetOffsetMs = liveWindow.liveConfiguration?.targetOffsetMs ?: C.TIME_UNSET,
+        )
+        if (behind) player.seekToDefaultPosition()
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -376,13 +391,23 @@ internal class ExoHlsPlayerListener(
 }
 
 /**
- * True when [positionMs] is so far behind [livePositionMs], the window's default position, that
- * playback should jump to the live edge instead of catching up, which the player does by playing
- * only slightly faster.
+ * True when [positionMs] is behind [livePositionMs], the window's default position, by more than
+ * [targetOffsetMs], the stream's target distance from its edge, or [DEFAULT_LIVE_EDGE_TOLERANCE_MS]
+ * without one. Playback is then more than twice the target offset behind the edge, so the normal
+ * offset and small drift, which the player catches up by playing slightly faster, never count.
  */
-internal fun isFarBehindLiveEdge(positionMs: Long, livePositionMs: Long): Boolean {
+internal fun isBehindLiveEdge(
+    positionMs: Long,
+    livePositionMs: Long,
+    targetOffsetMs: Long,
+): Boolean {
     if (livePositionMs == C.TIME_UNSET) return false
-    return livePositionMs - positionMs > MAX_LIVE_POSITION_DRIFT_MS
+    val toleranceMs = if (targetOffsetMs == C.TIME_UNSET) {
+        DEFAULT_LIVE_EDGE_TOLERANCE_MS
+    } else {
+        targetOffsetMs
+    }
+    return livePositionMs - positionMs > toleranceMs
 }
 
 /** How long the player retries before the first frame, before it gives up. */
@@ -404,8 +429,8 @@ internal fun loadErrorCodeName(error: IOException): String {
     return PlaybackException.getErrorCodeName(reason)
 }
 
-/** How far behind the live start point playback may resume before it jumps to the live edge. */
-internal const val MAX_LIVE_POSITION_DRIFT_MS = 15_000L
+/** How far behind the live start point playback may resume when the stream sets no target offset. */
+internal const val DEFAULT_LIVE_EDGE_TOLERANCE_MS = 6_000L
 
 /**
  * Sizes the buffer of [holder] to [videoSize]. ExoPlayer stretches each frame over the buffer, so
