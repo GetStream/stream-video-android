@@ -34,6 +34,7 @@ import io.getstream.video.android.compose.ui.components.video.config.videoRender
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.RealtimeConnection
+import io.getstream.video.android.core.call.hls.HlsPlaybackState
 import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.getstream.video.android.core.model.PlaybackType
 import io.getstream.video.android.core.sorting.bySourcePriority
@@ -148,8 +149,16 @@ public fun LivestreamPlayer(
     )
 
     val livestream by livestreamFlow.collectAsStateWithLifecycle(initialValue = null)
-    // An HLS call has no participants, so the broadcast itself stands in for the host video.
-    val hostVideoAvailable = hlsRenderer != null || livestream?.enabled == true
+    val hlsPlaybackState by call.state.hlsPlaybackState.collectAsStateWithLifecycle()
+    val hlsPlaybackError by call.state.hlsPlaybackError.collectAsStateWithLifecycle()
+    // An HLS call has no participants, so the broadcast itself stands in for the host video
+    // until it ends.
+    val hostVideoAvailable = if (hlsRenderer != null) {
+        hlsPlaybackState != HlsPlaybackState.Ended
+    } else {
+        livestream?.enabled == true
+    }
+    val hlsFailed = hlsRenderer != null && hlsPlaybackError != null
 
     val connection by call.state.connection.collectAsStateWithLifecycle()
     val endedAt by call.state.endedAt.collectAsStateWithLifecycle()
@@ -157,7 +166,7 @@ public fun LivestreamPlayer(
     var hasJoinedSuccessfully by rememberSaveable { mutableStateOf(false) }
     var livestreamState by rememberSaveable { mutableStateOf(LivestreamState.INITIAL) }
 
-    LaunchedEffect(connection, endedAt, backstage) {
+    LaunchedEffect(connection, endedAt, backstage, hlsFailed) {
         if (connection is RealtimeConnection.Connected) hasJoinedSuccessfully = true
         livestreamState = nextLivestreamState(
             current = livestreamState,
@@ -165,6 +174,7 @@ public fun LivestreamPlayer(
             ended = endedAt != null,
             backstage = backstage,
             hasJoined = hasJoinedSuccessfully,
+            hlsFailed = hlsFailed,
         )
     }
 
@@ -195,7 +205,8 @@ public fun LivestreamPlayer(
  * Returns the livestream state for the call's current [connection].
  *
  * An ended call leaves right away, so [ended] and a disconnect can arrive together. A joined
- * viewer then still sees the ended state rather than staying on the live one.
+ * viewer then still sees the ended state rather than staying on the live one. A live call whose
+ * HLS playback failed ([hlsFailed]), and a reconnect that gave up, show the error state.
  */
 internal fun nextLivestreamState(
     current: LivestreamState,
@@ -203,14 +214,18 @@ internal fun nextLivestreamState(
     ended: Boolean,
     backstage: Boolean,
     hasJoined: Boolean,
+    hlsFailed: Boolean = false,
 ): LivestreamState = when (connection) {
     is RealtimeConnection.Connected -> when {
         ended -> LivestreamState.ENDED
         backstage -> LivestreamState.BACKSTAGE
+        hlsFailed -> LivestreamState.ERROR
         else -> LivestreamState.LIVE
     }
 
-    is RealtimeConnection.Failed -> LivestreamState.ERROR
+    is RealtimeConnection.Failed,
+    RealtimeConnection.ReconnectingFailed,
+    -> LivestreamState.ERROR
     is RealtimeConnection.InProgress -> LivestreamState.JOINING
     else -> if (ended && hasJoined) LivestreamState.ENDED else current
 }

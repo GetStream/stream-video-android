@@ -320,6 +320,36 @@ class HlsStatsReporterTest {
     }
 
     @Test
+    fun `stop after a load error before the first frame sends a single ended with the error`() =
+        runTest {
+            reporter
+            emit(Loading)
+            reporter.onLoadError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
+            reporter.stop()
+            advanceUntilIdle()
+
+            val ended = delivery.requests.single()
+            assertThat(ended.type).isEqualTo(HlsStatsReporter.TYPE_ENDED)
+            assertThat(ended.endReason).isEqualTo(HlsStatsReporter.END_REASON_ERROR)
+            assertThat(ended.errorCode).isEqualTo("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
+        }
+
+    @Test
+    fun `a load error the player recovers from ends with reason left`() = runTest {
+        reporter
+        emit(Loading)
+        reporter.onLoadError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
+        emit(Playing)
+        runCurrent()
+        reporter.stop()
+        advanceUntilIdle()
+
+        val ended = delivery.requests.last()
+        assertThat(ended.endReason).isEqualTo(HlsStatsReporter.END_REASON_LEFT)
+        assertThat(ended.errorCode).isNull()
+    }
+
+    @Test
     fun `a second stop sends nothing more`() = runTest {
         reporter
         emit(Playing)

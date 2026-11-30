@@ -94,6 +94,13 @@ public interface HlsPlaybackListener {
      * must not contain the playlist URL.
      */
     public fun onPlaybackError(code: String)
+
+    /**
+     * A playlist or segment load failed and the player retries it, for example while the network
+     * is down. Playback continues once a retry succeeds. [code] names the error as in
+     * [onPlaybackError].
+     */
+    public fun onLoadError(code: String) {}
 }
 
 /**
