@@ -4,6 +4,6 @@ public final class io/getstream/video/android/hls/ExoHlsPlayerFactory : io/getst
 }
 
 public final class io/getstream/video/android/hls/HlsVideoRendererKt {
-	public static final fun HlsVideoRenderer (Lio/getstream/video/android/core/Call;Landroidx/compose/ui/Modifier;ZLandroidx/compose/runtime/Composer;II)V
+	public static final fun HlsVideoRenderer (Lio/getstream/video/android/core/Call;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V
 }
 

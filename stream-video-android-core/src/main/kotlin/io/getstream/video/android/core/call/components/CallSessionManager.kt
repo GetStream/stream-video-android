@@ -76,6 +76,13 @@ internal class CallSessionManager() {
     /** The call's HLS player. Set and cleared together with [playbackSession]. */
     val hlsPlayer = MutableStateFlow<HlsPlayer?>(null)
 
+    /**
+     * Whether [hlsPlayer] plays audio, as last set by `Call.setIncomingAudioEnabled`. Applied to
+     * every player the call installs, so a mute also covers a player created later.
+     */
+    @Volatile
+    var hlsAudioEnabled: Boolean = true
+
     /** Reports [hlsPlayer] playback to `hls_stats`, unless HLS stats are turned off. */
     @Volatile
     var hlsStatsReporter: HlsStatsReporter? = null

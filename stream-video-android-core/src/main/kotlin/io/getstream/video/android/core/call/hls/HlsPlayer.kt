@@ -61,7 +61,10 @@ public interface HlsPlayer {
      */
     public fun detach(surfaceView: SurfaceView)
 
-    /** Mutes the broadcast audio when [enabled] is false. Playback continues either way. */
+    /**
+     * Mutes the broadcast audio when [enabled] is false. Playback continues either way. Called by
+     * the SDK for [Call.setIncomingAudioEnabled], from any thread.
+     */
     public fun setAudioEnabled(enabled: Boolean)
 
     /** Stops playback for good. Called by the SDK when the call is left, from any thread. */

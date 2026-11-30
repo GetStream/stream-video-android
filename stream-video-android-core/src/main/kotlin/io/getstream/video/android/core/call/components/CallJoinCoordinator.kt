@@ -559,7 +559,7 @@ internal class CallJoinCoordinator(
             }
             logger.i { "[joinInternal] Joined with HLS playback (reason=${playback.reason})" }
             sessionManager.playbackSession = session
-            sessionManager.hlsPlayer.value = player
+            installPlayer(player)
             playbackJoinResponse = joinResponse
             val reporter = startHlsStatsReporter(player, joinResponse)
             sessionManager.hlsStatsReporter = reporter
@@ -600,13 +600,23 @@ internal class CallJoinCoordinator(
             sessionManager.hlsStatsReporter?.stop()
             val previous = sessionManager.hlsPlayer.value
             previous?.let { safeCall { it.setPlaybackListener(null) } }
-            sessionManager.hlsPlayer.value = player
+            installPlayer(player)
             val reporter = playbackJoinResponse?.let { startHlsStatsReporter(player, it) }
             sessionManager.hlsStatsReporter = reporter
             observePlayback(player, reporter)
             state._playbackType.value = PlaybackType.Hls(playlistUrl)
             previous?.release()
         }
+    }
+
+    /**
+     * Publishes [player] as the call's player, then applies the call's audio setting to it.
+     * Published first: a concurrent `setIncomingAudioEnabled` then either finds this player or
+     * has already stored the value read here.
+     */
+    private fun installPlayer(player: HlsPlayer) {
+        sessionManager.hlsPlayer.value = player
+        player.setAudioEnabled(sessionManager.hlsAudioEnabled)
     }
 
     /** Stats reporting is best effort: a reporter that fails to start leaves playback running. */
