@@ -115,6 +115,22 @@ class HlsStatsReporterTest {
     }
 
     @Test
+    fun `the first frame is reported once, on the next report`() = runTest {
+        reporter
+        emit(Loading)
+        runCurrent()
+        reporter.onFirstFrameRendered()
+        emit(Playing)
+        reporter.onFirstFrameRendered()
+        advanceTimeBy(INTERVAL_MS * 2 + 1)
+
+        val stats = delivery.requests.filter { it.type == HlsStatsReporter.TYPE_STATS }
+        assertThat(stats[0].events?.map { it.type })
+            .containsExactly(HlsStatsCollector.EVENT_FIRST_FRAME)
+        assertThat(delivery.eventTypes()).containsExactly(HlsStatsCollector.EVENT_FIRST_FRAME)
+    }
+
+    @Test
     fun `sends started without stats`() = runTest {
         reporter
         emit(Loading)

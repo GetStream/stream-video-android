@@ -13607,6 +13607,7 @@ public final class io/getstream/video/android/core/call/connection/StreamPeerCon
 }
 
 public abstract interface class io/getstream/video/android/core/call/hls/HlsPlaybackListener {
+	public fun onFirstFrameRendered ()V
 	public fun onLoadError (Ljava/lang/String;)V
 	public abstract fun onPlaybackError (Ljava/lang/String;)V
 	public abstract fun onPlaybackStateChanged (Lio/getstream/video/android/core/call/hls/HlsPlaybackState;)V

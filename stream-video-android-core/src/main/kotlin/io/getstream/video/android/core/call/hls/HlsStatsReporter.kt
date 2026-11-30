@@ -176,6 +176,12 @@ internal class HlsStatsReporter(
         begin()
     }
 
+    /** The player rendered a first frame to a surface, forwarded by [HlsPlaybackObserver]. */
+    fun onFirstFrameRendered() {
+        collector.onFirstFrame()
+        begin()
+    }
+
     /**
      * Ends the session: stops periodic reports and ignores later player events, then sends
      * `ended`, with stats if playback played. Sends nothing if the player never started loading.

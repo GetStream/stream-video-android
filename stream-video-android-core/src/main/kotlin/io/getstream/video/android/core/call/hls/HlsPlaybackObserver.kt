@@ -60,6 +60,13 @@ internal class HlsPlaybackObserver(
         }
     }
 
+    override fun onFirstFrameRendered() {
+        synchronized(lock) {
+            if (closed) return
+            statsReporter?.onFirstFrameRendered()
+        }
+    }
+
     /** Stops publishing and forwarding, and resets the published state. Safe to call again. */
     fun close() {
         synchronized(lock) {

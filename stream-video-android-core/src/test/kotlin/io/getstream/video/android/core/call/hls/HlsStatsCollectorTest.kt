@@ -68,6 +68,27 @@ class HlsStatsCollectorTest {
     }
 
     @Test
+    fun `only the first rendered frame is recorded, with its time`() {
+        collector.onState(Loading)
+        clock.advance(1_200)
+        collector.onFirstFrame()
+        clock.advance(5_000)
+        collector.onFirstFrame()
+
+        val events = collector.pendingEvents(10)
+        assertThat(events.map { it.type }).containsExactly(HlsStatsCollector.EVENT_FIRST_FRAME)
+        assertThat(events.single().timestamp).isEqualTo(1_700_000_000_000L + 1_200)
+    }
+
+    @Test
+    fun `a first frame after the session finished is not recorded`() {
+        collector.finish()
+        collector.onFirstFrame()
+
+        assertThat(collector.pendingEvents(10)).isEmpty()
+    }
+
+    @Test
     fun `buffering after playing is a stall that ends when playback resumes`() {
         collector.onState(Playing)
         clock.advance(1_000)
