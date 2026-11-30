@@ -101,6 +101,17 @@ class HlsPlaybackObserverTest {
         }
     }
 
+    @Test
+    fun `a load error goes to the stats reporter but is not published`() {
+        val reporter = mockk<HlsStatsReporter>(relaxed = true)
+        val observer = observer(reporter)
+
+        observer.onLoadError(NETWORK_ERROR)
+
+        assertThat(error.value).isNull()
+        verify { reporter.onLoadError(NETWORK_ERROR) }
+    }
+
     private companion object {
         const val NETWORK_ERROR = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"
     }

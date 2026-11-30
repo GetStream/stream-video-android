@@ -319,7 +319,8 @@ public class CallState(
 
     /**
      * Code of the last error that stopped HLS playback, for example
-     * `ERROR_CODE_IO_NETWORK_CONNECTION_FAILED`, or null. Cleared when playback reaches
+     * `ERROR_CODE_IO_BAD_HTTP_STATUS`, or `load_timeout` when playback did not start within a
+     * minute, or null. Cleared when playback reaches
      * [HlsPlaybackState.Playing] again, and null while [playbackType] is not [PlaybackType.Hls].
      * See [hlsPlaybackState] for how to recover.
      *
