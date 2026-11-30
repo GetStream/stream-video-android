@@ -41,6 +41,7 @@ import io.getstream.video.android.core.call.hls.HlsPlaybackState
 import io.getstream.video.android.core.call.hls.HlsPlayer
 import io.getstream.video.android.core.call.hls.HlsPlayerFactory
 import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
+import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,8 +62,9 @@ import kotlin.math.roundToInt
  * ```
  */
 @ExperimentalStreamVideoApi
-public class ExoHlsPlayerFactory : HlsPlayerFactory {
+public class ExoHlsPlayerFactory : HlsPlayerFactory() {
 
+    @InternalStreamVideoApi
     override fun create(context: Context, playlistUrl: String): HlsPlayer =
         ExoHlsPlayer(context.applicationContext, playlistUrl)
 }
