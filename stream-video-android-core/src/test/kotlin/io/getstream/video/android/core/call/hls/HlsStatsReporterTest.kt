@@ -30,6 +30,7 @@ import io.getstream.video.android.core.call.hls.HlsStatsDeliveryResult.Rejected
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -83,18 +84,40 @@ class HlsStatsReporterTest {
     }
 
     @Test
-    fun `sends nothing until playback first plays`() = runTest {
+    fun `sends nothing until the player reports`() = runTest {
         reporter
-        emit(Loading)
         advanceTimeBy(INTERVAL_MS * 3)
 
         assertThat(delivery.requests).isEmpty()
     }
 
     @Test
-    fun `sends started without stats on first play`() = runTest {
+    fun `sends started when the player starts loading, and no stats until it plays`() = runTest {
         reporter
+        emit(Loading)
+        advanceTimeBy(INTERVAL_MS * 3)
+
+        assertThat(delivery.requests.map { it.type }).containsExactly(HlsStatsReporter.TYPE_STARTED)
+    }
+
+    @Test
+    fun `stats begin an interval after playback first plays`() = runTest {
+        reporter
+        emit(Loading)
+        advanceTimeBy(INTERVAL_MS * 2)
         emit(Playing)
+        advanceTimeBy(INTERVAL_MS + 1)
+
+        assertThat(delivery.requests.map { it.type }).containsExactly(
+            HlsStatsReporter.TYPE_STARTED,
+            HlsStatsReporter.TYPE_STATS,
+        ).inOrder()
+    }
+
+    @Test
+    fun `sends started without stats`() = runTest {
+        reporter
+        emit(Loading)
         runCurrent()
 
         val started = delivery.requests.single()
@@ -156,14 +179,23 @@ class HlsStatsReporterTest {
     }
 
     @Test
-    fun `the stream ending before the first frame sends nothing`() = runTest {
-        reporter
-        emit(Loading)
-        emit(Ended)
-        advanceTimeBy(INTERVAL_MS * 3)
+    fun `the stream ending before the first frame sends started and ended without stats`() =
+        runTest {
+            reporter
+            emit(Loading)
+            emit(Ended)
+            advanceTimeBy(INTERVAL_MS * 3)
 
-        assertThat(delivery.requests).isEmpty()
-    }
+            assertThat(delivery.requests.map { it.type }).containsExactly(
+                HlsStatsReporter.TYPE_STARTED,
+                HlsStatsReporter.TYPE_ENDED,
+            ).inOrder()
+            val ended = delivery.requests.last()
+            assertThat(ended.stats).isNull()
+            assertThat(ended.endReason).isEqualTo(HlsStatsReporter.END_REASON_LEFT)
+            assertThat(delivery.eventTypes())
+                .containsExactly(HlsStatsCollector.EVENT_STREAM_ENDED)
+        }
 
     @Test
     fun `delivered events are not sent again`() = runTest {
@@ -282,18 +314,66 @@ class HlsStatsReporterTest {
     }
 
     @Test
-    fun `an error before the first frame sends a single ended with the error`() = runTest {
+    fun `an error before the first frame sends started then ended with the error`() = runTest {
         reporter
         emit(Loading)
         reporter.onPlaybackError("ERROR_CODE_PARSING_MANIFEST_MALFORMED")
         advanceTimeBy(INTERVAL_MS * 3)
 
-        val ended = delivery.requests.single()
-        assertThat(ended.type).isEqualTo(HlsStatsReporter.TYPE_ENDED)
+        assertThat(delivery.requests.map { it.type }).containsExactly(
+            HlsStatsReporter.TYPE_STARTED,
+            HlsStatsReporter.TYPE_ENDED,
+        ).inOrder()
+        val ended = delivery.requests.last()
         assertThat(ended.stats).isNull()
         assertThat(ended.endReason).isEqualTo(HlsStatsReporter.END_REASON_ERROR)
         assertThat(ended.errorCode).isEqualTo("ERROR_CODE_PARSING_MANIFEST_MALFORMED")
-        assertThat(ended.events?.map { it.type }).containsExactly(HlsStatsCollector.EVENT_ERROR)
+        assertThat(delivery.eventTypes()).containsExactly(HlsStatsCollector.EVENT_ERROR)
+    }
+
+    @Test
+    fun `an error as the first player callback still sends started before ended`() = runTest {
+        reporter
+        reporter.onPlaybackError("ERROR_CODE_IO_BAD_HTTP_STATUS")
+        advanceUntilIdle()
+
+        assertThat(delivery.requests.map { it.type }).containsExactly(
+            HlsStatsReporter.TYPE_STARTED,
+            HlsStatsReporter.TYPE_ENDED,
+        ).inOrder()
+    }
+
+    @Test
+    fun `an error while started is in flight sends started once`() = runTest {
+        delivery.delayMs = 500
+        reporter
+        emit(Loading)
+        runCurrent()
+        reporter.onPlaybackError("ERROR_CODE_IO_BAD_HTTP_STATUS")
+        advanceUntilIdle()
+
+        assertThat(delivery.requests.map { it.type }).containsExactly(
+            HlsStatsReporter.TYPE_STARTED,
+            HlsStatsReporter.TYPE_ENDED,
+        ).inOrder()
+    }
+
+    @Test
+    fun `a started that gave up is sent again before ended`() = runTest {
+        reporter
+        delivery.results.addAll(listOf(Failed, Failed, Failed))
+        emit(Loading)
+        advanceUntilIdle()
+        reporter.stop()
+        advanceUntilIdle()
+
+        assertThat(delivery.requests.map { it.type }).containsExactly(
+            HlsStatsReporter.TYPE_STARTED,
+            HlsStatsReporter.TYPE_STARTED,
+            HlsStatsReporter.TYPE_STARTED,
+            HlsStatsReporter.TYPE_STARTED,
+            HlsStatsReporter.TYPE_ENDED,
+        ).inOrder()
     }
 
     @Test
@@ -305,34 +385,52 @@ class HlsStatsReporterTest {
         emit(Playing)
         advanceUntilIdle()
 
-        assertThat(delivery.requests).hasSize(1)
+        assertThat(delivery.requests).hasSize(2)
     }
 
     @Test
-    fun `stop before playback plays sends nothing`() = runTest {
+    fun `stop while loading sends started and ended with reason left`() = runTest {
         reporter
         emit(Loading)
         reporter.stop()
         emit(Playing)
         advanceUntilIdle()
 
+        assertThat(delivery.requests.map { it.type }).containsExactly(
+            HlsStatsReporter.TYPE_STARTED,
+            HlsStatsReporter.TYPE_ENDED,
+        ).inOrder()
+        val ended = delivery.requests.last()
+        assertThat(ended.stats).isNull()
+        assertThat(ended.endReason).isEqualTo(HlsStatsReporter.END_REASON_LEFT)
+    }
+
+    @Test
+    fun `stop before the player reports sends nothing`() = runTest {
+        reporter
+        reporter.stop()
+        emit(Loading)
+        advanceUntilIdle()
+
         assertThat(delivery.requests).isEmpty()
     }
 
     @Test
-    fun `stop after a load error before the first frame sends a single ended with the error`() =
-        runTest {
-            reporter
-            emit(Loading)
-            reporter.onLoadError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
-            reporter.stop()
-            advanceUntilIdle()
+    fun `stop after a load error before the first frame ends with the error`() = runTest {
+        reporter
+        emit(Loading)
+        reporter.onLoadError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
+        reporter.stop()
+        advanceUntilIdle()
 
-            val ended = delivery.requests.single()
-            assertThat(ended.type).isEqualTo(HlsStatsReporter.TYPE_ENDED)
-            assertThat(ended.endReason).isEqualTo(HlsStatsReporter.END_REASON_ERROR)
-            assertThat(ended.errorCode).isEqualTo("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
-        }
+        assertThat(delivery.requests.map { it.type }).containsExactly(
+            HlsStatsReporter.TYPE_STARTED,
+            HlsStatsReporter.TYPE_ENDED,
+        ).inOrder()
+        val ended = delivery.requests.last()
+        assertThat(ended.endReason).isEqualTo(HlsStatsReporter.END_REASON_ERROR)
+        assertThat(ended.errorCode).isEqualTo("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
+    }
 
     @Test
     fun `a load error the player recovers from ends with reason left`() = runTest {
@@ -389,9 +487,13 @@ class HlsStatsReporterTest {
     private class FakeDelivery : HlsStatsDelivery {
         val requests = mutableListOf<ReportHLSStatsRequest>()
         val results = ArrayDeque<HlsStatsDeliveryResult>()
+        var delayMs = 0L
+
+        fun eventTypes(): List<String> = requests.flatMap { it.events.orEmpty() }.map { it.type }
 
         override suspend fun deliver(request: ReportHLSStatsRequest): HlsStatsDeliveryResult {
             requests += request
+            delay(delayMs)
             return results.removeFirstOrNull() ?: Delivered
         }
     }
