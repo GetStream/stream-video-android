@@ -26,6 +26,7 @@ import io.getstream.video.android.core.model.PreferredVideoResolution
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Test
 import stream.video.sfu.models.TrackType
@@ -192,6 +193,29 @@ class CallRendererTest {
 
         verify(exactly = 0) { player.setAudioEnabled(any()) }
         assertThat(sessionManager.hlsAudioEnabled).isTrue()
+    }
+
+    @Test
+    fun `setHlsPlaybackPaused pauses and resumes the hls player`() {
+        val player = mockk<HlsPlayer>(relaxed = true)
+        sessionManager.hlsPlayer.value = player
+
+        renderer().setHlsPlaybackPaused(true)
+        assertThat(sessionManager.hlsPaused).isTrue()
+        renderer().setHlsPlaybackPaused(false)
+
+        verifyOrder {
+            player.setPaused(true)
+            player.setPaused(false)
+        }
+        assertThat(sessionManager.hlsPaused).isFalse()
+    }
+
+    @Test
+    fun `setHlsPlaybackPaused stores the setting before an hls player exists`() {
+        renderer().setHlsPlaybackPaused(true)
+
+        assertThat(sessionManager.hlsPaused).isTrue()
     }
 
     private fun sessionWithAudioTrack(audioTrack: AudioTrack): RtcSession {

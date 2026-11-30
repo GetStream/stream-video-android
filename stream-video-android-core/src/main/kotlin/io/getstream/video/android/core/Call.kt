@@ -1416,6 +1416,27 @@ public class Call(
     fun setIncomingAudioEnabled(enabled: Boolean, sessionIds: List<String>? = null) =
         callRenderer.setIncomingAudioEnabled(enabled, sessionIds)
 
+    /**
+     * Pauses or resumes the call's HLS broadcast while [CallState.playbackType] is
+     * [io.getstream.video.android.core.model.PlaybackType.Hls]. Resuming restarts at the live
+     * edge, which moved on while the broadcast was paused.
+     *
+     * The setting can be made before HLS playback starts, and it also applies to the player that
+     * replaces the current one when the host restarts the broadcast. Leaving the call clears it.
+     * [CallState.hlsPlaybackState] reports [io.getstream.video.android.core.call.hls.HlsPlaybackState.Paused]
+     * while the broadcast is paused. Does nothing to a WebRTC call.
+     *
+     * `LivestreamPlayer` calls this when the viewer taps the broadcast.
+     *
+     * Beta: HLS delivery is enabled per call type by Stream and may change.
+     *
+     * @param paused `true` to pause the broadcast, `false` to resume it.
+     */
+    @ExperimentalStreamVideoApi
+    public fun setHlsPlaybackPaused(
+        paused: Boolean,
+    ): Unit = callRenderer.setHlsPlaybackPaused(paused)
+
     @InternalStreamVideoApi
     public val debug = Debug(this)
 

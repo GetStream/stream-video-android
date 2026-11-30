@@ -189,6 +189,7 @@ internal class CallLifecycleManager(
         // Taken atomically: leave and cleanup() both clear playback and may run concurrently, and
         // only the one that takes the player releases it.
         val player = sessionManager.hlsPlayer.getAndUpdate { null }
+        sessionManager.hlsPaused = false
         state._playbackType.value = PlaybackType.WebRtc
         state._hlsPlaybackState.value = null
         state._hlsPlaybackError.value = null

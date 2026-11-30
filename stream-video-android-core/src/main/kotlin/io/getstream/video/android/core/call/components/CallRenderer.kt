@@ -207,6 +207,11 @@ internal class CallRenderer(
         )
     }
 
+    fun setHlsPlaybackPaused(paused: Boolean) {
+        sessionManager.hlsPaused = paused
+        sessionManager.hlsPlayer.value?.setPaused(paused)
+    }
+
     fun setIncomingAudioEnabled(enabled: Boolean, sessionIds: List<String>? = null) {
         // HLS has no per-participant audio, so only a call-wide change reaches the broadcast.
         if (sessionIds == null) {

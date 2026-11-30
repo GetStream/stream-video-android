@@ -33,15 +33,13 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.viewinterop.AndroidView
 import com.google.common.truth.Truth.assertThat
 import io.getstream.video.android.core.Call
-import io.getstream.video.android.core.call.hls.HlsPlayer
-import io.getstream.video.android.core.internal.InternalStreamVideoApi
+import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Test
@@ -55,7 +53,7 @@ import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
-@OptIn(InternalStreamVideoApi::class)
+@OptIn(ExperimentalStreamVideoApi::class)
 internal class HlsLivestreamRendererTest {
 
     private companion object {
@@ -75,8 +73,12 @@ internal class HlsLivestreamRendererTest {
         recomposerScope.launch { recomposer.runRecomposeAndApplyChanges() }
     }
 
-    private val pauses = mutableListOf<Boolean>()
+    private val paused = mutableListOf<Boolean>()
+    private val callbacks = mutableListOf<Boolean>()
     private val audio = mutableListOf<Boolean>()
+    private val call: Call = mockk {
+        every { setHlsPlaybackPaused(any()) } answers { paused += firstArg<Boolean>() }
+    }
 
     @After
     fun tearDown() {
@@ -86,62 +88,51 @@ internal class HlsLivestreamRendererTest {
     }
 
     @Test
+    fun `showing the broadcast leaves the call's pause setting alone`() {
+        show()
+
+        assertThat(paused).isEmpty()
+    }
+
+    @Test
     fun `tapping the broadcast pauses it and tapping again resumes it`() {
-        val player = FakeHlsPlayer()
-        val view = show(call(MutableStateFlow(player)))
-        assertThat(player.paused).containsExactly(false)
+        val view = show()
 
         view.tap()
-        assertThat(player.paused).containsExactly(false, true).inOrder()
-        assertThat(pauses).containsExactly(true)
+        assertThat(paused).containsExactly(true)
+        assertThat(callbacks).containsExactly(true)
         assertThat(audio).containsExactly(false)
 
         view.tap()
-        assertThat(player.paused).containsExactly(false, true, false).inOrder()
-        assertThat(pauses).containsExactly(true, false).inOrder()
+        assertThat(paused).containsExactly(true, false).inOrder()
+        assertThat(callbacks).containsExactly(true, false).inOrder()
         assertThat(audio).containsExactly(false, true).inOrder()
     }
 
     @Test
-    fun `a replacement player starts paused while the viewer has paused`() {
-        val hlsPlayer = MutableStateFlow<HlsPlayer?>(FakeHlsPlayer())
-        val view = show(call(hlsPlayer))
-        view.tap()
-
-        val replacement = FakeHlsPlayer()
-        hlsPlayer.value = replacement
-        settle()
-
-        assertThat(replacement.paused).containsExactly(true)
-    }
-
-    @Test
     fun `tapping does nothing when pausing is disabled`() {
-        val player = FakeHlsPlayer()
-        val view = show(call(MutableStateFlow(player)), enablePausing = false)
+        val view = show(enablePausing = false)
 
         view.tap()
 
-        assertThat(player.paused).containsExactly(false)
-        assertThat(pauses).isEmpty()
+        assertThat(paused).isEmpty()
+        assertThat(callbacks).isEmpty()
         assertThat(audio).isEmpty()
     }
 
     @Test
     fun `tapping does nothing without a pause callback, like a webrtc livestream`() {
-        val player = FakeHlsPlayer()
-        val view = show(call(MutableStateFlow(player)), onPausedPlayer = null)
+        val view = show(onPausedPlayer = null)
 
         view.tap()
 
-        assertThat(player.paused).containsExactly(false)
+        assertThat(paused).isEmpty()
         assertThat(audio).isEmpty()
     }
 
     private fun show(
-        call: Call,
         enablePausing: Boolean = true,
-        onPausedPlayer: ((Boolean) -> Unit)? = { pauses += it },
+        onPausedPlayer: ((Boolean) -> Unit)? = { callbacks += it },
     ): View {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         activities += controller
@@ -155,6 +146,7 @@ internal class HlsLivestreamRendererTest {
                         onPausedPlayer = onPausedPlayer,
                         onAudioToggle = { audio += it },
                     ) {
+                        // A real surface, as HlsVideoRenderer draws: taps must reach through it.
                         AndroidView(::SurfaceView, Modifier.fillMaxSize())
                     }
                 }
@@ -184,25 +176,6 @@ internal class HlsLivestreamRendererTest {
             looper.idle()
             frameClock.sendFrame(System.nanoTime())
             looper.idleFor(Duration.ofMillis(FRAME_MS))
-        }
-    }
-
-    private fun call(hlsPlayer: MutableStateFlow<HlsPlayer?>): Call = mockk {
-        every { this@mockk.hlsPlayer } returns hlsPlayer
-    }
-
-    private class FakeHlsPlayer : HlsPlayer {
-        override val playlistUrl = "https://example.com/live.m3u8"
-        override val videoAspectRatio = MutableStateFlow<Float?>(null)
-        val paused = mutableListOf<Boolean>()
-
-        override fun attach(surfaceView: SurfaceView) = Unit
-        override fun detach(surfaceView: SurfaceView) = Unit
-        override fun setAudioEnabled(enabled: Boolean) = Unit
-        override fun release() = Unit
-
-        override fun setPaused(paused: Boolean) {
-            this.paused += paused
         }
     }
 }

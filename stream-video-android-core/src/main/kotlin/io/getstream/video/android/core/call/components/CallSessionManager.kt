@@ -83,6 +83,13 @@ internal class CallSessionManager() {
     @Volatile
     var hlsAudioEnabled: Boolean = true
 
+    /**
+     * Whether [hlsPlayer] is paused, as last set by `Call.setHlsPlaybackPaused`. Applied to every
+     * player the call installs, and cleared when the call leaves.
+     */
+    @Volatile
+    var hlsPaused: Boolean = false
+
     /** Reports [hlsPlayer] playback to `hls_stats`, unless HLS stats are turned off. */
     @Volatile
     var hlsStatsReporter: HlsStatsReporter? = null

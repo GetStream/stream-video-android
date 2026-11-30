@@ -68,8 +68,9 @@ import stream.video.sfu.models.ParticipantSource
  * @param hlsContent UI that plays the broadcast when the call joined over HLS, typically
  * `{ call -> HlsVideoRenderer(call) }` from the `stream-video-android-hls` module. It replaces
  * [rendererContent] while the call is live; the audio toggle mutes the broadcast through
- * [Call.setIncomingAudioEnabled]. [enablePausing] and [onPausedPlayer] apply to it as well, and
- * resuming restarts at the live edge. When null, HLS calls render like WebRTC calls.
+ * [Call.setIncomingAudioEnabled]. [enablePausing] and [onPausedPlayer] apply to it as well: a tap
+ * pauses the broadcast through [Call.setHlsPlaybackPaused]. When null, HLS calls render like
+ * WebRTC calls.
  *
  */
 

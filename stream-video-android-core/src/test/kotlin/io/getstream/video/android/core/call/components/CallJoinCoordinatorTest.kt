@@ -1101,6 +1101,26 @@ class CallJoinCoordinatorTest {
         }
 
     @Test
+    fun `a call paused before HLS playback starts every player it installs paused`() =
+        runTest(testDispatcher) {
+            stubHlsPlayback()
+            every { sessionManager.hlsPaused } returns true
+            val restartedPlayer = mockk<HlsPlayer>(relaxed = true)
+            val coordinator = coordinator(
+                createHlsPlayer = { url ->
+                    if (url == RESTARTED_HLS_URL) restartedPlayer else hlsPlayer
+                },
+            )
+
+            coordinator.join()
+            advanceUntilIdle()
+            coordinator.onHlsBroadcastingStarted(RESTARTED_HLS_URL)
+
+            verify { hlsPlayer.setPaused(true) }
+            verify { restartedPlayer.setPaused(true) }
+        }
+
+    @Test
     fun `a broadcast start for the current playlist keeps the player`() = runTest(testDispatcher) {
         stubHlsPlayback()
         var created = 0

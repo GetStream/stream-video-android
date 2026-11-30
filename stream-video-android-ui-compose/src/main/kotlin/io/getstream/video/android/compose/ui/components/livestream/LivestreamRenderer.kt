@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +43,7 @@ import io.getstream.video.android.compose.ui.components.video.config.VideoRender
 import io.getstream.video.android.compose.ui.components.video.config.videoRenderConfig
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.ParticipantState
-import io.getstream.video.android.core.internal.InternalStreamVideoApi
+import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
@@ -95,11 +94,10 @@ internal fun LivestreamRenderer(
 }
 
 /**
- * Shows [content], the call's HLS renderer, and pauses the broadcast on tap like
- * [LivestreamRenderer] pauses a WebRTC livestream. The pause also applies to a player that
- * replaces the current one, for example when the host restarts the broadcast.
+ * Shows [content], the call's HLS renderer, and pauses the broadcast on tap through
+ * [Call.setHlsPlaybackPaused], like [LivestreamRenderer] pauses a WebRTC livestream.
  */
-@OptIn(InternalStreamVideoApi::class)
+@OptIn(ExperimentalStreamVideoApi::class)
 @Composable
 internal fun BoxScope.HlsLivestreamRenderer(
     call: Call,
@@ -109,14 +107,13 @@ internal fun BoxScope.HlsLivestreamRenderer(
     content: @Composable BoxScope.(Call) -> Unit,
 ) {
     var isPaused by rememberSaveable { mutableStateOf(false) }
-    val player by call.hlsPlayer.collectAsStateWithLifecycle()
-    LaunchedEffect(player, isPaused) { player?.setPaused(isPaused) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clickable(enabled = enablePausing && onPausedPlayer != null) {
                 isPaused = !isPaused
+                call.setHlsPlaybackPaused(isPaused)
                 onPausedPlayer?.invoke(isPaused)
                 onAudioToggle(!isPaused)
             },

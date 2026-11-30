@@ -68,9 +68,9 @@ public interface HlsPlayer {
     public fun setAudioEnabled(enabled: Boolean)
 
     /**
-     * Pauses playback when [paused] is true, for example when the viewer taps the livestream.
-     * Resuming restarts at the live edge, which moved on while the player was paused. A pause stays
-     * across [attach], so a recreated renderer does not resume it. Called from any thread.
+     * Pauses playback when [paused] is true. Resuming restarts at the live edge, which moved on
+     * while the player was paused. A pause stays across [attach], so a recreated renderer does not
+     * resume it. Called by the SDK for [Call.setHlsPlaybackPaused], from any thread.
      */
     public fun setPaused(paused: Boolean) {}
 
