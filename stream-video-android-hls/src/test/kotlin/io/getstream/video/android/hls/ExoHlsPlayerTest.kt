@@ -23,6 +23,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import com.google.common.truth.Truth.assertThat
+import io.getstream.video.android.core.call.hls.HlsPlaybackError
 import io.getstream.video.android.core.call.hls.HlsPlaybackListener
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
 import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
@@ -192,7 +193,7 @@ internal class ExoHlsPlayerTest {
                     states += state
                 }
 
-                override fun onPlaybackError(code: String) = Unit
+                override fun onPlaybackError(error: HlsPlaybackError) = Unit
             },
         )
         shadowOf(Looper.getMainLooper()).idle()

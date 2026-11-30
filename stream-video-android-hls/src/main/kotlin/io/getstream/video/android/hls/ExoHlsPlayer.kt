@@ -35,6 +35,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.getstream.video.android.core.StreamVideoBuilder
+import io.getstream.video.android.core.call.hls.HlsPlaybackError
 import io.getstream.video.android.core.call.hls.HlsPlaybackListener
 import io.getstream.video.android.core.call.hls.HlsPlaybackMetrics
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
@@ -223,7 +224,7 @@ internal class ExoHlsPlayer(
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
-                        playbackListener?.onPlaybackError(error.errorCodeName)
+                        playbackListener?.onPlaybackError(hlsPlaybackErrorOf(error))
                     }
 
                     override fun onEvents(player: Player, events: Player.Events) {
@@ -271,6 +272,43 @@ internal class ExoHlsPlayer(
     }
 
     private fun volumeFor(enabled: Boolean): Float = if (enabled) 1f else 0f
+}
+
+/** Maps an ExoPlayer error to the SDK's error, keeping ExoPlayer's name for it as the code. */
+@OptIn(ExperimentalStreamVideoApi::class)
+internal fun hlsPlaybackErrorOf(error: PlaybackException): HlsPlaybackError =
+    HlsPlaybackError(reason = hlsPlaybackErrorReasonOf(error.errorCode), code = error.errorCodeName)
+
+@OptIn(ExperimentalStreamVideoApi::class)
+internal fun hlsPlaybackErrorReasonOf(errorCode: Int): HlsPlaybackError.Reason = when (errorCode) {
+    PlaybackException.ERROR_CODE_TIMEOUT,
+    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    -> HlsPlaybackError.Reason.Network
+
+    PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+    PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+    PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+    PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+    -> HlsPlaybackError.Reason.Source
+
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+    -> HlsPlaybackError.Reason.Decoder
+
+    else -> HlsPlaybackError.Reason.Other
 }
 
 /**

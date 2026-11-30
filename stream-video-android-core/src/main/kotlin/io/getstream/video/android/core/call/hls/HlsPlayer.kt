@@ -90,11 +90,8 @@ public interface HlsPlaybackListener {
     /** The player moved to [state]. Repeating the current state is allowed and ignored. */
     public fun onPlaybackStateChanged(state: HlsPlaybackState)
 
-    /**
-     * Playback failed. [code] names the error, for example `ERROR_CODE_BEHIND_LIVE_WINDOW`, and
-     * must not contain the playlist URL.
-     */
-    public fun onPlaybackError(code: String)
+    /** Playback failed. [HlsPlaybackError.code] must not contain the playlist URL. */
+    public fun onPlaybackError(error: HlsPlaybackError)
 }
 
 /**

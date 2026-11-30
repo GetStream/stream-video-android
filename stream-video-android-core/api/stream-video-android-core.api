@@ -13606,6 +13606,25 @@ public final class io/getstream/video/android/core/call/connection/StreamPeerCon
 	public final fun toggleAudioProcessing ()Z
 }
 
+public final class io/getstream/video/android/core/call/hls/HlsPlaybackError {
+	public fun <init> (Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getReason ()Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/video/android/core/call/hls/HlsPlaybackError$Reason : java/lang/Enum {
+	public static final field Decoder Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public static final field Network Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public static final field Other Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public static final field Source Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public static fun values ()[Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+}
+
 public final class io/getstream/video/android/core/call/hls/HlsPlaybackState : java/lang/Enum {
 	public static final field Buffering Lio/getstream/video/android/core/call/hls/HlsPlaybackState;
 	public static final field Ended Lio/getstream/video/android/core/call/hls/HlsPlaybackState;

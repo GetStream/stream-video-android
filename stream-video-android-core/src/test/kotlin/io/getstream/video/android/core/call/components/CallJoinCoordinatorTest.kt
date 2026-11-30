@@ -40,6 +40,7 @@ import io.getstream.video.android.core.base.DispatcherRule
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.SfuConnectFailureCause
 import io.getstream.video.android.core.call.SfuConnectionResult
+import io.getstream.video.android.core.call.hls.HlsPlaybackError
 import io.getstream.video.android.core.call.hls.HlsPlaybackListener
 import io.getstream.video.android.core.call.hls.HlsPlaybackObserver
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
@@ -87,6 +88,7 @@ class CallJoinCoordinatorTest {
         const val HLS_URL = "https://hls.example.com/playlist.m3u8"
         const val RESTARTED_HLS_URL = "https://hls.example.com/restarted/playlist.m3u8"
         const val HLS_ERROR = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"
+        val HLS_PLAYBACK_ERROR = HlsPlaybackError(HlsPlaybackError.Reason.Network, HLS_ERROR)
     }
 
     @get:Rule
@@ -118,7 +120,7 @@ class CallJoinCoordinatorTest {
     private lateinit var callSessionFlow: MutableStateFlow<CallSessionResponse?>
     private var heldPlaybackEndedJob: Job? = null
     private lateinit var hlsPlaybackStateFlow: MutableStateFlow<HlsPlaybackState?>
-    private lateinit var hlsPlaybackErrorFlow: MutableStateFlow<String?>
+    private lateinit var hlsPlaybackErrorFlow: MutableStateFlow<HlsPlaybackError?>
     private var heldPlaybackObserver: HlsPlaybackObserver? = null
     private var playerListener: HlsPlaybackListener? = null
 
@@ -963,10 +965,10 @@ class CallJoinCoordinatorTest {
         verify { sessionManager.hlsStatsReporter = reporter }
 
         playerListener!!.onPlaybackStateChanged(HlsPlaybackState.Playing)
-        playerListener!!.onPlaybackError(HLS_ERROR)
+        playerListener!!.onPlaybackError(HLS_PLAYBACK_ERROR)
 
         assertThat(hlsPlaybackStateFlow.value).isEqualTo(HlsPlaybackState.Playing)
-        assertThat(hlsPlaybackErrorFlow.value).isEqualTo(HLS_ERROR)
+        assertThat(hlsPlaybackErrorFlow.value).isEqualTo(HLS_PLAYBACK_ERROR)
         verify { reporter.onPlaybackStateChanged(HlsPlaybackState.Playing) }
         verify { reporter.onPlaybackError(HLS_ERROR) }
     }
@@ -985,8 +987,8 @@ class CallJoinCoordinatorTest {
         playerListener!!.onPlaybackStateChanged(HlsPlaybackState.Playing)
         assertThat(hlsPlaybackStateFlow.value).isEqualTo(HlsPlaybackState.Playing)
 
-        playerListener!!.onPlaybackError(HLS_ERROR)
-        assertThat(hlsPlaybackErrorFlow.value).isEqualTo(HLS_ERROR)
+        playerListener!!.onPlaybackError(HLS_PLAYBACK_ERROR)
+        assertThat(hlsPlaybackErrorFlow.value).isEqualTo(HLS_PLAYBACK_ERROR)
 
         playerListener!!.onPlaybackStateChanged(HlsPlaybackState.Playing)
         assertThat(hlsPlaybackErrorFlow.value).isNull()
@@ -1020,7 +1022,7 @@ class CallJoinCoordinatorTest {
         advanceUntilIdle()
         val listener = playerListener!!
         listener.onPlaybackStateChanged(HlsPlaybackState.Ended)
-        listener.onPlaybackError(HLS_ERROR)
+        listener.onPlaybackError(HLS_PLAYBACK_ERROR)
 
         lifecycle.leave("user")
         advanceUntilIdle()
@@ -1032,7 +1034,7 @@ class CallJoinCoordinatorTest {
 
         // A callback already posted to the main thread before the listener was cleared.
         listener.onPlaybackStateChanged(HlsPlaybackState.Playing)
-        listener.onPlaybackError(HLS_ERROR)
+        listener.onPlaybackError(HLS_PLAYBACK_ERROR)
 
         assertThat(hlsPlaybackStateFlow.value).isNull()
         assertThat(hlsPlaybackErrorFlow.value).isNull()
