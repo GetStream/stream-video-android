@@ -39,5 +39,14 @@ public sealed interface PlaybackType {
      * The call stays on HLS until it is left. If the host stops the HLS broadcast, or the viewer
      * is granted permission to publish, the call is not moved to WebRTC: leave and join again.
      */
-    public data class Hls(val playlistUrl: String) : PlaybackType
+    public class Hls(public val playlistUrl: String) : PlaybackType {
+
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is Hls && playlistUrl == other.playlistUrl)
+
+        override fun hashCode(): Int = playlistUrl.hashCode()
+
+        /** Leaves out [playlistUrl], which can carry access credentials, so this is safe to log. */
+        override fun toString(): String = "Hls"
+    }
 }
