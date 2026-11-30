@@ -25,8 +25,10 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +44,7 @@ import io.getstream.video.android.compose.ui.components.video.config.VideoRender
 import io.getstream.video.android.compose.ui.components.video.config.videoRenderConfig
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.ParticipantState
+import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
@@ -87,19 +90,57 @@ internal fun LivestreamRenderer(
             },
         )
 
-        AnimatedVisibility(
-            visible = isPaused,
-            enter = scaleIn(spring(Spring.DampingRatioMediumBouncy), initialScale = 1.5f),
-            exit = scaleOut(tween(150)),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            Image(
-                modifier = Modifier.alpha(0.75f),
-                painter = painterResource(
-                    id = io.getstream.video.android.ui.common.R.drawable.stream_video_ic_play,
-                ),
-                contentDescription = null,
-            )
-        }
+        PausedIndicator(visible = isPaused)
+    }
+}
+
+/**
+ * Shows [content], the call's HLS renderer, and pauses the broadcast on tap like
+ * [LivestreamRenderer] pauses a WebRTC livestream. The pause also applies to a player that
+ * replaces the current one, for example when the host restarts the broadcast.
+ */
+@OptIn(InternalStreamVideoApi::class)
+@Composable
+internal fun BoxScope.HlsLivestreamRenderer(
+    call: Call,
+    enablePausing: Boolean,
+    onPausedPlayer: ((isPaused: Boolean) -> Unit)?,
+    onAudioToggle: (Boolean) -> Unit,
+    content: @Composable BoxScope.(Call) -> Unit,
+) {
+    var isPaused by rememberSaveable { mutableStateOf(false) }
+    val player by call.hlsPlayer.collectAsStateWithLifecycle()
+    LaunchedEffect(player, isPaused) { player?.setPaused(isPaused) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(enabled = enablePausing && onPausedPlayer != null) {
+                isPaused = !isPaused
+                onPausedPlayer?.invoke(isPaused)
+                onAudioToggle(!isPaused)
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        content(call)
+        PausedIndicator(visible = isPaused)
+    }
+}
+
+@Composable
+private fun BoxScope.PausedIndicator(visible: Boolean) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = scaleIn(spring(Spring.DampingRatioMediumBouncy), initialScale = 1.5f),
+        exit = scaleOut(tween(150)),
+        modifier = Modifier.align(Alignment.Center),
+    ) {
+        Image(
+            modifier = Modifier.alpha(0.75f),
+            painter = painterResource(
+                id = io.getstream.video.android.ui.common.R.drawable.stream_video_ic_play,
+            ),
+            contentDescription = null,
+        )
     }
 }
