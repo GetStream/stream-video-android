@@ -89,5 +89,22 @@ internal class LivestreamStateTest {
 
         assertThat(on(RealtimeConnection.InProgress)).isEqualTo(LivestreamState.JOINING)
         assertThat(on(RealtimeConnection.Failed("boom"))).isEqualTo(LivestreamState.ERROR)
+        assertThat(on(RealtimeConnection.ReconnectingFailed)).isEqualTo(LivestreamState.ERROR)
+    }
+
+    @Test
+    fun `failed HLS playback on a live call shows the error state`() {
+        fun connected(ended: Boolean, backstage: Boolean) = nextLivestreamState(
+            current = LivestreamState.LIVE,
+            connection = RealtimeConnection.Connected,
+            ended = ended,
+            backstage = backstage,
+            hasJoined = true,
+            hlsFailed = true,
+        )
+
+        assertThat(connected(ended = false, backstage = false)).isEqualTo(LivestreamState.ERROR)
+        assertThat(connected(ended = false, backstage = true)).isEqualTo(LivestreamState.BACKSTAGE)
+        assertThat(connected(ended = true, backstage = false)).isEqualTo(LivestreamState.ENDED)
     }
 }

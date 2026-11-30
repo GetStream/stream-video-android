@@ -31,9 +31,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import io.getstream.video.android.core.StreamVideoBuilder
 import io.getstream.video.android.core.call.hls.HlsPlaybackListener
 import io.getstream.video.android.core.call.hls.HlsPlaybackMetrics
@@ -44,6 +47,7 @@ import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.IOException
 import kotlin.math.roundToInt
 
 /**
@@ -70,6 +74,10 @@ public class ExoHlsPlayerFactory : HlsPlayerFactory {
 /**
  * [HlsPlayer] backed by ExoPlayer. ExoPlayer is bound to the thread that builds it, so it is built
  * on the main thread at the first [attach] rather than when the call joins.
+ *
+ * Failed loads are retried, see [HlsLoadErrorHandlingPolicy]. Before the first frame that has a
+ * limit: playback that has not started [FIRST_FRAME_TIMEOUT_MS] after the player was built stops
+ * with the error [ERROR_LOAD_TIMEOUT].
  */
 @OptIn(ExperimentalStreamVideoApi::class)
 internal class ExoHlsPlayer(
@@ -92,6 +100,7 @@ internal class ExoHlsPlayer(
     private var hasPlayed = false
     private var seeking = false
     private var droppedFrames = 0
+    private val firstFrameTimeout = Runnable(::onFirstFrameTimeout)
 
     internal val exoPlayer: ExoPlayer? get() = player
     internal val attachedSurface: SurfaceView? get() = surface
@@ -158,6 +167,7 @@ internal class ExoHlsPlayer(
     private fun releaseOnMain() {
         if (released) return
         released = true
+        mainHandler.removeCallbacks(firstFrameTimeout)
         surface = null
         playbackListener = null
         player?.release()
@@ -175,6 +185,7 @@ internal class ExoHlsPlayer(
         if (state == HlsPlaybackState.Playing) {
             hasPlayed = true
             seeking = false
+            mainHandler.removeCallbacks(firstFrameTimeout)
         }
         if (state == reportedState) return
         reportedState = state
@@ -245,6 +256,16 @@ internal class ExoHlsPlayer(
                     ) {
                         this@ExoHlsPlayer.droppedFrames += droppedFrames
                     }
+
+                    override fun onLoadError(
+                        eventTime: AnalyticsListener.EventTime,
+                        loadEventInfo: LoadEventInfo,
+                        mediaLoadData: MediaLoadData,
+                        error: IOException,
+                        wasCanceled: Boolean,
+                    ) {
+                        if (!wasCanceled) playbackListener?.onLoadError(loadErrorCodeName(error))
+                    }
                 },
             )
             player.volume = volumeFor(audioEnabled)
@@ -256,11 +277,19 @@ internal class ExoHlsPlayer(
                     .build(),
             )
             player.prepare()
+            mainHandler.postDelayed(firstFrameTimeout, FIRST_FRAME_TIMEOUT_MS)
         } catch (error: Throwable) {
             player.release()
             throw error
         }
         return player
+    }
+
+    private fun onFirstFrameTimeout() {
+        val player = player ?: return
+        if (released || hasPlayed) return
+        player.stop()
+        playbackListener?.onPlaybackError(ERROR_LOAD_TIMEOUT)
     }
 
     private fun fitSurfaceToVideo() {
@@ -354,6 +383,25 @@ internal class ExoHlsPlayerListener(
 internal fun isFarBehindLiveEdge(positionMs: Long, livePositionMs: Long): Boolean {
     if (livePositionMs == C.TIME_UNSET) return false
     return livePositionMs - positionMs > MAX_LIVE_POSITION_DRIFT_MS
+}
+
+/** How long the player retries before the first frame, before it gives up. */
+internal const val FIRST_FRAME_TIMEOUT_MS = 60_000L
+
+/** Error reported when playback has not started within [FIRST_FRAME_TIMEOUT_MS]. */
+internal const val ERROR_LOAD_TIMEOUT = "load_timeout"
+
+/**
+ * Names a load error like a playback error, for example `ERROR_CODE_IO_NETWORK_CONNECTION_FAILED`.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun loadErrorCodeName(error: IOException): String {
+    val reason = generateSequence<Throwable>(error, Throwable::cause)
+        .filterIsInstance<DataSourceException>()
+        .firstOrNull()
+        ?.reason
+        ?: PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+    return PlaybackException.getErrorCodeName(reason)
 }
 
 /** How far behind the live start point playback may resume before it jumps to the live edge. */

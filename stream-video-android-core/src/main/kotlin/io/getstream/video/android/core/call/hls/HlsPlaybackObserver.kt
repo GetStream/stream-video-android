@@ -53,6 +53,13 @@ internal class HlsPlaybackObserver(
         }
     }
 
+    override fun onLoadError(code: String) {
+        synchronized(lock) {
+            if (closed) return
+            statsReporter?.onLoadError(code)
+        }
+    }
+
     /** Stops publishing and forwarding, and resets the published state. Safe to call again. */
     fun close() {
         synchronized(lock) {
