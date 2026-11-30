@@ -32,6 +32,10 @@ android {
     }
 }
 
+apiValidation {
+    nonPublicMarkers.add("io.getstream.video.android.core.internal.InternalStreamVideoApi")
+}
+
 baselineProfile {
     baselineProfileOutputDir = "."
     filter {

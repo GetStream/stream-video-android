@@ -38,12 +38,14 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import io.getstream.video.android.core.StreamVideoBuilder
+import io.getstream.video.android.core.call.hls.HlsPlaybackError
 import io.getstream.video.android.core.call.hls.HlsPlaybackListener
 import io.getstream.video.android.core.call.hls.HlsPlaybackMetrics
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
 import io.getstream.video.android.core.call.hls.HlsPlayer
 import io.getstream.video.android.core.call.hls.HlsPlayerFactory
 import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
+import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,8 +67,9 @@ import kotlin.math.roundToInt
  * ```
  */
 @ExperimentalStreamVideoApi
-public class ExoHlsPlayerFactory : HlsPlayerFactory {
+public class ExoHlsPlayerFactory : HlsPlayerFactory() {
 
+    @InternalStreamVideoApi
     override fun create(context: Context, playlistUrl: String): HlsPlayer =
         ExoHlsPlayer(context.applicationContext, playlistUrl)
 }
@@ -232,7 +235,7 @@ internal class ExoHlsPlayer(
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
-                        playbackListener?.onPlaybackError(error.errorCodeName)
+                        playbackListener?.onPlaybackError(hlsPlaybackErrorOf(error))
                     }
 
                     override fun onEvents(player: Player, events: Player.Events) {
@@ -289,7 +292,10 @@ internal class ExoHlsPlayer(
         val player = player ?: return
         if (released || hasPlayed) return
         player.stop()
-        playbackListener?.onPlaybackError(ERROR_LOAD_TIMEOUT)
+        // Loads that fail for good stop playback before this, so a retried or hung load got here.
+        playbackListener?.onPlaybackError(
+            HlsPlaybackError(reason = HlsPlaybackError.Reason.Network, code = ERROR_LOAD_TIMEOUT),
+        )
     }
 
     private fun fitSurfaceToVideo() {
@@ -298,6 +304,43 @@ internal class ExoHlsPlayer(
     }
 
     private fun volumeFor(enabled: Boolean): Float = if (enabled) 1f else 0f
+}
+
+/** Maps an ExoPlayer error to the SDK's error, keeping ExoPlayer's name for it as the code. */
+@OptIn(ExperimentalStreamVideoApi::class)
+internal fun hlsPlaybackErrorOf(error: PlaybackException): HlsPlaybackError =
+    HlsPlaybackError(reason = hlsPlaybackErrorReasonOf(error.errorCode), code = error.errorCodeName)
+
+@OptIn(ExperimentalStreamVideoApi::class)
+internal fun hlsPlaybackErrorReasonOf(errorCode: Int): HlsPlaybackError.Reason = when (errorCode) {
+    PlaybackException.ERROR_CODE_TIMEOUT,
+    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    -> HlsPlaybackError.Reason.Network
+
+    PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+    PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+    PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+    PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+    -> HlsPlaybackError.Reason.Source
+
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+    -> HlsPlaybackError.Reason.Decoder
+
+    else -> HlsPlaybackError.Reason.Other
 }
 
 /**
