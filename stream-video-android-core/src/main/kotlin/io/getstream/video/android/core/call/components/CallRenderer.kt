@@ -208,6 +208,12 @@ internal class CallRenderer(
     }
 
     fun setIncomingAudioEnabled(enabled: Boolean, sessionIds: List<String>? = null) {
+        // HLS has no per-participant audio, so only a call-wide change reaches the broadcast.
+        if (sessionIds == null) {
+            sessionManager.hlsAudioEnabled = enabled
+            sessionManager.hlsPlayer.value?.setAudioEnabled(enabled)
+        }
+
         val participantTrackMap = sessionManager.session.value?.subscriber?.value?.tracks ?: return
 
         val targetTracks = when {
