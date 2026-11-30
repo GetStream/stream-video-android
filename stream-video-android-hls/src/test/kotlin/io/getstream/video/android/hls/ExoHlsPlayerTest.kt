@@ -20,8 +20,10 @@ import android.os.Looper
 import android.view.SurfaceView
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DataSourceException
 import com.google.common.truth.Truth.assertThat
 import io.getstream.video.android.core.call.hls.HlsPlaybackError
 import io.getstream.video.android.core.call.hls.HlsPlaybackListener
@@ -34,6 +36,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.IOException
+import java.time.Duration
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
@@ -236,6 +240,39 @@ internal class ExoHlsPlayerTest {
         assertThat(state(Player.STATE_ENDED, playWhenReady = true, isPlaying = false))
             .isEqualTo(HlsPlaybackState.Ended)
         assertThat(state(Player.STATE_IDLE, playWhenReady = true, isPlaying = false)).isNull()
+    }
+
+    @Test
+    fun `playback that never starts stops with a load timeout`() {
+        val errors = mutableListOf<HlsPlaybackError>()
+        player.setPlaybackListener(
+            object : HlsPlaybackListener {
+                override fun onPlaybackStateChanged(state: HlsPlaybackState) = Unit
+
+                override fun onPlaybackError(error: HlsPlaybackError) {
+                    errors += error
+                }
+            },
+        )
+        player.attach(SurfaceView(application))
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(FIRST_FRAME_TIMEOUT_MS))
+
+        assertThat(errors).containsExactly(
+            HlsPlaybackError(reason = HlsPlaybackError.Reason.Network, code = ERROR_LOAD_TIMEOUT),
+        )
+        assertThat(player.exoPlayer!!.playbackState).isEqualTo(Player.STATE_IDLE)
+    }
+
+    @Test
+    fun `a load error is named after its data source reason`() {
+        val connectionFailed = IOException(
+            DataSourceException(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED),
+        )
+
+        assertThat(loadErrorCodeName(connectionFailed))
+            .isEqualTo("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
+        assertThat(loadErrorCodeName(IOException())).isEqualTo("ERROR_CODE_IO_UNSPECIFIED")
     }
 
     @Test

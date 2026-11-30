@@ -109,4 +109,15 @@ class HlsPlaybackObserverTest {
             reporter.onPlaybackError(NETWORK_ERROR.code)
         }
     }
+
+    @Test
+    fun `a load error goes to the stats reporter but is not published`() {
+        val reporter = mockk<HlsStatsReporter>(relaxed = true)
+        val observer = observer(reporter)
+
+        observer.onLoadError(NETWORK_ERROR.code)
+
+        assertThat(error.value).isNull()
+        verify { reporter.onLoadError(NETWORK_ERROR.code) }
+    }
 }

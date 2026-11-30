@@ -319,7 +319,8 @@ public class CallState(
     internal val _hlsPlaybackError = MutableStateFlow<HlsPlaybackError?>(null)
 
     /**
-     * The last error that stopped HLS playback, or null. Cleared when playback reaches
+     * The last error that stopped HLS playback, or null. Playback that did not start within a
+     * minute stops with [HlsPlaybackError.Reason.Network]. Cleared when playback reaches
      * [HlsPlaybackState.Playing] again, and null while [playbackType] is not [PlaybackType.Hls].
      * See [hlsPlaybackState] for how to recover.
      *

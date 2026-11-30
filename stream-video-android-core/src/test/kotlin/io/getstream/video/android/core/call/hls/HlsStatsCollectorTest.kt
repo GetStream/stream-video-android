@@ -234,6 +234,40 @@ class HlsStatsCollectorTest {
     }
 
     @Test
+    fun `a load error before the first frame ends the session with an error`() {
+        collector.onState(Loading)
+        collector.onLoadError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
+
+        assertThat(collector.errorCode).isEqualTo("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
+        assertThat(collector.pendingEvents(10).map { it.type })
+            .containsExactly(HlsStatsCollector.EVENT_ERROR)
+    }
+
+    @Test
+    fun `a load error after the first frame is recorded but does not end with an error`() {
+        collector.onState(Playing)
+        clock.advance(1_000)
+        collector.onState(Buffering)
+        collector.onLoadError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
+        clock.advance(1_000)
+
+        assertThat(collector.errorCode).isNull()
+        assertThat(collector.stats(null).stallCount).isEqualTo(1)
+        assertThat(collector.pendingEvents(10).map { it.type })
+            .containsExactly(HlsStatsCollector.EVENT_STALL_START, HlsStatsCollector.EVENT_ERROR)
+            .inOrder()
+    }
+
+    @Test
+    fun `playing again clears the error the session would end with`() {
+        collector.onState(Loading)
+        collector.onLoadError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
+        collector.onState(Playing)
+
+        assertThat(collector.errorCode).isNull()
+    }
+
+    @Test
     fun `acknowledged events are dropped and newer events stay`() {
         collector.onError("a")
         val sent = collector.pendingEvents(10)

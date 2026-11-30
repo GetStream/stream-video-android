@@ -95,6 +95,14 @@ public interface HlsPlaybackListener {
 
     /** Playback failed. [HlsPlaybackError.code] must not contain the playlist URL. */
     public fun onPlaybackError(error: HlsPlaybackError)
+
+    /**
+     * A playlist or segment load failed and the player retries it, for example while the network
+     * is down. Playback continues once a retry succeeds. [code] names the error like
+     * [HlsPlaybackError.code], for example `ERROR_CODE_IO_NETWORK_CONNECTION_FAILED`, and must not
+     * contain the playlist URL.
+     */
+    public fun onLoadError(code: String) {}
 }
 
 /**
