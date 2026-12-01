@@ -31,6 +31,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -103,6 +104,8 @@ internal class ExoHlsPlayer(
     private var hasPlayed = false
     private var seeking = false
     private var droppedFrames = 0
+    private val segmentBitrate = SegmentBitrateMeter()
+    private val timelineWindow = Timeline.Window()
     private val firstFrameTimeout = Runnable(::onFirstFrameTimeout)
 
     internal val exoPlayer: ExoPlayer? get() = player
@@ -148,11 +151,13 @@ internal class ExoHlsPlayer(
     override fun readPlaybackMetrics(): HlsPlaybackMetrics? {
         val player = player ?: return null
         val format = player.videoFormat
-        val liveOffsetMs = player.currentLiveOffset
         return HlsPlaybackMetrics(
-            bitrateKbps = format?.bitrate?.takeIf { it != Format.NO_VALUE }?.div(1000) ?: 0,
+            bitrateKbps = segmentBitrate.bitrateKbps(),
             bufferLengthMs = player.totalBufferedDuration,
-            liveLatencyMs = if (liveOffsetMs == C.TIME_UNSET) 0 else liveOffsetMs,
+            liveLatencyMs = liveLatencyMs(
+                programDateOffsetMs = player.currentLiveOffset,
+                playlistEdgeLatencyMs = playlistEdgeLatencyMs(player),
+            ),
             droppedFrames = droppedFrames,
             width = format?.width?.takeIf { it != Format.NO_VALUE } ?: player.videoSize.width,
             height = format?.height?.takeIf { it != Format.NO_VALUE } ?: player.videoSize.height,
@@ -260,6 +265,24 @@ internal class ExoHlsPlayer(
                         this@ExoHlsPlayer.droppedFrames += droppedFrames
                     }
 
+                    override fun onLoadCompleted(
+                        eventTime: AnalyticsListener.EventTime,
+                        loadEventInfo: LoadEventInfo,
+                        mediaLoadData: MediaLoadData,
+                    ) {
+                        if (!countsAsMeasuredSegment(
+                                mediaLoadData.dataType,
+                                mediaLoadData.trackType,
+                            )
+                        ) {
+                            return
+                        }
+                        val startMs = mediaLoadData.mediaStartTimeMs
+                        val endMs = mediaLoadData.mediaEndTimeMs
+                        if (startMs == C.TIME_UNSET || endMs == C.TIME_UNSET) return
+                        segmentBitrate.add(loadEventInfo.bytesLoaded, endMs - startMs)
+                    }
+
                     override fun onLoadError(
                         eventTime: AnalyticsListener.EventTime,
                         loadEventInfo: LoadEventInfo,
@@ -304,6 +327,15 @@ internal class ExoHlsPlayer(
     }
 
     private fun volumeFor(enabled: Boolean): Float = if (enabled) 1f else 0f
+
+    /** Distance from the playhead to the end of the playlist, when it carries no program date time. */
+    private fun playlistEdgeLatencyMs(player: Player): Long {
+        val timeline = player.currentTimeline
+        if (timeline.isEmpty) return 0
+        val window = timeline.getWindow(player.currentMediaItemIndex, timelineWindow)
+        if (window.durationUs == C.TIME_UNSET) return 0
+        return Util.usToMs(window.durationUs) - player.contentPosition
+    }
 }
 
 /** Maps an ExoPlayer error to the SDK's error, keeping ExoPlayer's name for it as the code. */
