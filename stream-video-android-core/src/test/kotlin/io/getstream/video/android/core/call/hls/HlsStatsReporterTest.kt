@@ -287,6 +287,23 @@ class HlsStatsReporterTest {
     }
 
     @Test
+    fun `ended is stamped when the viewer leaves, not after started retries`() = runTest {
+        reporter
+        delivery.results.addAll(listOf(Failed, Failed))
+        emit(Loading)
+        runCurrent()
+        val leftAt = 1_700_000_000_000L + testScheduler.currentTime
+
+        reporter.stop()
+        advanceUntilIdle()
+
+        val ended = delivery.requests.last()
+        assertThat(ended.type).isEqualTo(HlsStatsReporter.TYPE_ENDED)
+        assertThat(ended.timestamp).isEqualTo(leftAt)
+        assertThat(testScheduler.currentTime).isGreaterThan(0L)
+    }
+
+    @Test
     fun `stop sends ended with reason left`() = runTest {
         reporter
         emit(Playing)

@@ -185,7 +185,9 @@ internal class HlsStatsReporter(
     /**
      * Ends the session: stops periodic reports and ignores later player events, then sends
      * `ended`, with stats if playback played. Sends nothing if the player never started loading.
-     * Safe to call more than once, from any thread.
+     * `ended` is stamped here, not when the request is delivered: an offline `started` can still
+     * be retrying, and that wait must not move the time the viewer left. Safe to call more than
+     * once, from any thread.
      */
     fun stop() {
         val started: Job?
@@ -196,6 +198,7 @@ internal class HlsStatsReporter(
             started = startedJob
             stats = statsJob
         }
+        val endedAt = clock.wallMs()
         collector.finish()
         stats?.cancel()
         if (started == null) return
@@ -204,7 +207,7 @@ internal class HlsStatsReporter(
             started.join()
             stats?.join()
             if (!startedSent) send(TYPE_STARTED, withStats = false, retry = true)
-            send(TYPE_ENDED, withStats = stats != null, retry = true)
+            send(TYPE_ENDED, withStats = stats != null, retry = true, at = endedAt)
         }
     }
 
@@ -229,7 +232,12 @@ internal class HlsStatsReporter(
         }
     }
 
-    private suspend fun send(type: String, withStats: Boolean, retry: Boolean) = sendMutex.withLock {
+    private suspend fun send(
+        type: String,
+        withStats: Boolean,
+        retry: Boolean,
+        at: Long? = null,
+    ) = sendMutex.withLock {
         var attempt = 0
         while (!tokenRejected) {
             val metrics = if (withStats) readMetrics() else null
@@ -239,6 +247,7 @@ internal class HlsStatsReporter(
                     type = type,
                     stats = if (withStats) collector.stats(metrics) else null,
                     events = events,
+                    timestamp = at,
                 ),
             )
             when (result) {
@@ -281,6 +290,7 @@ internal class HlsStatsReporter(
         type: String,
         stats: HLSPlaybackStats?,
         events: List<HLSPlayerEvent>,
+        timestamp: Long? = null,
     ): ReportHLSStatsRequest {
         val errorCode = if (type == TYPE_ENDED) collector.errorCode else null
         return ReportHLSStatsRequest(
@@ -289,7 +299,7 @@ internal class HlsStatsReporter(
             userSessionId = userSessionId,
             unifiedSessionId = config.unifiedSessionId,
             type = type,
-            timestamp = clock.wallMs(),
+            timestamp = timestamp ?: clock.wallMs(),
             sdk = clientInfo.sdk.take(MAX_SDK_LENGTH),
             sdkVersion = clientInfo.sdkVersion.take(MAX_SDK_LENGTH),
             os = clientInfo.os.take(MAX_CLIENT_FIELD_LENGTH),
