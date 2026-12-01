@@ -20,6 +20,7 @@ import com.google.common.truth.Truth.assertThat
 import io.getstream.android.video.generated.models.CallSessionResponse
 import io.getstream.android.video.generated.models.CallSettingsResponse
 import io.getstream.android.video.generated.models.JoinCallResponse
+import io.getstream.android.video.generated.models.OwnCapability
 import io.getstream.android.video.generated.models.PlaybackResponse
 import io.getstream.android.video.generated.models.RingCallRequest
 import io.getstream.android.video.generated.models.RingCallResponse
@@ -118,7 +119,10 @@ class CallJoinCoordinatorTest {
     private lateinit var hlsPlayer: HlsPlayer
     private lateinit var hlsPlayerFlow: MutableStateFlow<HlsPlayer?>
     private lateinit var callSessionFlow: MutableStateFlow<CallSessionResponse?>
+    private lateinit var backstageFlow: MutableStateFlow<Boolean>
+    private lateinit var capabilitiesFlow: MutableStateFlow<List<OwnCapability>>
     private var heldPlaybackEndedJob: Job? = null
+    private var heldLiveEndedJob: Job? = null
     private lateinit var hlsPlaybackStateFlow: MutableStateFlow<HlsPlaybackState?>
     private lateinit var hlsPlaybackErrorFlow: MutableStateFlow<HlsPlaybackError?>
     private var heldPlaybackObserver: HlsPlaybackObserver? = null
@@ -175,10 +179,19 @@ class CallJoinCoordinatorTest {
         every { sessionManager.hlsPlayer } returns hlsPlayerFlow
         callSessionFlow = MutableStateFlow(null)
         every { state.session } returns callSessionFlow
+        backstageFlow = MutableStateFlow(false)
+        capabilitiesFlow = MutableStateFlow(emptyList())
+        every { state.backstage } returns backstageFlow
+        every { state.ownCapabilities } returns capabilitiesFlow
         heldPlaybackEndedJob = null
         every { sessionManager.playbackEndedJob } answers { heldPlaybackEndedJob }
         every { sessionManager.playbackEndedJob = any() } answers {
             heldPlaybackEndedJob = firstArg()
+        }
+        heldLiveEndedJob = null
+        every { sessionManager.liveEndedJob } answers { heldLiveEndedJob }
+        every { sessionManager.liveEndedJob = any() } answers {
+            heldLiveEndedJob = firstArg()
         }
         every { lifecycle.hasLeaveStarted() } returns false
         every { lifecycle.withLeaveLock(any<() -> Any?>()) } answers {
@@ -1337,7 +1350,7 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
-    fun `the host going back to backstage does not leave an HLS viewer`() = runTest(
+    fun `a live end time on the session does not by itself leave an HLS viewer`() = runTest(
         testDispatcher,
     ) {
         stubHlsPlayback()
@@ -1351,6 +1364,80 @@ class CallJoinCoordinatorTest {
 
         verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
         assertThat(heldPlaybackEndedJob!!.isActive).isTrue()
+        assertThat(heldLiveEndedJob!!.isActive).isTrue()
+    }
+
+    @Test
+    fun `returning to backstage leaves an HLS viewer without join-backstage`() = runTest(
+        testDispatcher,
+    ) {
+        stubHlsPlayback()
+
+        coordinator().join()
+        advanceUntilIdle()
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+
+        backstageFlow.value = true
+        advanceUntilIdle()
+
+        verify(exactly = 1) {
+            lifecycle.leave(
+                match<CallLeaveReason> {
+                    it is CallLeaveReason.Backend &&
+                        it.cause == BackendCause.CALL_ENDED_EVENT &&
+                        it.message == "live-ended-during-hls-playback"
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `an HLS viewer with join-backstage stays when the call returns to backstage`() = runTest(
+        testDispatcher,
+    ) {
+        stubHlsPlayback()
+        capabilitiesFlow.value = listOf(OwnCapability.JoinBackstage)
+
+        coordinator().join()
+        advanceUntilIdle()
+        backstageFlow.value = true
+        advanceUntilIdle()
+        backstageFlow.value = false
+        backstageFlow.value = true
+        advanceUntilIdle()
+
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+        assertThat(heldLiveEndedJob!!.isActive).isTrue()
+    }
+
+    @Test
+    fun `returning to backstage after leave has started does not leave again`() = runTest(
+        testDispatcher,
+    ) {
+        stubHlsPlayback()
+
+        coordinator().join()
+        advanceUntilIdle()
+        every { lifecycle.hasLeaveStarted() } returns true
+
+        backstageFlow.value = true
+        advanceUntilIdle()
+
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+    }
+
+    @Test
+    fun `joining an HLS call that is already backstage does not leave`() = runTest(
+        testDispatcher,
+    ) {
+        stubHlsPlayback()
+        backstageFlow.value = true
+
+        coordinator().join()
+        advanceUntilIdle()
+
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+        assertThat(heldLiveEndedJob!!.isActive).isTrue()
     }
 
     @Test
@@ -1363,13 +1450,17 @@ class CallJoinCoordinatorTest {
         coordinator().join()
         advanceUntilIdle()
         val observer = sessions.playbackEndedJob!!
+        val liveEnded = sessions.liveEndedJob!!
         assertThat(observer.isActive).isTrue()
+        assertThat(liveEnded.isActive).isTrue()
 
         lifecycle.leave("user")
         advanceUntilIdle()
 
         assertThat(observer.isCancelled).isTrue()
+        assertThat(liveEnded.isCancelled).isTrue()
         assertThat(sessions.playbackEndedJob).isNull()
+        assertThat(sessions.liveEndedJob).isNull()
     }
 
     @Test
