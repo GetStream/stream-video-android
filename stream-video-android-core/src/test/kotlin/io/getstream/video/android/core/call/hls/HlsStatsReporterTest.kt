@@ -301,6 +301,12 @@ class HlsStatsReporterTest {
         assertThat(ended.type).isEqualTo(HlsStatsReporter.TYPE_ENDED)
         assertThat(ended.timestamp).isEqualTo(leftAt)
         assertThat(testScheduler.currentTime).isGreaterThan(0L)
+        assertThat(
+            delivery.requests.filter {
+                it.type == HlsStatsReporter.TYPE_STARTED
+            }.map { it.timestamp },
+        )
+            .containsExactly(leftAt, leftAt, leftAt)
     }
 
     @Test
@@ -407,6 +413,57 @@ class HlsStatsReporterTest {
             HlsStatsReporter.TYPE_STARTED,
             HlsStatsReporter.TYPE_ENDED,
         ).inOrder()
+        val startedAt = delivery.requests.first().timestamp
+        assertThat(
+            delivery.requests.filter {
+                it.type == HlsStatsReporter.TYPE_STARTED
+            }.map { it.timestamp },
+        )
+            .containsExactly(startedAt, startedAt, startedAt, startedAt)
+        assertThat(delivery.requests.last().timestamp).isAtLeast(startedAt)
+    }
+
+    @Test
+    fun `an in-flight stats report is not stamped after the viewer leaves`() = runTest {
+        // The stats stamp is the clock read inside the report. Leaving from that read is already
+        // past the last suspend point, so cancelling the stats job cannot drop this report.
+        var stampAfterLeave = false
+        lateinit var local: HlsStatsReporter
+        val clock = object : HlsStatsClock {
+            override fun elapsedMs(): Long = testScheduler.currentTime
+            override fun wallMs(): Long {
+                val now = 1_700_000_000_000L + testScheduler.currentTime
+                if (!stampAfterLeave) return now
+                stampAfterLeave = false
+                local.stop()
+                return now + 50
+            }
+        }
+        local = HlsStatsReporter(
+            config = HlsStatsConfig(
+                callSessionId = "call-session",
+                statsToken = "token",
+                unifiedSessionId = "unified-session",
+                intervalMs = INTERVAL_MS,
+            ),
+            player = player,
+            delivery = delivery,
+            scope = CoroutineScope(StandardTestDispatcher(testScheduler) + reporterJob),
+            mainDispatcher = StandardTestDispatcher(testScheduler),
+            clock = clock,
+            clientInfo = HlsStatsClientInfo("stream-android", "1.0.0", "Android", "15"),
+            retryDelaysMs = listOf(1_000L, 2_000L),
+        )
+        local.onPlaybackStateChanged(Playing)
+        runCurrent()
+        stampAfterLeave = true
+        advanceTimeBy(INTERVAL_MS)
+        advanceUntilIdle()
+
+        val stats = delivery.requests.single { it.type == HlsStatsReporter.TYPE_STATS }
+        val ended = delivery.requests.last()
+        assertThat(ended.type).isEqualTo(HlsStatsReporter.TYPE_ENDED)
+        assertThat(stats.timestamp).isEqualTo(ended.timestamp)
     }
 
     @Test

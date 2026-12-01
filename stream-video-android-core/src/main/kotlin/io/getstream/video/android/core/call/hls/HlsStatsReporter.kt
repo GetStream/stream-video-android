@@ -36,6 +36,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import kotlin.math.min
 
 /** What the reporter needs from the `join_call` response that sent the viewer to HLS. */
 internal class HlsStatsConfig(
@@ -140,6 +141,13 @@ internal class HlsStatsReporter(
     private var startedJob: Job? = null
     private var statsJob: Job? = null
 
+    /** Wall time of `started`, taken when loading begins. Retries reuse it. Guarded by [lock]. */
+    private var startedAtMs: Long? = null
+
+    /** Wall time of `ended`, taken in [stop]. A later stats report must not pass it. */
+    @Volatile
+    private var endedAtMs: Long? = null
+
     @Volatile
     private var tokenRejected = false
 
@@ -186,19 +194,24 @@ internal class HlsStatsReporter(
      * Ends the session: stops periodic reports and ignores later player events, then sends
      * `ended`, with stats if playback played. Sends nothing if the player never started loading.
      * `ended` is stamped here, not when the request is delivered: an offline `started` can still
-     * be retrying, and that wait must not move the time the viewer left. Safe to call more than
-     * once, from any thread.
+     * be retrying, and that wait must not move the time the viewer left. `started` keeps the time
+     * loading began, including a re-send after those retries give up. Safe to call more than once,
+     * from any thread.
      */
     fun stop() {
         val started: Job?
         val stats: Job?
+        val startedAt: Long?
+        val endedAt: Long
         synchronized(lock) {
             if (stopped) return
             stopped = true
+            endedAt = clock.wallMs()
+            endedAtMs = endedAt
             started = startedJob
             stats = statsJob
+            startedAt = startedAtMs
         }
-        val endedAt = clock.wallMs()
         collector.finish()
         stats?.cancel()
         if (started == null) return
@@ -206,7 +219,7 @@ internal class HlsStatsReporter(
             // Waits for an in-flight `started` instead of cancelling it, which could send it twice.
             started.join()
             stats?.join()
-            if (!startedSent) send(TYPE_STARTED, withStats = false, retry = true)
+            if (!startedSent) send(TYPE_STARTED, withStats = false, retry = true, at = startedAt)
             send(TYPE_ENDED, withStats = stats != null, retry = true, at = endedAt)
         }
     }
@@ -214,7 +227,9 @@ internal class HlsStatsReporter(
     private fun begin() {
         synchronized(lock) {
             if (stopped || startedJob != null) return
-            startedJob = scope.launch { send(TYPE_STARTED, withStats = false, retry = true) }
+            val at = clock.wallMs()
+            startedAtMs = at
+            startedJob = scope.launch { send(TYPE_STARTED, withStats = false, retry = true, at = at) }
         }
     }
 
@@ -286,6 +301,13 @@ internal class HlsStatsReporter(
         null
     }
 
+    /** Now, but not after [endedAtMs]: an in-flight stats report can be built after [stop]. */
+    private fun reportTimeMs(): Long {
+        val now = clock.wallMs()
+        val ended = endedAtMs ?: return now
+        return min(now, ended)
+    }
+
     private fun buildReport(
         type: String,
         stats: HLSPlaybackStats?,
@@ -299,7 +321,7 @@ internal class HlsStatsReporter(
             userSessionId = userSessionId,
             unifiedSessionId = config.unifiedSessionId,
             type = type,
-            timestamp = timestamp ?: clock.wallMs(),
+            timestamp = timestamp ?: reportTimeMs(),
             sdk = clientInfo.sdk.take(MAX_SDK_LENGTH),
             sdkVersion = clientInfo.sdkVersion.take(MAX_SDK_LENGTH),
             os = clientInfo.os.take(MAX_CLIENT_FIELD_LENGTH),
