@@ -51,6 +51,8 @@ internal class CallRenderer(
     private val callAnalytics: CallAnalytics,
     private val eglBase: () -> EglBase,
     private val callSessionId: () -> String,
+    private val hasLeaveStarted: () -> Boolean,
+    private val withLeaveLock: (() -> Unit) -> Unit,
 ) {
     private val logger by taggedLogger("Call:Renderer:$type:$id")
 
@@ -207,7 +209,29 @@ internal class CallRenderer(
         )
     }
 
+    /**
+     * @return `false` when the call has been left and the pause was ignored. The check and the
+     * write share [withLeaveLock] with the reset in `CallLifecycleManager.clearPlayback`, so a
+     * pause cannot land after that reset.
+     */
+    fun setHlsPlaybackPaused(paused: Boolean): Boolean {
+        var applied = false
+        withLeaveLock {
+            if (hasLeaveStarted()) return@withLeaveLock
+            sessionManager.hlsPaused.value = paused
+            sessionManager.hlsPlayer.value?.setPaused(paused)
+            applied = true
+        }
+        return applied
+    }
+
     fun setIncomingAudioEnabled(enabled: Boolean, sessionIds: List<String>? = null) {
+        // HLS has no per-participant audio, so only a call-wide change reaches the broadcast.
+        if (sessionIds == null) {
+            sessionManager.hlsAudioEnabled = enabled
+            sessionManager.hlsPlayer.value?.setAudioEnabled(enabled)
+        }
+
         val participantTrackMap = sessionManager.session.value?.subscriber?.value?.tracks ?: return
 
         val targetTracks = when {

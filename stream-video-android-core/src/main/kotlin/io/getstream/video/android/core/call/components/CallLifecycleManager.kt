@@ -186,9 +186,13 @@ internal class CallLifecycleManager(
         sessionManager.hlsStatsReporter = null
         sessionManager.playbackEndedJob?.cancel()
         sessionManager.playbackEndedJob = null
+        sessionManager.liveEndedJob?.cancel()
+        sessionManager.liveEndedJob = null
         // Taken atomically: leave and cleanup() both clear playback and may run concurrently, and
         // only the one that takes the player releases it.
         val player = sessionManager.hlsPlayer.getAndUpdate { null }
+        // Same lock as setHlsPlaybackPaused, so a pause that passed its check cannot write after this.
+        withLeaveLock { sessionManager.hlsPaused.value = false }
         state._playbackType.value = PlaybackType.WebRtc
         state._hlsPlaybackState.value = null
         state._hlsPlaybackError.value = null

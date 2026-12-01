@@ -76,6 +76,20 @@ internal class CallSessionManager() {
     /** The call's HLS player. Set and cleared together with [playbackSession]. */
     val hlsPlayer = MutableStateFlow<HlsPlayer?>(null)
 
+    /**
+     * Whether [hlsPlayer] plays audio, as last set by `Call.setIncomingAudioEnabled`. Applied to
+     * every player the call installs, so a mute also covers a player created later.
+     */
+    @Volatile
+    var hlsAudioEnabled: Boolean = true
+
+    /**
+     * Whether [hlsPlayer] is paused, as last set by `Call.setHlsPlaybackPaused`. Applied to every
+     * player the call installs, and cleared when the call leaves. A pause requested after leave
+     * has started is ignored, so it cannot carry into the next join.
+     */
+    val hlsPaused = MutableStateFlow(false)
+
     /** Reports [hlsPlayer] playback to `hls_stats`, unless HLS stats are turned off. */
     @Volatile
     var hlsStatsReporter: HlsStatsReporter? = null
@@ -90,6 +104,13 @@ internal class CallSessionManager() {
      */
     @Volatile
     var playbackEndedJob: Job? = null
+
+    /**
+     * Leaves an HLS viewer without `join-backstage` when the livestream returns to backstage.
+     * Started and cancelled together with [playbackSession].
+     */
+    @Volatile
+    var liveEndedJob: Job? = null
 
     var sessionId = UUID.randomUUID().toString()
 

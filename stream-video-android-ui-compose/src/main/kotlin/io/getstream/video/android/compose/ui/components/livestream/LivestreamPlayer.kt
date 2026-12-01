@@ -66,9 +66,11 @@ import stream.video.sfu.models.ParticipantSource
  * @param liveStreamErrorContent UI shown in case of an error joining or rendering the livestream.
  * @param onRetryJoin Callback triggered when retrying to join the livestream after a failure.
  * @param hlsContent UI that plays the broadcast when the call joined over HLS, typically
- * `{ call, audioEnabled -> HlsVideoRenderer(call, audioEnabled = audioEnabled) }` from the
- * `stream-video-android-hls` module. It replaces [rendererContent] while the call is live and
- * receives whether the viewer has audio on. When null, HLS calls render like WebRTC calls.
+ * `{ call -> HlsVideoRenderer(call) }` from the `stream-video-android-hls` module. It replaces
+ * [rendererContent] while the call is live; the audio toggle mutes the broadcast through
+ * [Call.setIncomingAudioEnabled]. [enablePausing] and [onPausedPlayer] apply to it as well: a tap
+ * pauses the broadcast through [Call.setHlsPlaybackPaused]. When null, HLS calls render like
+ * WebRTC calls.
  *
  */
 
@@ -124,7 +126,7 @@ public fun LivestreamPlayer(
         LivestreamErrorUi(call, retryJoin)
     },
     onRetryJoin: () -> Unit = {},
-    hlsContent: (@Composable BoxScope.(call: Call, audioEnabled: Boolean) -> Unit)? = null,
+    hlsContent: (@Composable BoxScope.(Call) -> Unit)? = null,
 ) {
     val (isAudioEnabled, onAudioToggle) = rememberAudioToggleState(call)
 
@@ -190,7 +192,13 @@ public fun LivestreamPlayer(
         livestreamState = livestreamState,
         rendererContent = hlsRenderer?.let { renderer ->
             {
-                renderer(it, isAudioEnabled)
+                HlsLivestreamRenderer(
+                    call = it,
+                    enablePausing = enablePausing,
+                    onPausedPlayer = onPausedPlayer,
+                    onAudioToggle = onAudioToggle,
+                    content = renderer,
+                )
             }
         } ?: wrappedRenderer,
         overlayContent = wrappedOverlay,

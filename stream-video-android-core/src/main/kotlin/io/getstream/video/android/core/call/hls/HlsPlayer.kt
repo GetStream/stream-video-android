@@ -21,7 +21,7 @@ import android.view.SurfaceView
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.StreamVideoBuilder
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
+import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -36,9 +36,9 @@ import kotlinx.coroutines.flow.StateFlow
  * The player draws to one surface at a time: showing the same call in two renderers at once is
  * not supported.
  *
- * Beta: HLS delivery is enabled per call type by Stream and may change.
+ * Implemented by `stream-video-android-hls` only: the SDK adds members as the feature grows.
  */
-@ExperimentalStreamVideoApi
+@InternalStreamVideoApi
 public interface HlsPlayer {
 
     public val playlistUrl: String
@@ -61,8 +61,18 @@ public interface HlsPlayer {
      */
     public fun detach(surfaceView: SurfaceView)
 
-    /** Mutes the broadcast audio when [enabled] is false. Playback continues either way. */
+    /**
+     * Mutes the broadcast audio when [enabled] is false. Playback continues either way. Called by
+     * the SDK for [Call.setIncomingAudioEnabled], from any thread.
+     */
     public fun setAudioEnabled(enabled: Boolean)
+
+    /**
+     * Pauses playback when [paused] is true. Resuming restarts at the live edge, which moved on
+     * while the player was paused. A pause stays across [attach], so a recreated renderer does not
+     * resume it. Called by the SDK for [Call.setHlsPlaybackPaused], from any thread.
+     */
+    public fun setPaused(paused: Boolean) {}
 
     /** Stops playback for good. Called by the SDK when the call is left, from any thread. */
     public fun release()
@@ -84,21 +94,20 @@ public interface HlsPlayer {
 }
 
 /** Player state and errors reported to the SDK. See [HlsPlayer.setPlaybackListener]. */
+@InternalStreamVideoApi
 public interface HlsPlaybackListener {
 
     /** The player moved to [state]. Repeating the current state is allowed and ignored. */
     public fun onPlaybackStateChanged(state: HlsPlaybackState)
 
-    /**
-     * Playback failed. [code] names the error, for example `ERROR_CODE_BEHIND_LIVE_WINDOW`, and
-     * must not contain the playlist URL.
-     */
-    public fun onPlaybackError(code: String)
+    /** Playback failed. [HlsPlaybackError.code] must not contain the playlist URL. */
+    public fun onPlaybackError(error: HlsPlaybackError)
 
     /**
      * A playlist or segment load failed and the player retries it, for example while the network
-     * is down. Playback continues once a retry succeeds. [code] names the error as in
-     * [onPlaybackError].
+     * is down. Playback continues once a retry succeeds. [code] names the error like
+     * [HlsPlaybackError.code], for example `ERROR_CODE_IO_NETWORK_CONNECTION_FAILED`, and must not
+     * contain the playlist URL.
      */
     public fun onLoadError(code: String) {}
 }
@@ -130,13 +139,16 @@ public enum class HlsPlaybackState {
 /**
  * Current player readings for an HLS stats report. A value the player does not know yet is 0.
  *
- * @property bitrateKbps Bitrate of the rendition playing now.
+ * @property bitrateKbps Average bitrate of the media loaded so far, measured from the segments.
+ * 0 before a segment has loaded. This is not the bitrate declared by the playlist.
  * @property bufferLengthMs Media buffered ahead of the playhead.
- * @property liveLatencyMs Distance behind the live edge.
+ * @property liveLatencyMs How far the playhead is behind live. The program date time of the
+ * playhead when the playlist has one, otherwise the distance to the end of the playlist.
  * @property droppedFrames Video frames dropped by the decoder since playback started.
  * @property width Width of the rendition playing now, in pixels.
  * @property height Height of the rendition playing now, in pixels.
  */
+@InternalStreamVideoApi
 public class HlsPlaybackMetrics(
     public val bitrateKbps: Int = 0,
     public val bufferLengthMs: Long = 0,
@@ -151,19 +163,19 @@ public class HlsPlaybackMetrics(
  * [StreamVideoBuilder] to enable HLS playback: without it the SDK never asks the backend for HLS,
  * and every call joins over WebRTC.
  *
- * The `stream-video-android-hls` artifact provides the ExoPlayer implementation.
+ * Use `ExoHlsPlayerFactory` from the `stream-video-android-hls` artifact. Apps cannot provide
+ * their own player.
  *
  * Beta: HLS delivery is enabled per call type by Stream and may change.
  */
 // Not marked experimental itself: StreamVideoBuilder takes it, and a type in a constructor's
-// signature would make every StreamVideoBuilder call need the opt-in. Implementing it needs the
-// opt-in anyway, since it returns an HlsPlayer.
-@OptIn(ExperimentalStreamVideoApi::class)
-public fun interface HlsPlayerFactory {
+// signature would make every StreamVideoBuilder call need the opt-in.
+public abstract class HlsPlayerFactory @InternalStreamVideoApi constructor() {
 
     /**
      * Called from a background thread while the call is joining, so it must return quickly and
      * must not touch a thread-bound player yet.
      */
-    public fun create(context: Context, playlistUrl: String): HlsPlayer
+    @InternalStreamVideoApi
+    public abstract fun create(context: Context, playlistUrl: String): HlsPlayer
 }

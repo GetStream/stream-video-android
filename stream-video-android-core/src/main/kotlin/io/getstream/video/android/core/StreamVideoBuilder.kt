@@ -119,7 +119,8 @@ import java.net.ConnectException
  *          builds. Null by default: every call joins over WebRTC. The `stream-video-android-hls`
  *          artifact provides `ExoHlsPlayerFactory`. A call joined over HLS stays on HLS until it is
  *          left: if the host stops the HLS broadcast, or the viewer is granted permission to
- *          publish, the call is not moved to WebRTC, and the viewer has to leave and join again.
+ *          publish, the call is not moved to WebRTC: leave it and join a new call from
+ *          [StreamVideo.call] with the same type and id.
  *          Beta.
  *
  * @see build

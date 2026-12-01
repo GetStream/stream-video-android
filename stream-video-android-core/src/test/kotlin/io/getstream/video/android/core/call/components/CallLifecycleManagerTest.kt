@@ -21,6 +21,7 @@ import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.call.RtcSession
+import io.getstream.video.android.core.call.hls.HlsPlaybackError
 import io.getstream.video.android.core.call.hls.HlsPlaybackObserver
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
 import io.getstream.video.android.core.call.hls.HlsPlayer
@@ -50,7 +51,7 @@ class CallLifecycleManagerTest {
     private lateinit var sessionManager: CallSessionManager
     private lateinit var playbackTypeFlow: MutableStateFlow<PlaybackType>
     private val hlsPlaybackStateFlow = MutableStateFlow<HlsPlaybackState?>(null)
-    private val hlsPlaybackErrorFlow = MutableStateFlow<String?>(null)
+    private val hlsPlaybackErrorFlow = MutableStateFlow<HlsPlaybackError?>(null)
 
     @Before
     fun setup() {
@@ -133,7 +134,12 @@ class CallLifecycleManagerTest {
         sessionManager.hlsStatsReporter = reporter
         sessionManager.hlsPlaybackObserver = observer
         observer.onPlaybackStateChanged(HlsPlaybackState.Ended)
-        observer.onPlaybackError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED")
+        observer.onPlaybackError(
+            HlsPlaybackError(
+                HlsPlaybackError.Reason.Network,
+                "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
+            ),
+        )
 
         manager().leave("user")
         advanceUntilIdle()
@@ -149,6 +155,18 @@ class CallLifecycleManagerTest {
 
         observer.onPlaybackStateChanged(HlsPlaybackState.Playing)
         assertThat(hlsPlaybackStateFlow.value).isNull()
+    }
+
+    @Test
+    fun `leave clears the HLS pause so a later join plays`() = runTest(testDispatcher) {
+        sessionManager.playbackSession = mockk(relaxed = true)
+        sessionManager.hlsPlayer.value = mockk(relaxed = true)
+        sessionManager.hlsPaused.value = true
+
+        manager().leave("user")
+        advanceUntilIdle()
+
+        assertThat(sessionManager.hlsPaused.value).isFalse()
     }
 
     @Test

@@ -39,12 +39,14 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import io.getstream.video.android.core.StreamVideoBuilder
+import io.getstream.video.android.core.call.hls.HlsPlaybackError
 import io.getstream.video.android.core.call.hls.HlsPlaybackListener
 import io.getstream.video.android.core.call.hls.HlsPlaybackMetrics
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
 import io.getstream.video.android.core.call.hls.HlsPlayer
 import io.getstream.video.android.core.call.hls.HlsPlayerFactory
 import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
+import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,8 +68,9 @@ import kotlin.math.roundToInt
  * ```
  */
 @ExperimentalStreamVideoApi
-public class ExoHlsPlayerFactory : HlsPlayerFactory {
+public class ExoHlsPlayerFactory : HlsPlayerFactory() {
 
+    @InternalStreamVideoApi
     override fun create(context: Context, playlistUrl: String): HlsPlayer =
         ExoHlsPlayer(context.applicationContext, playlistUrl)
 }
@@ -78,7 +81,7 @@ public class ExoHlsPlayerFactory : HlsPlayerFactory {
  *
  * Failed loads are retried, see [HlsLoadErrorHandlingPolicy]. Before the first frame that has a
  * limit: playback that has not started [FIRST_FRAME_TIMEOUT_MS] after the player was built stops
- * with the error [ERROR_LOAD_TIMEOUT].
+ * with the error [ERROR_LOAD_TIMEOUT]. A pause stops that clock, and resuming starts it again.
  */
 @OptIn(ExperimentalStreamVideoApi::class)
 internal class ExoHlsPlayer(
@@ -95,12 +98,15 @@ internal class ExoHlsPlayer(
     private var player: ExoPlayer? = null
     private var surface: SurfaceView? = null
     private var audioEnabled = true
+    private var paused = false
     private var released = false
     private var playbackListener: HlsPlaybackListener? = null
     private var reportedState: HlsPlaybackState? = null
     private var hasPlayed = false
     private var seeking = false
     private var droppedFrames = 0
+    private val segmentBitrate = SegmentBitrateMeter()
+    private val timelineWindow = Timeline.Window()
     private val firstFrameTimeout = Runnable(::onFirstFrameTimeout)
 
     internal val exoPlayer: ExoPlayer? get() = player
@@ -115,7 +121,7 @@ internal class ExoHlsPlayer(
             surface = surfaceView
             fitSurfaceToVideo()
         }
-        player.play()
+        player.playWhenReady = !paused
     }
 
     override fun detach(surfaceView: SurfaceView) {
@@ -129,6 +135,25 @@ internal class ExoHlsPlayer(
             audioEnabled = enabled
             player?.volume = volumeFor(enabled)
         }
+    }
+
+    override fun setPaused(paused: Boolean) = runOnMain {
+        if (released || this.paused == paused) return@runOnMain
+        this.paused = paused
+        val player = player ?: return@runOnMain
+        if (paused) {
+            // A viewer who paused before the first frame did not fail to load.
+            mainHandler.removeCallbacks(firstFrameTimeout)
+            player.pause()
+            return@runOnMain
+        }
+        // An idle player already timed out, see onFirstFrameTimeout.
+        if (!hasPlayed && player.playbackState != Player.STATE_IDLE) {
+            mainHandler.postDelayed(firstFrameTimeout, FIRST_FRAME_TIMEOUT_MS)
+        } else if (player.isCurrentMediaItemLive) {
+            player.seekToDefaultPosition()
+        }
+        player.play()
     }
 
     override fun release() {
@@ -146,11 +171,13 @@ internal class ExoHlsPlayer(
     override fun readPlaybackMetrics(): HlsPlaybackMetrics? {
         val player = player ?: return null
         val format = player.videoFormat
-        val liveOffsetMs = player.currentLiveOffset
         return HlsPlaybackMetrics(
-            bitrateKbps = format?.bitrate?.takeIf { it != Format.NO_VALUE }?.div(1000) ?: 0,
+            bitrateKbps = segmentBitrate.bitrateKbps(),
             bufferLengthMs = player.totalBufferedDuration,
-            liveLatencyMs = if (liveOffsetMs == C.TIME_UNSET) 0 else liveOffsetMs,
+            liveLatencyMs = liveLatencyMs(
+                programDateOffsetMs = player.currentLiveOffset,
+                playlistEdgeLatencyMs = playlistEdgeLatencyMs(player),
+            ),
             droppedFrames = droppedFrames,
             width = format?.width?.takeIf { it != Format.NO_VALUE } ?: player.videoSize.width,
             height = format?.height?.takeIf { it != Format.NO_VALUE } ?: player.videoSize.height,
@@ -233,7 +260,7 @@ internal class ExoHlsPlayer(
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
-                        playbackListener?.onPlaybackError(error.errorCodeName)
+                        playbackListener?.onPlaybackError(hlsPlaybackErrorOf(error))
                     }
 
                     override fun onEvents(player: Player, events: Player.Events) {
@@ -258,6 +285,24 @@ internal class ExoHlsPlayer(
                         this@ExoHlsPlayer.droppedFrames += droppedFrames
                     }
 
+                    override fun onLoadCompleted(
+                        eventTime: AnalyticsListener.EventTime,
+                        loadEventInfo: LoadEventInfo,
+                        mediaLoadData: MediaLoadData,
+                    ) {
+                        if (!countsAsMeasuredSegment(
+                                mediaLoadData.dataType,
+                                mediaLoadData.trackType,
+                            )
+                        ) {
+                            return
+                        }
+                        val startMs = mediaLoadData.mediaStartTimeMs
+                        val endMs = mediaLoadData.mediaEndTimeMs
+                        if (startMs == C.TIME_UNSET || endMs == C.TIME_UNSET) return
+                        segmentBitrate.add(loadEventInfo.bytesLoaded, endMs - startMs)
+                    }
+
                     override fun onLoadError(
                         eventTime: AnalyticsListener.EventTime,
                         loadEventInfo: LoadEventInfo,
@@ -278,7 +323,7 @@ internal class ExoHlsPlayer(
                     .build(),
             )
             player.prepare()
-            mainHandler.postDelayed(firstFrameTimeout, FIRST_FRAME_TIMEOUT_MS)
+            if (!paused) mainHandler.postDelayed(firstFrameTimeout, FIRST_FRAME_TIMEOUT_MS)
         } catch (error: Throwable) {
             player.release()
             throw error
@@ -290,7 +335,10 @@ internal class ExoHlsPlayer(
         val player = player ?: return
         if (released || hasPlayed) return
         player.stop()
-        playbackListener?.onPlaybackError(ERROR_LOAD_TIMEOUT)
+        // Loads that fail for good stop playback before this, so a retried or hung load got here.
+        playbackListener?.onPlaybackError(
+            HlsPlaybackError(reason = HlsPlaybackError.Reason.Network, code = ERROR_LOAD_TIMEOUT),
+        )
     }
 
     private fun fitSurfaceToVideo() {
@@ -299,6 +347,52 @@ internal class ExoHlsPlayer(
     }
 
     private fun volumeFor(enabled: Boolean): Float = if (enabled) 1f else 0f
+
+    /** Distance from the playhead to the end of the playlist, when it carries no program date time. */
+    private fun playlistEdgeLatencyMs(player: Player): Long {
+        val timeline = player.currentTimeline
+        if (timeline.isEmpty) return 0
+        val window = timeline.getWindow(player.currentMediaItemIndex, timelineWindow)
+        if (window.durationUs == C.TIME_UNSET) return 0
+        return Util.usToMs(window.durationUs) - player.contentPosition
+    }
+}
+
+/** Maps an ExoPlayer error to the SDK's error, keeping ExoPlayer's name for it as the code. */
+@OptIn(ExperimentalStreamVideoApi::class)
+internal fun hlsPlaybackErrorOf(error: PlaybackException): HlsPlaybackError =
+    HlsPlaybackError(reason = hlsPlaybackErrorReasonOf(error.errorCode), code = error.errorCodeName)
+
+@OptIn(ExperimentalStreamVideoApi::class)
+internal fun hlsPlaybackErrorReasonOf(errorCode: Int): HlsPlaybackError.Reason = when (errorCode) {
+    PlaybackException.ERROR_CODE_TIMEOUT,
+    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    -> HlsPlaybackError.Reason.Network
+
+    PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+    PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+    PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+    PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+    -> HlsPlaybackError.Reason.Source
+
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+    -> HlsPlaybackError.Reason.Decoder
+
+    else -> HlsPlaybackError.Reason.Other
 }
 
 /**

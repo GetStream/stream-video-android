@@ -21,16 +21,25 @@ import io.getstream.video.android.core.call.hls.HlsPlaybackState.Buffering
 import io.getstream.video.android.core.call.hls.HlsPlaybackState.Ended
 import io.getstream.video.android.core.call.hls.HlsPlaybackState.Loading
 import io.getstream.video.android.core.call.hls.HlsPlaybackState.Playing
+import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Test
 
+@OptIn(ExperimentalStreamVideoApi::class)
 class HlsPlaybackObserverTest {
 
+    private companion object {
+        val NETWORK_ERROR = HlsPlaybackError(
+            reason = HlsPlaybackError.Reason.Network,
+            code = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
+        )
+    }
+
     private val state = MutableStateFlow<HlsPlaybackState?>(null)
-    private val error = MutableStateFlow<String?>(null)
+    private val error = MutableStateFlow<HlsPlaybackError?>(null)
 
     private fun observer(reporter: HlsStatsReporter? = null) =
         HlsPlaybackObserver(playbackState = state, playbackError = error, statsReporter = reporter)
@@ -97,7 +106,7 @@ class HlsPlaybackObserverTest {
 
         verifyOrder {
             reporter.onPlaybackStateChanged(Playing)
-            reporter.onPlaybackError(NETWORK_ERROR)
+            reporter.onPlaybackError(NETWORK_ERROR.code)
         }
     }
 
@@ -106,13 +115,9 @@ class HlsPlaybackObserverTest {
         val reporter = mockk<HlsStatsReporter>(relaxed = true)
         val observer = observer(reporter)
 
-        observer.onLoadError(NETWORK_ERROR)
+        observer.onLoadError(NETWORK_ERROR.code)
 
         assertThat(error.value).isNull()
-        verify { reporter.onLoadError(NETWORK_ERROR) }
-    }
-
-    private companion object {
-        const val NETWORK_ERROR = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"
+        verify { reporter.onLoadError(NETWORK_ERROR.code) }
     }
 }

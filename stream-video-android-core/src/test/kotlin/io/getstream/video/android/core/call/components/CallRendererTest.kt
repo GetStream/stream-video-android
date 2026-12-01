@@ -16,18 +16,23 @@
 
 package io.getstream.video.android.core.call.components
 
+import com.google.common.truth.Truth.assertThat
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.connection.Subscriber
+import io.getstream.video.android.core.call.hls.HlsPlayer
 import io.getstream.video.android.core.model.AudioTrack
 import io.getstream.video.android.core.model.MediaTrack
 import io.getstream.video.android.core.model.PreferredVideoResolution
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Test
 import stream.video.sfu.models.TrackType
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 /**
  * Unit tests for [CallRenderer], which binds tracks to renderers and forwards
@@ -37,7 +42,10 @@ class CallRendererTest {
 
     private val sessionManager = CallSessionManager()
 
-    private fun renderer() = CallRenderer(
+    private fun renderer(
+        hasLeaveStarted: () -> Boolean = { false },
+        withLeaveLock: (() -> Unit) -> Unit = { it() },
+    ) = CallRenderer(
         type = "default",
         id = "call-id",
         scope = mockk(relaxed = true),
@@ -45,6 +53,8 @@ class CallRendererTest {
         callAnalytics = mockk(relaxed = true),
         eglBase = { mockk(relaxed = true) },
         callSessionId = { "call-id" },
+        hasLeaveStarted = hasLeaveStarted,
+        withLeaveLock = withLeaveLock,
     )
 
     @Test
@@ -161,6 +171,92 @@ class CallRendererTest {
         renderer().setIncomingAudioEnabled(enabled = true, sessionIds = listOf("s1"))
 
         verify { audioTrack.enableAudio(true) }
+    }
+
+    @Test
+    fun `setIncomingAudioEnabled mutes the hls player when there is no sfu session`() {
+        val player = mockk<HlsPlayer>(relaxed = true)
+        sessionManager.hlsPlayer.value = player
+
+        renderer().setIncomingAudioEnabled(enabled = false)
+
+        verify { player.setAudioEnabled(false) }
+        assertThat(sessionManager.hlsAudioEnabled).isFalse()
+    }
+
+    @Test
+    fun `setIncomingAudioEnabled stores the setting before an hls player exists`() {
+        renderer().setIncomingAudioEnabled(enabled = false)
+
+        assertThat(sessionManager.hlsAudioEnabled).isFalse()
+    }
+
+    @Test
+    fun `setIncomingAudioEnabled for specific sessions leaves the hls player alone`() {
+        val player = mockk<HlsPlayer>(relaxed = true)
+        sessionManager.hlsPlayer.value = player
+
+        renderer().setIncomingAudioEnabled(enabled = false, sessionIds = listOf("s1"))
+
+        verify(exactly = 0) { player.setAudioEnabled(any()) }
+        assertThat(sessionManager.hlsAudioEnabled).isTrue()
+    }
+
+    @Test
+    fun `setHlsPlaybackPaused pauses and resumes the hls player`() {
+        val player = mockk<HlsPlayer>(relaxed = true)
+        sessionManager.hlsPlayer.value = player
+
+        renderer().setHlsPlaybackPaused(true)
+        assertThat(sessionManager.hlsPaused.value).isTrue()
+        renderer().setHlsPlaybackPaused(false)
+
+        verifyOrder {
+            player.setPaused(true)
+            player.setPaused(false)
+        }
+        assertThat(sessionManager.hlsPaused.value).isFalse()
+    }
+
+    @Test
+    fun `setHlsPlaybackPaused stores the setting before an hls player exists`() {
+        renderer().setHlsPlaybackPaused(true)
+
+        assertThat(sessionManager.hlsPaused.value).isTrue()
+    }
+
+    @Test
+    fun `setHlsPlaybackPaused after leave does not carry into the next join`() {
+        renderer().setHlsPlaybackPaused(true)
+        sessionManager.hlsPaused.value = false
+
+        assertThat(renderer(hasLeaveStarted = { true }).setHlsPlaybackPaused(true)).isFalse()
+
+        assertThat(sessionManager.hlsPaused.value).isFalse()
+    }
+
+    @Test
+    fun `a pause that overlaps the leave reset cannot land after it`() {
+        val entered = CountDownLatch(1)
+        val reset = CountDownLatch(1)
+        var left = false
+        val pausing = renderer(
+            hasLeaveStarted = { left },
+            withLeaveLock = { block ->
+                entered.countDown()
+                reset.await()
+                block()
+            },
+        )
+
+        val writer = thread { pausing.setHlsPlaybackPaused(true) }
+        entered.await()
+        left = true
+        sessionManager.hlsPaused.value = false
+        reset.countDown()
+        writer.join()
+
+        assertThat(sessionManager.hlsPaused.value).isFalse()
     }
 
     private fun sessionWithAudioTrack(audioTrack: AudioTrack): RtcSession {

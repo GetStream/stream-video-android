@@ -19,6 +19,7 @@
 package io.getstream.video.android.core.call.components
 
 import io.getstream.android.video.generated.models.JoinCallResponse
+import io.getstream.android.video.generated.models.OwnCapability
 import io.getstream.android.video.generated.models.PlaybackResponse
 import io.getstream.android.video.generated.models.RingCallRequest
 import io.getstream.log.taggedLogger
@@ -54,6 +55,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -559,7 +561,7 @@ internal class CallJoinCoordinator(
             }
             logger.i { "[joinInternal] Joined with HLS playback (reason=${playback.reason})" }
             sessionManager.playbackSession = session
-            sessionManager.hlsPlayer.value = player
+            installPlayer(player)
             playbackJoinResponse = joinResponse
             val reporter = startHlsStatsReporter(player, joinResponse)
             sessionManager.hlsStatsReporter = reporter
@@ -569,6 +571,7 @@ internal class CallJoinCoordinator(
             callRegistry.markActive()
             state._connection.value = RealtimeConnection.Connected
             observePlaybackEnded()
+            observeLiveEnded()
             Success(session)
         }
     }
@@ -600,13 +603,24 @@ internal class CallJoinCoordinator(
             sessionManager.hlsStatsReporter?.stop()
             val previous = sessionManager.hlsPlayer.value
             previous?.let { safeCall { it.setPlaybackListener(null) } }
-            sessionManager.hlsPlayer.value = player
+            installPlayer(player)
             val reporter = playbackJoinResponse?.let { startHlsStatsReporter(player, it) }
             sessionManager.hlsStatsReporter = reporter
             observePlayback(player, reporter)
             state._playbackType.value = PlaybackType.Hls(playlistUrl)
             previous?.release()
         }
+    }
+
+    /**
+     * Publishes [player] as the call's player, then applies the call's audio and pause settings
+     * to it. Published first: a concurrent `setIncomingAudioEnabled` or `setHlsPlaybackPaused`
+     * then either finds this player or has already stored the value read here.
+     */
+    private fun installPlayer(player: HlsPlayer) {
+        sessionManager.hlsPlayer.value = player
+        player.setAudioEnabled(sessionManager.hlsAudioEnabled)
+        player.setPaused(sessionManager.hlsPaused.value)
     }
 
     /** Stats reporting is best effort: a reporter that fails to start leaves playback running. */
@@ -643,9 +657,10 @@ internal class CallJoinCoordinator(
      * Leaves the call once its session ends while joined over HLS. With no SFU there is no SFU
      * call-ended event, so a missed coordinator `call.ended` event would keep the viewer
      * connected. Reads the session's end time rather than [CallState.endedAt], which is also
-     * set when the host goes back to backstage: like WebRTC viewers, HLS viewers stay then. An
-     * end time already set at join does not count. Cancelled when playback is cleared, and leave
-     * runs only once, so this never leaves a second time after `call.ended`.
+     * set when the host goes back to backstage. That return to backstage is handled by
+     * [observeLiveEnded]. An end time already set at join does not count. Cancelled when
+     * playback is cleared, and leave runs only once, so this never leaves a second time
+     * after `call.ended`.
      */
     private fun observePlaybackEnded() {
         val endedAtOnJoin = state.session.value?.endedAt
@@ -658,6 +673,30 @@ internal class CallJoinCoordinator(
                     message = "call-ended-during-hls-playback",
                 ),
             )
+        }
+    }
+
+    /**
+     * Leaves an HLS viewer when the livestream stops and the call returns to backstage.
+     * WebRTC viewers get that from the SFU `callEnded` event. HLS has no SFU, so this watches
+     * [CallState.backstage]. The value already set when playback starts is ignored, so joining
+     * a call that is already backstage does not leave. A viewer with
+     * [OwnCapability.JoinBackstage] stays. Cancelled when playback is cleared.
+     */
+    private fun observeLiveEnded() {
+        sessionManager.liveEndedJob = scope.launch {
+            state.backstage.drop(1).collect { backstage ->
+                if (!backstage) return@collect
+                if (OwnCapability.JoinBackstage in state.ownCapabilities.value) return@collect
+                if (lifecycle.hasLeaveStarted()) return@collect
+                logger.i { "[joinPlayback] Live ended during HLS playback — leaving" }
+                lifecycle.leave(
+                    CallLeaveReason.Backend(
+                        cause = BackendCause.CALL_ENDED_EVENT,
+                        message = "live-ended-during-hls-playback",
+                    ),
+                )
+            }
         }
     }
 
