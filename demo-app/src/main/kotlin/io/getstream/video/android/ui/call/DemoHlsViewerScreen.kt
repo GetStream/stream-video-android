@@ -60,8 +60,8 @@ fun DemoHlsViewerScreen(
             .fillMaxSize()
             .clickable {
                 val nowPaused = !paused
-                call.setHlsPlaybackPaused(nowPaused)
-                // A pause silences the broadcast, like LivestreamPlayer does for WebRTC.
+                // Leave can ignore the pause, and then the mute would no longer match the broadcast.
+                if (!call.setHlsPlaybackPaused(nowPaused)) return@clickable
                 audioEnabled = !nowPaused
                 call.setIncomingAudioEnabled(audioEnabled)
             },

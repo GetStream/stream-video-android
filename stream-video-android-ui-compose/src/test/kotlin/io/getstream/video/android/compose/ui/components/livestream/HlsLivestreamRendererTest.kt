@@ -84,6 +84,7 @@ internal class HlsLivestreamRendererTest {
             val value = firstArg<Boolean>()
             pausedFlow.value = value
             paused += value
+            true
         }
     }
 
@@ -129,6 +130,20 @@ internal class HlsLivestreamRendererTest {
     }
 
     @Test
+    fun `a tap the call ignores reports nothing`() {
+        val ignored = mockk<Call> {
+            every { hlsPlaybackPaused } returns MutableStateFlow(false)
+            every { setHlsPlaybackPaused(any()) } returns false
+        }
+        val view = show(call = ignored)
+
+        view.tap()
+
+        assertThat(callbacks).isEmpty()
+        assertThat(audio).isEmpty()
+    }
+
+    @Test
     fun `tapping does nothing when pausing is disabled`() {
         val view = show(enablePausing = false)
 
@@ -152,6 +167,7 @@ internal class HlsLivestreamRendererTest {
     private fun show(
         enablePausing: Boolean = true,
         onPausedPlayer: ((Boolean) -> Unit)? = { callbacks += it },
+        call: Call = this.call,
     ): View {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         activities += controller

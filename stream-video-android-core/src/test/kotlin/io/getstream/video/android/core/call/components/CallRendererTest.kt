@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Test
 import stream.video.sfu.models.TrackType
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 /**
  * Unit tests for [CallRenderer], which binds tracks to renderers and forwards
@@ -40,7 +42,10 @@ class CallRendererTest {
 
     private val sessionManager = CallSessionManager()
 
-    private fun renderer(hasLeaveStarted: () -> Boolean = { false }) = CallRenderer(
+    private fun renderer(
+        hasLeaveStarted: () -> Boolean = { false },
+        withLeaveLock: (() -> Unit) -> Unit = { it() },
+    ) = CallRenderer(
         type = "default",
         id = "call-id",
         scope = mockk(relaxed = true),
@@ -49,6 +54,7 @@ class CallRendererTest {
         eglBase = { mockk(relaxed = true) },
         callSessionId = { "call-id" },
         hasLeaveStarted = hasLeaveStarted,
+        withLeaveLock = withLeaveLock,
     )
 
     @Test
@@ -224,7 +230,31 @@ class CallRendererTest {
         renderer().setHlsPlaybackPaused(true)
         sessionManager.hlsPaused.value = false
 
-        renderer(hasLeaveStarted = { true }).setHlsPlaybackPaused(true)
+        assertThat(renderer(hasLeaveStarted = { true }).setHlsPlaybackPaused(true)).isFalse()
+
+        assertThat(sessionManager.hlsPaused.value).isFalse()
+    }
+
+    @Test
+    fun `a pause that overlaps the leave reset cannot land after it`() {
+        val entered = CountDownLatch(1)
+        val reset = CountDownLatch(1)
+        var left = false
+        val pausing = renderer(
+            hasLeaveStarted = { left },
+            withLeaveLock = { block ->
+                entered.countDown()
+                reset.await()
+                block()
+            },
+        )
+
+        val writer = thread { pausing.setHlsPlaybackPaused(true) }
+        entered.await()
+        left = true
+        sessionManager.hlsPaused.value = false
+        reset.countDown()
+        writer.join()
 
         assertThat(sessionManager.hlsPaused.value).isFalse()
     }

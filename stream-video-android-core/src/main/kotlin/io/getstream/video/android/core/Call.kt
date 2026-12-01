@@ -555,6 +555,7 @@ public class Call(
         eglBase = { eglBase },
         callSessionId = { sessionId },
         hasLeaveStarted = { lifecycle.hasLeaveStarted() },
+        withLeaveLock = { block -> lifecycle.withLeaveLock(block) },
     )
 
     internal val clientCapabilities = ConcurrentHashMap<String, ClientCapability>().apply {
@@ -1448,11 +1449,12 @@ public class Call(
      * Beta: HLS delivery is enabled per call type by Stream and may change.
      *
      * @param paused `true` to pause the broadcast, `false` to resume it.
+     * @return `false` when the call has been left and the pause was ignored. Listeners should
+     * treat that as "nothing changed".
      */
     @ExperimentalStreamVideoApi
-    public fun setHlsPlaybackPaused(
-        paused: Boolean,
-    ): Unit = callRenderer.setHlsPlaybackPaused(paused)
+    public fun setHlsPlaybackPaused(paused: Boolean): Boolean =
+        callRenderer.setHlsPlaybackPaused(paused)
 
     @InternalStreamVideoApi
     public val debug = Debug(this)

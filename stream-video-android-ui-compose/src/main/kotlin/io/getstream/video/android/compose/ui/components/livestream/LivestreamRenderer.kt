@@ -115,7 +115,8 @@ internal fun BoxScope.HlsLivestreamRenderer(
             .fillMaxSize()
             .clickable(enabled = enablePausing && onPausedPlayer != null) {
                 val paused = !isPaused
-                call.setHlsPlaybackPaused(paused)
+                // Leave can ignore the pause. The callbacks would then claim a change that did not happen.
+                if (!call.setHlsPlaybackPaused(paused)) return@clickable
                 onPausedPlayer?.invoke(paused)
                 onAudioToggle(!paused)
             },

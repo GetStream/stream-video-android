@@ -12447,7 +12447,7 @@ public final class io/getstream/video/android/core/Call {
 	public final fun setAudioFilter (Lio/getstream/video/android/core/call/audio/InputAudioFilter;)V
 	public final fun setAudioProcessingEnabled (Z)V
 	public final fun setE2EEManager-IoAF18A (Lio/getstream/video/android/core/e2ee/E2EEManager;)Ljava/lang/Object;
-	public final fun setHlsPlaybackPaused (Z)V
+	public final fun setHlsPlaybackPaused (Z)Z
 	public final fun setIncomingAudioEnabled (ZLjava/util/List;)V
 	public static synthetic fun setIncomingAudioEnabled$default (Lio/getstream/video/android/core/Call;ZLjava/util/List;ILjava/lang/Object;)V
 	public final fun setIncomingVideoEnabled (Ljava/lang/Boolean;Ljava/util/List;)V
