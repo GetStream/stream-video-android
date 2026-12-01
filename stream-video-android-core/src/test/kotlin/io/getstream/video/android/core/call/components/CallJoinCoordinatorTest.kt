@@ -1136,7 +1136,7 @@ class CallJoinCoordinatorTest {
                 },
             )
 
-            coordinator.join()
+            coordinator.join(enableHlsPlayback = true)
             advanceUntilIdle()
             coordinator.onHlsBroadcastingStarted(RESTARTED_HLS_URL)
 
