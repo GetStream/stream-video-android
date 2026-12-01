@@ -186,6 +186,8 @@ internal class CallLifecycleManager(
         sessionManager.hlsStatsReporter = null
         sessionManager.playbackEndedJob?.cancel()
         sessionManager.playbackEndedJob = null
+        sessionManager.liveEndedJob?.cancel()
+        sessionManager.liveEndedJob = null
         // Taken atomically: leave and cleanup() both clear playback and may run concurrently, and
         // only the one that takes the player releases it.
         val player = sessionManager.hlsPlayer.getAndUpdate { null }
