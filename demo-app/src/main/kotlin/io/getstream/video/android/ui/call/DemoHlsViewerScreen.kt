@@ -16,6 +16,8 @@
 
 package io.getstream.video.android.ui.call
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,8 +30,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.getstream.video.android.compose.ui.components.call.controls.actions.LeaveCallAction
+import io.getstream.video.android.compose.ui.components.livestream.LivestreamPlayer
 import io.getstream.video.android.compose.ui.components.livestream.LivestreamPlayerOverlay
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
@@ -38,7 +44,8 @@ import io.getstream.video.android.hls.HlsVideoRenderer
 /**
  * The viewer screen for a call the backend serves as HLS: the broadcast under the same overlay as
  * the WebRTC livestream player (live badge, participant count, duration and a mute toggle), plus a
- * leave button.
+ * leave button. Tapping the broadcast pauses it, like [LivestreamPlayer], and tapping again
+ * resumes it at the live edge.
  */
 @OptIn(ExperimentalStreamVideoApi::class)
 @Composable
@@ -47,11 +54,32 @@ fun DemoHlsViewerScreen(
     onLeave: () -> Unit,
 ) {
     var audioEnabled by rememberSaveable { mutableStateOf(true) }
-    Box(modifier = Modifier.fillMaxSize()) {
+    val paused by call.hlsPlaybackPaused.collectAsStateWithLifecycle()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable {
+                val nowPaused = !paused
+                // Leave can ignore the pause, and then the mute would no longer match the broadcast.
+                if (!call.setHlsPlaybackPaused(nowPaused)) return@clickable
+                audioEnabled = !nowPaused
+                call.setIncomingAudioEnabled(audioEnabled)
+            },
+        contentAlignment = Alignment.Center,
+    ) {
         HlsVideoRenderer(
             call = call,
             modifier = Modifier.fillMaxSize(),
         )
+        if (paused) {
+            Image(
+                modifier = Modifier.alpha(0.75f),
+                painter = painterResource(
+                    id = io.getstream.video.android.ui.common.R.drawable.stream_video_ic_play,
+                ),
+                contentDescription = "Play",
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()

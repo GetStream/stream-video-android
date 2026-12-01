@@ -67,6 +67,13 @@ public interface HlsPlayer {
      */
     public fun setAudioEnabled(enabled: Boolean)
 
+    /**
+     * Pauses playback when [paused] is true. Resuming restarts at the live edge, which moved on
+     * while the player was paused. A pause stays across [attach], so a recreated renderer does not
+     * resume it. Called by the SDK for [Call.setHlsPlaybackPaused], from any thread.
+     */
+    public fun setPaused(paused: Boolean) {}
+
     /** Stops playback for good. Called by the SDK when the call is left, from any thread. */
     public fun release()
 

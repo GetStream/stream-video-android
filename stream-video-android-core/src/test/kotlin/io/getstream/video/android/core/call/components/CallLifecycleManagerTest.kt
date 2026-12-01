@@ -158,6 +158,18 @@ class CallLifecycleManagerTest {
     }
 
     @Test
+    fun `leave clears the HLS pause so a later join plays`() = runTest(testDispatcher) {
+        sessionManager.playbackSession = mockk(relaxed = true)
+        sessionManager.hlsPlayer.value = mockk(relaxed = true)
+        sessionManager.hlsPaused.value = true
+
+        manager().leave("user")
+        advanceUntilIdle()
+
+        assertThat(sessionManager.hlsPaused.value).isFalse()
+    }
+
+    @Test
     fun `leave marks the call left until the next join resets the guard`() = runTest(
         testDispatcher,
     ) {

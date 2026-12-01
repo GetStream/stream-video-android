@@ -184,6 +184,21 @@ public class Call(
     @ExperimentalStreamVideoApi
     public val hlsPlayer: StateFlow<HlsPlayer?> get() = sessionManager.hlsPlayer
 
+    /**
+     * Whether the viewer has paused the HLS broadcast with [setHlsPlaybackPaused]. False unless
+     * it was set. [leave] clears it, including a pause made before [join]. A renderer uses it
+     * to show the pause, so the icon survives the renderer leaving the screen, for example while
+     * the host is backstage.
+     *
+     * This is the viewer's own pause, not [CallState.hlsPlaybackState]: that is also
+     * [io.getstream.video.android.core.call.hls.HlsPlaybackState.Paused] when the system holds
+     * playback, such as during a phone call.
+     *
+     * Beta: HLS delivery is enabled per call type by Stream and may change.
+     */
+    @ExperimentalStreamVideoApi
+    public val hlsPlaybackPaused: StateFlow<Boolean> get() = sessionManager.hlsPaused
+
     var sessionId: String
         get() = sessionManager.sessionId
         set(value) {
@@ -540,6 +555,8 @@ public class Call(
         callAnalytics = callAnalytics,
         eglBase = { eglBase },
         callSessionId = { sessionId },
+        hasLeaveStarted = { lifecycle.hasLeaveStarted() },
+        withLeaveLock = { block -> lifecycle.withLeaveLock(block) },
     )
 
     internal val clientCapabilities = ConcurrentHashMap<String, ClientCapability>().apply {
@@ -1415,6 +1432,31 @@ public class Call(
      */
     fun setIncomingAudioEnabled(enabled: Boolean, sessionIds: List<String>? = null) =
         callRenderer.setIncomingAudioEnabled(enabled, sessionIds)
+
+    /**
+     * Pauses or resumes the call's HLS broadcast while [CallState.playbackType] is
+     * [io.getstream.video.android.core.model.PlaybackType.Hls]. Resuming restarts at the live
+     * edge, which moved on while the broadcast was paused.
+     *
+     * The setting can be made before HLS playback starts, and it also applies to the player that
+     * replaces the current one when the host restarts the broadcast. Leaving the call clears it,
+     * and a pause requested after the call has been left is ignored. Read it back from
+     * [hlsPlaybackPaused].
+     * [CallState.hlsPlaybackState] reports [io.getstream.video.android.core.call.hls.HlsPlaybackState.Paused]
+     * while the broadcast is paused. The flag is still stored when the call plays over WebRTC,
+     * where there is no HLS player to pause.
+     *
+     * `LivestreamPlayer` calls this when the viewer taps the broadcast.
+     *
+     * Beta: HLS delivery is enabled per call type by Stream and may change.
+     *
+     * @param paused `true` to pause the broadcast, `false` to resume it.
+     * @return `false` when the call has been left and the pause was ignored. Listeners should
+     * treat that as "nothing changed".
+     */
+    @ExperimentalStreamVideoApi
+    public fun setHlsPlaybackPaused(paused: Boolean): Boolean =
+        callRenderer.setHlsPlaybackPaused(paused)
 
     @InternalStreamVideoApi
     public val debug = Debug(this)

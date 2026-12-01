@@ -81,7 +81,7 @@ public class ExoHlsPlayerFactory : HlsPlayerFactory() {
  *
  * Failed loads are retried, see [HlsLoadErrorHandlingPolicy]. Before the first frame that has a
  * limit: playback that has not started [FIRST_FRAME_TIMEOUT_MS] after the player was built stops
- * with the error [ERROR_LOAD_TIMEOUT].
+ * with the error [ERROR_LOAD_TIMEOUT]. A pause stops that clock, and resuming starts it again.
  */
 @OptIn(ExperimentalStreamVideoApi::class)
 internal class ExoHlsPlayer(
@@ -98,6 +98,7 @@ internal class ExoHlsPlayer(
     private var player: ExoPlayer? = null
     private var surface: SurfaceView? = null
     private var audioEnabled = true
+    private var paused = false
     private var released = false
     private var playbackListener: HlsPlaybackListener? = null
     private var reportedState: HlsPlaybackState? = null
@@ -120,7 +121,7 @@ internal class ExoHlsPlayer(
             surface = surfaceView
             fitSurfaceToVideo()
         }
-        player.play()
+        player.playWhenReady = !paused
     }
 
     override fun detach(surfaceView: SurfaceView) {
@@ -134,6 +135,25 @@ internal class ExoHlsPlayer(
             audioEnabled = enabled
             player?.volume = volumeFor(enabled)
         }
+    }
+
+    override fun setPaused(paused: Boolean) = runOnMain {
+        if (released || this.paused == paused) return@runOnMain
+        this.paused = paused
+        val player = player ?: return@runOnMain
+        if (paused) {
+            // A viewer who paused before the first frame did not fail to load.
+            mainHandler.removeCallbacks(firstFrameTimeout)
+            player.pause()
+            return@runOnMain
+        }
+        // An idle player already timed out, see onFirstFrameTimeout.
+        if (!hasPlayed && player.playbackState != Player.STATE_IDLE) {
+            mainHandler.postDelayed(firstFrameTimeout, FIRST_FRAME_TIMEOUT_MS)
+        } else if (player.isCurrentMediaItemLive) {
+            player.seekToDefaultPosition()
+        }
+        player.play()
     }
 
     override fun release() {
@@ -303,7 +323,7 @@ internal class ExoHlsPlayer(
                     .build(),
             )
             player.prepare()
-            mainHandler.postDelayed(firstFrameTimeout, FIRST_FRAME_TIMEOUT_MS)
+            if (!paused) mainHandler.postDelayed(firstFrameTimeout, FIRST_FRAME_TIMEOUT_MS)
         } catch (error: Throwable) {
             player.release()
             throw error
