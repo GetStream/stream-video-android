@@ -25,6 +25,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSourceException
 import com.google.common.truth.Truth.assertThat
+import io.getstream.video.android.core.call.hls.HlsPlaybackError
 import io.getstream.video.android.core.call.hls.HlsPlaybackListener
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
 import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
@@ -196,7 +197,7 @@ internal class ExoHlsPlayerTest {
                     states += state
                 }
 
-                override fun onPlaybackError(code: String) = Unit
+                override fun onPlaybackError(error: HlsPlaybackError) = Unit
             },
         )
         shadowOf(Looper.getMainLooper()).idle()
@@ -243,13 +244,13 @@ internal class ExoHlsPlayerTest {
 
     @Test
     fun `playback that never starts stops with a load timeout`() {
-        val errors = mutableListOf<String>()
+        val errors = mutableListOf<HlsPlaybackError>()
         player.setPlaybackListener(
             object : HlsPlaybackListener {
                 override fun onPlaybackStateChanged(state: HlsPlaybackState) = Unit
 
-                override fun onPlaybackError(code: String) {
-                    errors += code
+                override fun onPlaybackError(error: HlsPlaybackError) {
+                    errors += error
                 }
             },
         )
@@ -257,7 +258,9 @@ internal class ExoHlsPlayerTest {
 
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(FIRST_FRAME_TIMEOUT_MS))
 
-        assertThat(errors).containsExactly(ERROR_LOAD_TIMEOUT)
+        assertThat(errors).containsExactly(
+            HlsPlaybackError(reason = HlsPlaybackError.Reason.Network, code = ERROR_LOAD_TIMEOUT),
+        )
         assertThat(player.exoPlayer!!.playbackState).isEqualTo(Player.STATE_IDLE)
     }
 

@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
  */
 internal class HlsPlaybackObserver(
     private val playbackState: MutableStateFlow<HlsPlaybackState?>,
-    private val playbackError: MutableStateFlow<String?>,
+    private val playbackError: MutableStateFlow<HlsPlaybackError?>,
     private val statsReporter: HlsStatsReporter?,
 ) : HlsPlaybackListener {
 
@@ -45,11 +45,11 @@ internal class HlsPlaybackObserver(
         }
     }
 
-    override fun onPlaybackError(code: String) {
+    override fun onPlaybackError(error: HlsPlaybackError) {
         synchronized(lock) {
             if (closed) return
-            playbackError.value = code
-            statsReporter?.onPlaybackError(code)
+            playbackError.value = error
+            statsReporter?.onPlaybackError(error.code)
         }
     }
 

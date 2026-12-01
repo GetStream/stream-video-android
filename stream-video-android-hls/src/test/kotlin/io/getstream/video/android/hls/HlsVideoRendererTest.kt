@@ -25,8 +25,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Recomposer
-import androidx.compose.runtime.State
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -152,26 +150,15 @@ internal class HlsVideoRendererTest {
     }
 
     @Test
-    fun `the audio toggle mutes the player and a replacement player starts muted`() {
+    fun `showing the renderer leaves the call's audio setting alone`() {
         val player = FakeHlsPlayer(URL)
-        val hlsPlayer = MutableStateFlow<HlsPlayer?>(player)
-        val audioEnabled = mutableStateOf(true)
-        show(call(hlsPlayer), audioEnabled)
-        assertThat(player.audioEnabled).isTrue()
+        show(call(MutableStateFlow(player)))
 
-        audioEnabled.value = false
-        settle()
-        assertThat(player.audioEnabled).isFalse()
-
-        val replacement = FakeHlsPlayer(OTHER_URL)
-        hlsPlayer.value = replacement
-        settle()
-        assertThat(replacement.audioEnabled).isFalse()
+        assertThat(player.audioEnabled).isNull()
     }
 
     private fun show(
         call: Call,
-        audioEnabled: State<Boolean> = mutableStateOf(true),
     ): Pair<ComponentActivity, ActivityController<ComponentActivity>> {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         activities += controller
@@ -182,7 +169,6 @@ internal class HlsVideoRendererTest {
                 HlsVideoRenderer(
                     call = call,
                     modifier = Modifier.fillMaxSize(),
-                    audioEnabled = audioEnabled.value,
                 )
             }
         }
