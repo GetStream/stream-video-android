@@ -698,8 +698,8 @@ public class Call(
         ring: Boolean = false,
         notify: Boolean = false,
         hintHighScaleLivestreamPublisher: Boolean? = null,
-        enableHlsPlayback: Boolean = false,
         callJoinInterceptor: CallJoinInterceptor? = null,
+        enableHlsPlayback: Boolean = false,
     ): Result<RtcSession> = joinCoordinator.join(
         create,
         createOptions,
