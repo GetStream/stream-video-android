@@ -165,9 +165,11 @@ public class HlsPlaybackMetrics(
 )
 
 /**
- * Builds the [HlsPlayer] for a call the backend serves as HLS. Pass one to
- * [StreamVideoBuilder] to enable HLS playback: without it the SDK never asks the backend for HLS,
- * and every call joins over WebRTC.
+ * Builds the [HlsPlayer] for a call the backend serves as HLS. Register one on
+ * [StreamVideoBuilder]. A join asks for HLS with `enableHlsPlayback` on
+ * [io.getstream.video.android.core.Call.join]. This factory plays the broadcast when that join
+ * is granted HLS. Without a factory the SDK does not declare HLS, because a grant carries no
+ * SFU credentials.
  *
  * Use `ExoHlsPlayerFactory` from the `stream-video-android-hls` artifact. Apps cannot provide
  * their own player.

@@ -326,16 +326,26 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
-    fun `first join declares HLS playback when a player factory is registered`() = runTest(
-        testDispatcher,
-    ) {
+    fun `first join declares HLS playback when the caller opts in and a player exists`() =
+        runTest(testDispatcher) {
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+
+            coordinator().join(enableHlsPlayback = true)
+            advanceUntilIdle()
+
+            verifyPlaybackCapabilities(listOf("hls"))
+        }
+
+    @Test
+    fun `first join does not declare HLS playback without an opt in`() = runTest(testDispatcher) {
         stubJoinCall(Success(mockJoinResponse))
         coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
 
         coordinator().join()
         advanceUntilIdle()
 
-        verifyPlaybackCapabilities(listOf("hls"))
+        verifyPlaybackCapabilities(null)
     }
 
     @Test
@@ -345,7 +355,7 @@ class CallJoinCoordinatorTest {
         stubJoinCall(Success(mockJoinResponse))
         coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
 
-        coordinator(createHlsPlayer = null).join()
+        coordinator(createHlsPlayer = null).join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         verifyPlaybackCapabilities(null)
@@ -943,7 +953,7 @@ class CallJoinCoordinatorTest {
     fun `HLS playback joins without an SFU connection`() = runTest(testDispatcher) {
         stubHlsPlayback()
 
-        val result = coordinator().join()
+        val result = coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         assertThat((result as Success).value).isSameInstanceAs(playbackSession)
@@ -971,7 +981,7 @@ class CallJoinCoordinatorTest {
                 reportedResponse = response
                 reporter
             },
-        ).join()
+        ).join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         assertThat(reportedPlayer).isSameInstanceAs(hlsPlayer)
@@ -993,7 +1003,7 @@ class CallJoinCoordinatorTest {
     ) {
         stubHlsPlayback()
 
-        coordinator(createHlsStatsReporter = { _, _ -> null }).join()
+        coordinator(createHlsStatsReporter = { _, _ -> null }).join(enableHlsPlayback = true)
         advanceUntilIdle()
         assertThat(hlsPlaybackStateFlow.value).isNull()
         assertThat(heldPlaybackObserver).isNotNull()
@@ -1016,7 +1026,7 @@ class CallJoinCoordinatorTest {
         stubHlsPlayback()
         every { hlsPlayer.setPlaybackListener(any()) } throws IllegalStateException("no listener")
 
-        val result = coordinator().join()
+        val result = coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         assertThat((result as Success).value).isSameInstanceAs(playbackSession)
@@ -1032,7 +1042,7 @@ class CallJoinCoordinatorTest {
         stubHlsPlayback()
         val reporter = mockk<HlsStatsReporter>(relaxed = true)
 
-        coordinator(createHlsStatsReporter = { _, _ -> reporter }).join()
+        coordinator(createHlsStatsReporter = { _, _ -> reporter }).join(enableHlsPlayback = true)
         advanceUntilIdle()
         val listener = playerListener!!
         listener.onPlaybackStateChanged(HlsPlaybackState.Ended)
@@ -1074,7 +1084,7 @@ class CallJoinCoordinatorTest {
                     if (player === restartedPlayer) restartedReporter else firstReporter
                 },
             )
-            coordinator.join()
+            coordinator.join(enableHlsPlayback = true)
             advanceUntilIdle()
             val firstObserver = heldPlaybackObserver!!
 
@@ -1106,7 +1116,7 @@ class CallJoinCoordinatorTest {
                 },
             )
 
-            coordinator.join()
+            coordinator.join(enableHlsPlayback = true)
             advanceUntilIdle()
             coordinator.onHlsBroadcastingStarted(RESTARTED_HLS_URL)
 
@@ -1126,7 +1136,7 @@ class CallJoinCoordinatorTest {
                 },
             )
 
-            coordinator.join()
+            coordinator.join(enableHlsPlayback = true)
             advanceUntilIdle()
             coordinator.onHlsBroadcastingStarted(RESTARTED_HLS_URL)
 
@@ -1142,7 +1152,7 @@ class CallJoinCoordinatorTest {
             created++
             hlsPlayer
         })
-        coordinator.join()
+        coordinator.join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         coordinator.onHlsBroadcastingStarted(HLS_URL)
@@ -1172,7 +1182,7 @@ class CallJoinCoordinatorTest {
         stubHlsPlayback()
         val result = coordinator(
             createHlsStatsReporter = { _, _ -> throw IllegalStateException("no stats") },
-        ).join()
+        ).join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         assertThat((result as Success).value).isSameInstanceAs(playbackSession)
@@ -1198,9 +1208,9 @@ class CallJoinCoordinatorTest {
         stubHlsPlayback()
         val coordinator = coordinator()
 
-        coordinator.join()
+        coordinator.join(enableHlsPlayback = true)
         advanceUntilIdle()
-        val second = coordinator.join()
+        val second = coordinator.join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         assertThat((second as Success).value).isSameInstanceAs(playbackSession)
@@ -1218,7 +1228,7 @@ class CallJoinCoordinatorTest {
         )
         stubJoinCall(Success(mockJoinResponse))
 
-        val result = coordinator().join()
+        val result = coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         assertThat(result).isInstanceOf(Failure::class.java)
@@ -1249,7 +1259,7 @@ class CallJoinCoordinatorTest {
             )
             stubJoinCall(Success(mockJoinResponse))
 
-            val result = coordinator().join()
+            val result = coordinator().join(enableHlsPlayback = true)
             advanceUntilIdle()
 
             assertThat(result).isInstanceOf(Failure::class.java)
@@ -1265,7 +1275,7 @@ class CallJoinCoordinatorTest {
     fun `an HLS grant without a player factory fails the join`() = runTest(testDispatcher) {
         stubHlsPlayback()
 
-        val result = coordinator(createHlsPlayer = null).join()
+        val result = coordinator(createHlsPlayer = null).join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         assertThat(result).isInstanceOf(Failure::class.java)
@@ -1275,12 +1285,31 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `an HLS grant for a join that did not opt in fails the join`() = runTest(testDispatcher) {
+        stubHlsPlayback()
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Failure::class.java)
+        assertThat(connectionFlow.value).isInstanceOf(RealtimeConnection.Failed::class.java)
+        assertThat(playbackTypeFlow.value).isEqualTo(PlaybackType.WebRtc)
+        assertThat(heldPlaybackSession).isNull()
+        assertThat(hlsPlayerFlow.value).isNull()
+        verify(exactly = 0) { callRegistry.markActive() }
+        coVerify(exactly = 0) { mockSession.connectInternal() }
+        verifyPlaybackCapabilities(null)
+    }
+
+    @Test
     fun `a player that cannot be created fails the HLS join without installing it`() = runTest(
         testDispatcher,
     ) {
         stubHlsPlayback()
 
-        val result = coordinator(createHlsPlayer = { error("no player") }).join()
+        val result = coordinator(
+            createHlsPlayer = { error("no player") },
+        ).join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         assertThat(result).isInstanceOf(Failure::class.java)
@@ -1310,7 +1339,7 @@ class CallJoinCoordinatorTest {
         }
 
         val coordinator = coordinator()
-        val first = coordinator.join()
+        val first = coordinator.join(enableHlsPlayback = true)
 
         assertThat(first).isInstanceOf(Failure::class.java)
         assertThat(playbackTypeFlow.value).isEqualTo(PlaybackType.WebRtc)
@@ -1320,7 +1349,7 @@ class CallJoinCoordinatorTest {
         verify(exactly = 0) { callRegistry.markActive() }
 
         advanceUntilIdle()
-        val second = coordinator.join()
+        val second = coordinator.join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         assertThat((second as Success).value).isSameInstanceAs(playbackSession)
@@ -1334,7 +1363,7 @@ class CallJoinCoordinatorTest {
     fun `the call ending during HLS playback leaves the call`() = runTest(testDispatcher) {
         stubHlsPlayback()
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
         verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
 
@@ -1359,7 +1388,7 @@ class CallJoinCoordinatorTest {
         callSessionFlow.value = callSession(endedAt = previousEnd)
         stubHlsPlayback()
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
         // A call update that writes the same end time again is not a new end.
         callSessionFlow.value = callSession()
@@ -1376,7 +1405,7 @@ class CallJoinCoordinatorTest {
     ) {
         stubHlsPlayback()
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
         callSessionFlow.value = callSession(
             liveEndedAt = OffsetDateTime.of(2026, 1, 2, 0, 0, 0, 0, ZoneOffset.UTC),
@@ -1394,7 +1423,7 @@ class CallJoinCoordinatorTest {
     ) {
         stubHlsPlayback()
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
         verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
 
@@ -1419,7 +1448,7 @@ class CallJoinCoordinatorTest {
         stubHlsPlayback()
         capabilitiesFlow.value = listOf(OwnCapability.JoinBackstage)
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
         backstageFlow.value = true
         advanceUntilIdle()
@@ -1437,8 +1466,9 @@ class CallJoinCoordinatorTest {
     ) {
         stubHlsPlayback()
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
+        assertThat(heldLiveEndedJob!!.isActive).isTrue()
         every { lifecycle.hasLeaveStarted() } returns true
 
         backstageFlow.value = true
@@ -1454,7 +1484,7 @@ class CallJoinCoordinatorTest {
         stubHlsPlayback()
         backstageFlow.value = true
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
@@ -1468,7 +1498,7 @@ class CallJoinCoordinatorTest {
         val sessions = useRealLifecycle()
         stubHlsPlayback()
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
         val observer = sessions.playbackEndedJob!!
         val liveEnded = sessions.liveEndedJob!!
@@ -1493,7 +1523,7 @@ class CallJoinCoordinatorTest {
         val guestGate = CompletableDeferred<Unit>()
         every { clientImpl.guestUserJob } returns testScope.async { guestGate.await() }
 
-        val join = async { coordinator().join() }
+        val join = async { coordinator().join(enableHlsPlayback = true) }
         advanceUntilIdle()
         lifecycle.leave("user")
         guestGate.complete(Unit)

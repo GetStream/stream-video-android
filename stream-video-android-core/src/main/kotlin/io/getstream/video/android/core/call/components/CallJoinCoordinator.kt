@@ -88,7 +88,8 @@ internal class CallJoinCoordinator(
     // Reads and clears the source of a ring-driven join; see Call.consumeJoinSource.
     private val consumeJoinSource: () -> RingJoinSource? = { null },
     // Returns the builder of the call's HLS player from a playlist URL, read at join time. Null
-    // when the app registered no HlsPlayerFactory: the join then never asks for HLS.
+    // when the app registered no HlsPlayerFactory. A join asks for HLS only when the caller
+    // passes enableHlsPlayback and this returns a player.
     private val hlsPlayerFactory: () -> ((playlistUrl: String) -> HlsPlayer)? = { null },
     // Builds the reporter of the HLS player's stats, or null when HLS stats are turned off, see
     // HlsStatsConfig.from.
@@ -136,8 +137,9 @@ internal class CallJoinCoordinator(
      * / call-scope cleanup does. Incoming accept can finish/recreate the Activity after the
      * SFU session is already in; aborting then would leave ringing Idle (Connecting…) forever.
      *
-     * Concurrent callers share one attempt. Join flags (`create`, `ring`, …) come from the
-     * waiter that created the flight. [CallJoinInterceptor] is first-non-cancelled-wins:
+     * Concurrent callers share one attempt. Join flags (`create`, `ring`, `enableHlsPlayback`,
+     * …) come from the waiter that created the flight. [CallJoinInterceptor] is
+     * first-non-cancelled-wins:
      * the first waiter whose coroutine is still not cancelled supplies it. A coalesced
      * caller's interceptor is used only if every earlier waiter has been cancelled (e.g.
      * Activity recreation). `join(null)` does not erase an earlier interceptor.
@@ -160,6 +162,7 @@ internal class CallJoinCoordinator(
         ring: Boolean = false,
         notify: Boolean = false,
         hintHighScaleLivestreamPublisher: Boolean? = null,
+        enableHlsPlayback: Boolean = false,
         callJoinInterceptor: CallJoinInterceptor? = null,
     ): Result<RtcSession> {
         callAnalytics.joinAnalytics.onJoinFunctionStart()
@@ -198,6 +201,7 @@ internal class CallJoinCoordinator(
                     ring,
                     notify,
                     hintHighScaleLivestreamPublisher,
+                    enableHlsPlayback,
                 )
             } finally {
                 // Freeze the live selection onto CallState before the flight is removed.
@@ -245,6 +249,7 @@ internal class CallJoinCoordinator(
         ring: Boolean,
         notify: Boolean,
         hintHighScaleLivestreamPublisher: Boolean?,
+        enableHlsPlayback: Boolean,
     ): Result<RtcSession> {
         // Subsequent join() calls while a session is live return that session instead of
         // building a second one. [joinInternal] repeats the same check for direct callers.
@@ -303,6 +308,7 @@ internal class CallJoinCoordinator(
                 ring,
                 notify,
                 hintHighScaleLivestreamPublisher,
+                enableHlsPlayback,
                 JoinAnalyticsModel(retryCount, JoinReason.FirstAttempt, joinSource),
             )
             if (result is Success) {
@@ -416,6 +422,7 @@ internal class CallJoinCoordinator(
         ring: Boolean = false,
         notify: Boolean = false,
         hintHighScaleLivestreamPublisher: Boolean? = null,
+        enableHlsPlayback: Boolean = false,
         joinAnalyticsModel: JoinAnalyticsModel,
     ): Result<RtcSession> {
         // Gate before any teardown: cancelSfuObservers() would leave the live session without
@@ -453,6 +460,14 @@ internal class CallJoinCoordinator(
             } else {
                 null
             }
+        // Declared only on this first join, and only when the caller opted in and a player
+        // exists to play the grant. Rejoin and migrate call joinRequest without capabilities,
+        // so they keep receiving SFU credentials. A grant without a player cannot fall back.
+        val playbackCapabilities = if (enableHlsPlayback) {
+            hlsPlayerFactory()?.let { listOf(PlaybackResponse.Type.Hls.value) }
+        } else {
+            null
+        }
         val result =
             apiClient.joinRequest(
                 options,
@@ -464,17 +479,20 @@ internal class CallJoinCoordinator(
                 // The coordinator rejects a join whose flag disagrees with the call. This is
                 // the first join; rejoin / migrate omit it and CallApiClient reads the manager.
                 e2ee = state.e2eeEnabled.value,
-                playbackCapabilities = hlsPlayerFactory()?.let {
-                    listOf(
-                        PlaybackResponse.Type.Hls.value,
-                    )
-                },
+                playbackCapabilities = playbackCapabilities,
             )
 
         if (result !is Success) {
             return result as Failure
         }
         result.value.playback?.let { playback ->
+            if (playbackCapabilities == null) {
+                logger.e {
+                    "[joinInternal] Playback granted for a join that did not opt into HLS " +
+                        "(type=${playback.type})"
+                }
+                return Failure(Error.GenericError("Unsupported playback type: ${playback.type}"))
+            }
             return joinPlayback(playback, result.value)
         }
         val sfuToken = result.value.credentials.token
