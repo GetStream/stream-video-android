@@ -51,8 +51,8 @@ internal class CallRenderer(
     private val callAnalytics: CallAnalytics,
     private val eglBase: () -> EglBase,
     private val callSessionId: () -> String,
-    private val hasLeaveStarted: () -> Boolean = { false },
-    private val withLeaveLock: (() -> Unit) -> Unit = { it() },
+    private val hasLeaveStarted: () -> Boolean,
+    private val withLeaveLock: (() -> Unit) -> Unit,
 ) {
     private val logger by taggedLogger("Call:Renderer:$type:$id")
 

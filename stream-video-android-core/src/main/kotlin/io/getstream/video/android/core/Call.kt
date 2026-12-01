@@ -185,9 +185,10 @@ public class Call(
     public val hlsPlayer: StateFlow<HlsPlayer?> get() = sessionManager.hlsPlayer
 
     /**
-     * Whether the viewer has paused the HLS broadcast with [setHlsPlaybackPaused]. False for a
-     * WebRTC call, and after [leave]. A renderer uses it to show the pause, so the icon survives
-     * the renderer leaving the screen, for example while the host is backstage.
+     * Whether the viewer has paused the HLS broadcast with [setHlsPlaybackPaused]. False unless
+     * it was set. [leave] clears it, including a pause made before [join]. A renderer uses it
+     * to show the pause, so the icon survives the renderer leaving the screen, for example while
+     * the host is backstage.
      *
      * This is the viewer's own pause, not [CallState.hlsPlaybackState]: that is also
      * [io.getstream.video.android.core.call.hls.HlsPlaybackState.Paused] when the system holds
@@ -1442,7 +1443,8 @@ public class Call(
      * and a pause requested after the call has been left is ignored. Read it back from
      * [hlsPlaybackPaused].
      * [CallState.hlsPlaybackState] reports [io.getstream.video.android.core.call.hls.HlsPlaybackState.Paused]
-     * while the broadcast is paused. Does nothing to a WebRTC call.
+     * while the broadcast is paused. The flag is still stored when the call plays over WebRTC,
+     * where there is no HLS player to pause.
      *
      * `LivestreamPlayer` calls this when the viewer taps the broadcast.
      *
