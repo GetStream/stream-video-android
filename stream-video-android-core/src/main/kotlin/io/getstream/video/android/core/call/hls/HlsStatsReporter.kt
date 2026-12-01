@@ -95,7 +95,7 @@ internal class HlsStatsClientInfo(
  * Reports one HLS playback session of a call to `hls_stats`: `started` when the player first
  * plays, `stats` every [HlsStatsConfig.intervalMs], and `ended` from [stop] or when the stream
  * ends. A session that fails before its first frame cannot recover, so it sends a single `ended`
- * with the error instead.
+ * with the error instead. So does a session stopped before its first frame after a load error.
  * Every report carries the same `user_session_id`.
  *
  * Reports are sent one at a time. Player events ride on the next report and are dropped only
@@ -169,9 +169,15 @@ internal class HlsStatsReporter(
         scope.launch { send(TYPE_ENDED, withStats = false, retry = true) }
     }
 
+    /** A load failed and the player retries it, forwarded by [HlsPlaybackObserver]. */
+    fun onLoadError(code: String) {
+        collector.onLoadError(code.take(MAX_ERROR_CODE_LENGTH))
+    }
+
     /**
      * Ends the session: stops periodic reports and ignores later player events, then sends
-     * `ended` if playback played. Safe to call more than once, from any thread.
+     * `ended` if playback played. A session that never played sends a single `ended` with the
+     * error if a load failed, and nothing otherwise. Safe to call more than once, from any thread.
      */
     fun stop() {
         val job: Job?
@@ -184,7 +190,12 @@ internal class HlsStatsReporter(
         }
         collector.finish()
         job?.cancel()
-        if (!sendEnded) return
+        if (!sendEnded) {
+            if (collector.errorCode != null) {
+                scope.launch { send(TYPE_ENDED, withStats = false, retry = true) }
+            }
+            return
+        }
         scope.launch {
             job?.join()
             // A stop right after the session began can cancel `started` before it went out.

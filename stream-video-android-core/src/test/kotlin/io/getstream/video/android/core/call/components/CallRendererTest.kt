@@ -16,8 +16,10 @@
 
 package io.getstream.video.android.core.call.components
 
+import com.google.common.truth.Truth.assertThat
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.connection.Subscriber
+import io.getstream.video.android.core.call.hls.HlsPlayer
 import io.getstream.video.android.core.model.AudioTrack
 import io.getstream.video.android.core.model.MediaTrack
 import io.getstream.video.android.core.model.PreferredVideoResolution
@@ -161,6 +163,35 @@ class CallRendererTest {
         renderer().setIncomingAudioEnabled(enabled = true, sessionIds = listOf("s1"))
 
         verify { audioTrack.enableAudio(true) }
+    }
+
+    @Test
+    fun `setIncomingAudioEnabled mutes the hls player when there is no sfu session`() {
+        val player = mockk<HlsPlayer>(relaxed = true)
+        sessionManager.hlsPlayer.value = player
+
+        renderer().setIncomingAudioEnabled(enabled = false)
+
+        verify { player.setAudioEnabled(false) }
+        assertThat(sessionManager.hlsAudioEnabled).isFalse()
+    }
+
+    @Test
+    fun `setIncomingAudioEnabled stores the setting before an hls player exists`() {
+        renderer().setIncomingAudioEnabled(enabled = false)
+
+        assertThat(sessionManager.hlsAudioEnabled).isFalse()
+    }
+
+    @Test
+    fun `setIncomingAudioEnabled for specific sessions leaves the hls player alone`() {
+        val player = mockk<HlsPlayer>(relaxed = true)
+        sessionManager.hlsPlayer.value = player
+
+        renderer().setIncomingAudioEnabled(enabled = false, sessionIds = listOf("s1"))
+
+        verify(exactly = 0) { player.setAudioEnabled(any()) }
+        assertThat(sessionManager.hlsAudioEnabled).isTrue()
     }
 
     private fun sessionWithAudioTrack(audioTrack: AudioTrack): RtcSession {

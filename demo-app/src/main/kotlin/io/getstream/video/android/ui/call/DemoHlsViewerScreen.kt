@@ -51,7 +51,6 @@ fun DemoHlsViewerScreen(
         HlsVideoRenderer(
             call = call,
             modifier = Modifier.fillMaxSize(),
-            audioEnabled = audioEnabled,
         )
         Box(
             modifier = Modifier
@@ -61,7 +60,10 @@ fun DemoHlsViewerScreen(
             LivestreamPlayerOverlay(
                 call = call,
                 isAudioEnabled = audioEnabled,
-                onAudioToggle = { audioEnabled = it },
+                onAudioToggle = { enabled ->
+                    call.setIncomingAudioEnabled(enabled)
+                    audioEnabled = enabled
+                },
             )
             LeaveCallAction(
                 modifier = Modifier

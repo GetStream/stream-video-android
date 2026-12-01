@@ -1405,6 +1405,10 @@ public class Call(
      * It's particularly useful in scenarios such as livestreams or group calls where the user may want to mute
      * specific participants' audio without affecting the overall session.
      *
+     * When the call plays HLS (see [CallState.playbackType]), a call-wide change also mutes or
+     * unmutes the broadcast, including a broadcast that starts later in the call. The broadcast
+     * has no per-participant audio, so a change for specific [sessionIds] does not reach it.
+     *
      * @param enabled `true` to enable (subscribe to) incoming audio, `false` to disable (unsubscribe from) it.
      * @param sessionIds Optional list of participant session IDs for which to toggle incoming audio.
      * If `null`, the audio setting is applied to all participants currently in the session.

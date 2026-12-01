@@ -70,11 +70,15 @@ internal class HlsStatsCollector(private val clock: HlsStatsClock) {
     private var stallMs = 0L
     private var maxStallMs = 0L
     private var lastErrorCode: String? = null
+    private var terminalErrorCode: String? = null
     private var lastMetrics: HlsPlaybackMetrics? = null
     private val events = ArrayDeque<HLSPlayerEvent>()
 
-    /** The code of the last playback error, or null if playback never failed. */
-    val errorCode: String? get() = synchronized(lock) { lastErrorCode }
+    /**
+     * The code that ends the session with an error, or null: the last playback error, or a load
+     * error before the first frame. Cleared when playback plays again.
+     */
+    val errorCode: String? get() = synchronized(lock) { terminalErrorCode }
 
     /** Applies a state change. Returns true when this is the first time playback plays. */
     fun onState(newState: HlsPlaybackState): Boolean = synchronized(lock) {
@@ -86,6 +90,7 @@ internal class HlsStatsCollector(private val clock: HlsStatsClock) {
         when (newState) {
             HlsPlaybackState.Playing -> {
                 endStall(now)
+                terminalErrorCode = null
                 playingSinceMs = now
                 firstPlay = !hasPlayed
                 hasPlayed = true
@@ -116,6 +121,21 @@ internal class HlsStatsCollector(private val clock: HlsStatsClock) {
         playingSinceMs = null
         endStall(now)
         state = null
+        terminalErrorCode = code
+        recordError(code)
+    }
+
+    /**
+     * Records a load error the player retries. Playback goes on, so only an error before the
+     * first frame can end the session with an error.
+     */
+    fun onLoadError(code: String) = synchronized(lock) {
+        if (finished) return
+        if (!hasPlayed) terminalErrorCode = code
+        recordError(code)
+    }
+
+    private fun recordError(code: String) {
         if (code == lastErrorCode) return
         lastErrorCode = code
         addEvent(EVENT_ERROR, mapOf("code" to code))

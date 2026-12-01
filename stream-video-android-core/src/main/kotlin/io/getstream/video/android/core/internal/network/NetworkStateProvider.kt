@@ -55,6 +55,13 @@ public class NetworkStateProvider(
 
         override fun onLost(network: Network) {
             logger.d { "[callback#onLost] #network; onLost :: $network" }
+            // Losing a network that is not the active one, e.g. mobile data after Wi-Fi took
+            // over, leaves the device online. No callback follows for the active network, so a
+            // disconnect here would never be undone.
+            if (isAnotherNetworkActive(network)) {
+                logger.d { "[callback#onLost] #network; another network is still active" }
+                return
+            }
             isConnected = false
             listeners.onDisconnected()
         }
@@ -91,6 +98,11 @@ public class NetworkStateProvider(
         scope.launch {
             forEach { it.onDisconnected() }
         }
+    }
+
+    private fun isAnotherNetworkActive(lost: Network): Boolean {
+        val active = runCatching { connectivityManager.activeNetwork }.getOrNull()
+        return active != null && active != lost && isConnected()
     }
 
     public fun isConnected(): Boolean {
