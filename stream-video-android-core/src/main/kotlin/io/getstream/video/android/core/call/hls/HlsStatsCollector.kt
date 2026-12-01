@@ -40,7 +40,7 @@ internal interface HlsStatsClock {
  * [HlsPlaybackState.Buffering] and ends when playback resumes. Loading before the first frame,
  * seeking and pausing are not stalls. Watch time counts [HlsPlaybackState.Playing] only.
  * [HlsPlaybackState.Ended] records a `stream_ended` event: the broadcast stopped and the viewer has
- * watched all of it.
+ * watched all of it. The first rendered frame records a `first_frame` event.
  *
  * Events stay buffered until a report carrying them is accepted, see [acknowledgeEvents].
  * Thread-safe: the player reports on the main thread while reports are built elsewhere.
@@ -52,6 +52,7 @@ internal class HlsStatsCollector(private val clock: HlsStatsClock) {
         const val EVENT_STALL_END = "stall_end"
         const val EVENT_ERROR = "error"
         const val EVENT_STREAM_ENDED = "stream_ended"
+        const val EVENT_FIRST_FRAME = "first_frame"
 
         /** Oldest events are dropped beyond this, so a long outage cannot grow the buffer forever. */
         const val MAX_BUFFERED_EVENTS = 1_000
@@ -62,6 +63,7 @@ internal class HlsStatsCollector(private val clock: HlsStatsClock) {
 
     private var state: HlsPlaybackState? = null
     private var hasPlayed = false
+    private var firstFrameRecorded = false
     private var finished = false
     private var playingSinceMs: Long? = null
     private var watchMs = 0L
@@ -133,6 +135,16 @@ internal class HlsStatsCollector(private val clock: HlsStatsClock) {
         if (finished) return
         if (!hasPlayed) terminalErrorCode = code
         recordError(code)
+    }
+
+    /**
+     * Records a `first_frame` event for the first frame the player rendered. Later first
+     * frames, rendered after the surface changes, are ignored.
+     */
+    fun onFirstFrame() = synchronized(lock) {
+        if (finished || firstFrameRecorded) return
+        firstFrameRecorded = true
+        addEvent(EVENT_FIRST_FRAME)
     }
 
     private fun recordError(code: String) {

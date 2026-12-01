@@ -36,6 +36,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import kotlin.math.min
 
 /** What the reporter needs from the `join_call` response that sent the viewer to HLS. */
 internal class HlsStatsConfig(
@@ -92,11 +93,12 @@ internal class HlsStatsClientInfo(
 }
 
 /**
- * Reports one HLS playback session of a call to `hls_stats`: `started` when the player first
- * plays, `stats` every [HlsStatsConfig.intervalMs], and `ended` from [stop] or when the stream
- * ends. A session that fails before its first frame cannot recover, so it sends a single `ended`
- * with the error instead. So does a session stopped before its first frame after a load error.
- * Every report carries the same `user_session_id`.
+ * Reports one HLS playback session of a call to `hls_stats`: `started` when the player starts
+ * loading, `stats` every [HlsStatsConfig.intervalMs] once playback first plays, and `ended` from
+ * [stop] or when the stream ends. Every session that started loading sends both `started` and
+ * `ended`, so the session shows on the call timeline even if it never played: a session that
+ * fails before its first frame cannot recover, so it ends there with the error. Every report
+ * carries the same `user_session_id`.
  *
  * Reports are sent one at a time. Player events ride on the next report and are dropped only
  * once it is handled: a failed `stats` report keeps them for the next interval, and `started` and
@@ -133,10 +135,18 @@ internal class HlsStatsReporter(
     private val sendMutex = Mutex()
     private val lock = Any()
 
-    // Guarded by [lock].
-    private var started = false
+    // Guarded by [lock]. [startedJob] is set once the player starts loading, [statsJob] once
+    // playback first plays.
     private var stopped = false
-    private var reportingJob: Job? = null
+    private var startedJob: Job? = null
+    private var statsJob: Job? = null
+
+    /** Wall time of `started`, taken when loading begins. Retries reuse it. Guarded by [lock]. */
+    private var startedAtMs: Long? = null
+
+    /** Wall time of `ended`, taken in [stop]. A later stats report must not pass it. */
+    @Volatile
+    private var endedAtMs: Long? = null
 
     @Volatile
     private var tokenRejected = false
@@ -146,70 +156,89 @@ internal class HlsStatsReporter(
     private var startedSent = false
 
     /**
-     * The player moved to [state], forwarded by [HlsPlaybackObserver]. Reporting begins when
-     * playback first plays. [HlsPlaybackState.Ended] means the broadcast stopped and the viewer
-     * has watched all of it, so the session ends there; a restart starts a new one.
+     * The player moved to [state], forwarded by [HlsPlaybackObserver]. The first state, usually
+     * [HlsPlaybackState.Loading], begins the session; periodic stats begin when playback first
+     * plays. [HlsPlaybackState.Ended] means the broadcast stopped and the viewer has watched all
+     * of it, so the session ends there; a restart starts a new one.
      */
     fun onPlaybackStateChanged(state: HlsPlaybackState) {
-        if (collector.onState(state)) startReporting()
+        begin()
+        if (collector.onState(state)) startStats()
         if (state == HlsPlaybackState.Ended) stop()
     }
 
     /**
-     * Playback failed with [code], forwarded by [HlsPlaybackObserver]. Before the first frame this
-     * ends the session with a single `ended` carrying the error.
+     * Playback failed with [code], forwarded by [HlsPlaybackObserver]. Before the first frame the
+     * session cannot recover, so it ends here with the error.
      */
     fun onPlaybackError(code: String) {
         collector.onError(code.take(MAX_ERROR_CODE_LENGTH))
-        synchronized(lock) {
-            if (stopped || started) return
-            stopped = true
-        }
-        collector.finish()
-        scope.launch { send(TYPE_ENDED, withStats = false, retry = true) }
+        begin()
+        val played = synchronized(lock) { statsJob != null }
+        if (!played) stop()
     }
 
     /** A load failed and the player retries it, forwarded by [HlsPlaybackObserver]. */
     fun onLoadError(code: String) {
         collector.onLoadError(code.take(MAX_ERROR_CODE_LENGTH))
+        begin()
+    }
+
+    /** The player rendered a first frame to a surface, forwarded by [HlsPlaybackObserver]. */
+    fun onFirstFrameRendered() {
+        collector.onFirstFrame()
+        begin()
     }
 
     /**
      * Ends the session: stops periodic reports and ignores later player events, then sends
-     * `ended` if playback played. A session that never played sends a single `ended` with the
-     * error if a load failed, and nothing otherwise. Safe to call more than once, from any thread.
+     * `ended`, with stats if playback played. Sends nothing if the player never started loading.
+     * `ended` is stamped here, not when the request is delivered: an offline `started` can still
+     * be retrying, and that wait must not move the time the viewer left. `started` keeps the time
+     * loading began, including a re-send after those retries give up. Safe to call more than once,
+     * from any thread.
      */
     fun stop() {
-        val job: Job?
-        val sendEnded: Boolean
+        val started: Job?
+        val stats: Job?
+        val startedAt: Long?
+        val endedAt: Long
         synchronized(lock) {
             if (stopped) return
             stopped = true
-            job = reportingJob
-            sendEnded = started
+            endedAt = clock.wallMs()
+            endedAtMs = endedAt
+            started = startedJob
+            stats = statsJob
+            startedAt = startedAtMs
         }
         collector.finish()
-        job?.cancel()
-        if (!sendEnded) {
-            if (collector.errorCode != null) {
-                scope.launch { send(TYPE_ENDED, withStats = false, retry = true) }
-            }
-            return
-        }
+        stats?.cancel()
+        if (started == null) return
         scope.launch {
-            job?.join()
-            // A stop right after the session began can cancel `started` before it went out.
-            if (!startedSent) send(TYPE_STARTED, withStats = false, retry = true)
-            send(TYPE_ENDED, withStats = true, retry = true)
+            // Waits for an in-flight `started` instead of cancelling it, which could send it twice.
+            started.join()
+            stats?.join()
+            if (!startedSent) send(TYPE_STARTED, withStats = false, retry = true, at = startedAt)
+            send(TYPE_ENDED, withStats = stats != null, retry = true, at = endedAt)
         }
     }
 
-    private fun startReporting() {
+    private fun begin() {
         synchronized(lock) {
-            if (stopped || started) return
-            started = true
-            reportingJob = scope.launch {
-                send(TYPE_STARTED, withStats = false, retry = true)
+            if (stopped || startedJob != null) return
+            val at = clock.wallMs()
+            startedAtMs = at
+            startedJob = scope.launch { send(TYPE_STARTED, withStats = false, retry = true, at = at) }
+        }
+    }
+
+    private fun startStats() {
+        synchronized(lock) {
+            if (stopped || statsJob != null) return
+            val started = startedJob
+            statsJob = scope.launch {
+                started?.join()
                 while (isActive && !tokenRejected) {
                     delay(config.intervalMs)
                     send(TYPE_STATS, withStats = true, retry = false)
@@ -218,7 +247,12 @@ internal class HlsStatsReporter(
         }
     }
 
-    private suspend fun send(type: String, withStats: Boolean, retry: Boolean) = sendMutex.withLock {
+    private suspend fun send(
+        type: String,
+        withStats: Boolean,
+        retry: Boolean,
+        at: Long? = null,
+    ) = sendMutex.withLock {
         var attempt = 0
         while (!tokenRejected) {
             val metrics = if (withStats) readMetrics() else null
@@ -228,6 +262,7 @@ internal class HlsStatsReporter(
                     type = type,
                     stats = if (withStats) collector.stats(metrics) else null,
                     events = events,
+                    timestamp = at,
                 ),
             )
             when (result) {
@@ -266,10 +301,18 @@ internal class HlsStatsReporter(
         null
     }
 
+    /** Now, but not after [endedAtMs]: an in-flight stats report can be built after [stop]. */
+    private fun reportTimeMs(): Long {
+        val now = clock.wallMs()
+        val ended = endedAtMs ?: return now
+        return min(now, ended)
+    }
+
     private fun buildReport(
         type: String,
         stats: HLSPlaybackStats?,
         events: List<HLSPlayerEvent>,
+        timestamp: Long? = null,
     ): ReportHLSStatsRequest {
         val errorCode = if (type == TYPE_ENDED) collector.errorCode else null
         return ReportHLSStatsRequest(
@@ -278,7 +321,7 @@ internal class HlsStatsReporter(
             userSessionId = userSessionId,
             unifiedSessionId = config.unifiedSessionId,
             type = type,
-            timestamp = clock.wallMs(),
+            timestamp = timestamp ?: reportTimeMs(),
             sdk = clientInfo.sdk.take(MAX_SDK_LENGTH),
             sdkVersion = clientInfo.sdkVersion.take(MAX_SDK_LENGTH),
             os = clientInfo.os.take(MAX_CLIENT_FIELD_LENGTH),

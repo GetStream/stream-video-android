@@ -89,11 +89,23 @@ class HlsPlaybackObserverTest {
         observer.close()
         observer.onPlaybackStateChanged(Playing)
         observer.onPlaybackError(NETWORK_ERROR)
+        observer.onFirstFrameRendered()
 
         assertThat(state.value).isNull()
         assertThat(error.value).isNull()
         verify(exactly = 0) { reporter.onPlaybackStateChanged(any()) }
         verify(exactly = 0) { reporter.onPlaybackError(any()) }
+        verify(exactly = 0) { reporter.onFirstFrameRendered() }
+    }
+
+    @Test
+    fun `a first frame goes to the stats reporter`() {
+        val reporter = mockk<HlsStatsReporter>(relaxed = true)
+        val observer = observer(reporter)
+
+        observer.onFirstFrameRendered()
+
+        verify { reporter.onFirstFrameRendered() }
     }
 
     @Test

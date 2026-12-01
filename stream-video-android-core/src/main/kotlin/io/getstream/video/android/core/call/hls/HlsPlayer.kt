@@ -110,6 +110,12 @@ public interface HlsPlaybackListener {
      * contain the playlist URL.
      */
     public fun onLoadError(code: String) {}
+
+    /**
+     * A frame was rendered to a surface for the first time since the surface was set. Reported
+     * again after a new surface is attached; the SDK records only the first one per session.
+     */
+    public fun onFirstFrameRendered() {}
 }
 
 /**

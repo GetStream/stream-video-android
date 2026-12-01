@@ -263,6 +263,10 @@ internal class ExoHlsPlayer(
                         playbackListener?.onPlaybackError(hlsPlaybackErrorOf(error))
                     }
 
+                    override fun onRenderedFirstFrame() {
+                        playbackListener?.onFirstFrameRendered()
+                    }
+
                     override fun onEvents(player: Player, events: Player.Events) {
                         if (events.containsAny(
                                 Player.EVENT_PLAYBACK_STATE_CHANGED,
