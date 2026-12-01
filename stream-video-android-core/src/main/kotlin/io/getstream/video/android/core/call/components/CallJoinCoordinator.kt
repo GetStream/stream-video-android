@@ -613,13 +613,14 @@ internal class CallJoinCoordinator(
     }
 
     /**
-     * Publishes [player] as the call's player, then applies the call's audio setting to it.
-     * Published first: a concurrent `setIncomingAudioEnabled` then either finds this player or
-     * has already stored the value read here.
+     * Publishes [player] as the call's player, then applies the call's audio and pause settings
+     * to it. Published first: a concurrent `setIncomingAudioEnabled` or `setHlsPlaybackPaused`
+     * then either finds this player or has already stored the value read here.
      */
     private fun installPlayer(player: HlsPlayer) {
         sessionManager.hlsPlayer.value = player
         player.setAudioEnabled(sessionManager.hlsAudioEnabled)
+        player.setPaused(sessionManager.hlsPaused.value)
     }
 
     /** Stats reporting is best effort: a reporter that fails to start leaves playback running. */

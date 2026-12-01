@@ -265,6 +265,81 @@ internal class ExoHlsPlayerTest {
     }
 
     @Test
+    fun `a pause holds across attaches until playback resumes`() {
+        player.attach(SurfaceView(application))
+
+        player.setPaused(true)
+        assertThat(player.exoPlayer!!.playWhenReady).isFalse()
+        player.attach(SurfaceView(application))
+        assertThat(player.exoPlayer!!.playWhenReady).isFalse()
+
+        player.setPaused(false)
+        assertThat(player.exoPlayer!!.playWhenReady).isTrue()
+    }
+
+    @Test
+    fun `a pause before the first attach builds a paused player`() {
+        player.setPaused(true)
+
+        player.attach(SurfaceView(application))
+
+        assertThat(player.exoPlayer!!.playWhenReady).isFalse()
+    }
+
+    @Test
+    fun `a pause from another thread applies on the main thread`() {
+        player.attach(SurfaceView(application))
+
+        thread { player.setPaused(true) }.join()
+        assertThat(player.exoPlayer!!.playWhenReady).isTrue()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertThat(player.exoPlayer!!.playWhenReady).isFalse()
+    }
+
+    @Test
+    fun `a paused player does not time out, and the clock restarts on resume`() {
+        val errors = mutableListOf<HlsPlaybackError>()
+        player.setPlaybackListener(
+            object : HlsPlaybackListener {
+                override fun onPlaybackStateChanged(state: HlsPlaybackState) = Unit
+
+                override fun onPlaybackError(error: HlsPlaybackError) {
+                    errors += error
+                }
+            },
+        )
+        player.attach(SurfaceView(application))
+        val looper = shadowOf(Looper.getMainLooper())
+
+        looper.idleFor(Duration.ofMillis(FIRST_FRAME_TIMEOUT_MS / 2))
+        player.setPaused(true)
+        looper.idleFor(Duration.ofMillis(FIRST_FRAME_TIMEOUT_MS))
+        assertThat(errors).isEmpty()
+
+        player.setPaused(false)
+        looper.idleFor(Duration.ofMillis(FIRST_FRAME_TIMEOUT_MS - 1))
+        assertThat(errors).isEmpty()
+        looper.idleFor(Duration.ofMillis(1))
+        assertThat(errors.map { it.code }).containsExactly(ERROR_LOAD_TIMEOUT)
+
+        player.setPaused(true)
+        player.setPaused(false)
+        looper.idleFor(Duration.ofMillis(FIRST_FRAME_TIMEOUT_MS))
+        assertThat(errors).hasSize(1)
+    }
+
+    @Test
+    fun `a pause after release is ignored`() {
+        player.attach(SurfaceView(application))
+        player.release()
+
+        player.setPaused(true)
+
+        assertThat(player.exoPlayer).isNull()
+    }
+
+    @Test
     fun `a load error is named after its data source reason`() {
         val connectionFailed = IOException(
             DataSourceException(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED),
