@@ -308,8 +308,9 @@ public class CallState(
      *
      * The SDK does not rejoin by itself. When this is [HlsPlaybackState.Ended], or
      * [hlsPlaybackError] is set, while the call has not ended, show your own UI or call
-     * [Call.leave] and then [Call.join] again: the new join returns the current playlist, or
-     * joins over WebRTC.
+     * [Call.leave] and join a new [Call] from [StreamVideo.call] with the same type and id: the
+     * new join returns the current playlist, or joins over WebRTC. A [Call] that was left cannot
+     * be joined again.
      *
      * Beta: HLS delivery is enabled per call type by Stream and may change.
      */

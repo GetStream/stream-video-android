@@ -139,9 +139,11 @@ public enum class HlsPlaybackState {
 /**
  * Current player readings for an HLS stats report. A value the player does not know yet is 0.
  *
- * @property bitrateKbps Bitrate of the rendition playing now.
+ * @property bitrateKbps Average bitrate of the media loaded so far, measured from the segments.
+ * 0 before a segment has loaded. This is not the bitrate declared by the playlist.
  * @property bufferLengthMs Media buffered ahead of the playhead.
- * @property liveLatencyMs Distance behind the live edge.
+ * @property liveLatencyMs How far the playhead is behind live. The program date time of the
+ * playhead when the playlist has one, otherwise the distance to the end of the playlist.
  * @property droppedFrames Video frames dropped by the decoder since playback started.
  * @property width Width of the rendition playing now, in pixels.
  * @property height Height of the rendition playing now, in pixels.

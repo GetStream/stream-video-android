@@ -105,6 +105,13 @@ internal class CallSessionManager() {
     @Volatile
     var playbackEndedJob: Job? = null
 
+    /**
+     * Leaves an HLS viewer without `join-backstage` when the livestream returns to backstage.
+     * Started and cancelled together with [playbackSession].
+     */
+    @Volatile
+    var liveEndedJob: Job? = null
+
     var sessionId = UUID.randomUUID().toString()
 
     val unifiedSessionId = UUID.randomUUID().toString()

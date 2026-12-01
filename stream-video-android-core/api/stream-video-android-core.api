@@ -16873,9 +16873,6 @@ public abstract interface class io/getstream/video/android/core/model/PlaybackTy
 
 public final class io/getstream/video/android/core/model/PlaybackType$Hls : io/getstream/video/android/core/model/PlaybackType {
 	public fun <init> (Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;)Lio/getstream/video/android/core/model/PlaybackType$Hls;
-	public static synthetic fun copy$default (Lio/getstream/video/android/core/model/PlaybackType$Hls;Ljava/lang/String;ILjava/lang/Object;)Lio/getstream/video/android/core/model/PlaybackType$Hls;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getPlaylistUrl ()Ljava/lang/String;
 	public fun hashCode ()I
