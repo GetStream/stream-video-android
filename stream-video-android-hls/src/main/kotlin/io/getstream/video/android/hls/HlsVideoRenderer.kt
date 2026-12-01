@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -46,21 +45,16 @@ import io.getstream.video.android.core.model.PlaybackType
  *
  * The broadcast is an already composed layout, so the frame is fitted rather than cropped.
  *
- * [Call.setIncomingAudioEnabled] only reaches WebRTC tracks, so HLS audio is muted through
- * [audioEnabled] instead.
- *
- * @param audioEnabled Plays the broadcast audio when true, mutes it when false.
+ * Mute the broadcast with [Call.setIncomingAudioEnabled], the same as a WebRTC call.
  */
 @ExperimentalStreamVideoApi
 @Composable
 public fun HlsVideoRenderer(
     call: Call,
     modifier: Modifier = Modifier,
-    audioEnabled: Boolean = true,
 ) {
     val player by call.hlsPlayer.collectAsStateWithLifecycle()
     val current = player ?: return
-    SideEffect { current.setAudioEnabled(audioEnabled) }
     val aspectRatio by current.videoAspectRatio.collectAsStateWithLifecycle()
     Box(
         modifier = modifier.background(Color.Black),

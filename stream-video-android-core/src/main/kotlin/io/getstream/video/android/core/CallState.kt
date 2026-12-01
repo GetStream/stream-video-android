@@ -85,6 +85,7 @@ import io.getstream.log.taggedLogger
 import io.getstream.result.Result
 import io.getstream.video.android.core.call.CallType
 import io.getstream.video.android.core.call.RtcSession
+import io.getstream.video.android.core.call.hls.HlsPlaybackError
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
 import io.getstream.video.android.core.closedcaptions.ClosedCaptionManager
 import io.getstream.video.android.core.closedcaptions.ClosedCaptionsSettings
@@ -315,19 +316,18 @@ public class CallState(
     @ExperimentalStreamVideoApi
     public val hlsPlaybackState: StateFlow<HlsPlaybackState?> = _hlsPlaybackState
 
-    internal val _hlsPlaybackError = MutableStateFlow<String?>(null)
+    internal val _hlsPlaybackError = MutableStateFlow<HlsPlaybackError?>(null)
 
     /**
-     * Code of the last error that stopped HLS playback, for example
-     * `ERROR_CODE_IO_BAD_HTTP_STATUS`, or `load_timeout` when playback did not start within a
-     * minute, or null. Cleared when playback reaches
+     * The last error that stopped HLS playback, or null. Playback that did not start within a
+     * minute stops with [HlsPlaybackError.Reason.Network]. Cleared when playback reaches
      * [HlsPlaybackState.Playing] again, and null while [playbackType] is not [PlaybackType.Hls].
      * See [hlsPlaybackState] for how to recover.
      *
      * Beta: HLS delivery is enabled per call type by Stream and may change.
      */
     @ExperimentalStreamVideoApi
-    public val hlsPlaybackError: StateFlow<String?> = _hlsPlaybackError
+    public val hlsPlaybackError: StateFlow<HlsPlaybackError?> = _hlsPlaybackError
 
     private val internalParticipants = ConcurrentHashMap<SessionId, ParticipantState>()
     private val _participants = MutableStateFlow<Map<String, ParticipantState>>(emptyMap())
