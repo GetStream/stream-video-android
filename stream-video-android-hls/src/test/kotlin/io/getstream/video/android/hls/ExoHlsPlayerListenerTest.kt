@@ -78,8 +78,8 @@ internal class ExoHlsPlayerListenerTest {
     }
 
     @Test
-    fun `resuming within the target offset of the live edge stays where it is`() {
-        givenLive(positionMs = 140_000, livePositionMs = 150_000, targetOffsetMs = 12_000)
+    fun `resuming within the hold-back of the live edge stays where it is`() {
+        givenLive(positionMs = 140_000, livePositionMs = 150_000, holdBackMs = 12_000)
 
         playThenResume()
 
@@ -150,12 +150,29 @@ internal class ExoHlsPlayerListenerTest {
     }
 
     @Test
-    fun `the jump threshold is the target offset, or 6 seconds without one`() {
-        assertThat(isBehindLiveEdge(44_000, 50_000, targetOffsetMs = C.TIME_UNSET)).isFalse()
-        assertThat(isBehindLiveEdge(43_999, 50_000, targetOffsetMs = C.TIME_UNSET)).isTrue()
-        assertThat(isBehindLiveEdge(38_000, 50_000, targetOffsetMs = 12_000)).isFalse()
-        assertThat(isBehindLiveEdge(37_999, 50_000, targetOffsetMs = 12_000)).isTrue()
-        assertThat(isBehindLiveEdge(0, C.TIME_UNSET, targetOffsetMs = C.TIME_UNSET)).isFalse()
+    fun `the jump threshold is the hold-back, or 6 seconds without a duration`() {
+        assertThat(isBehindLiveEdge(44_000, 50_000, holdBackMs = C.TIME_UNSET)).isFalse()
+        assertThat(isBehindLiveEdge(43_999, 50_000, holdBackMs = C.TIME_UNSET)).isTrue()
+        assertThat(isBehindLiveEdge(38_000, 50_000, holdBackMs = 12_000)).isFalse()
+        assertThat(isBehindLiveEdge(37_999, 50_000, holdBackMs = 12_000)).isTrue()
+        assertThat(isBehindLiveEdge(0, C.TIME_UNSET, holdBackMs = C.TIME_UNSET)).isFalse()
+    }
+
+    @Test
+    fun `the hold-back is the window duration minus the default position`() {
+        assertThat(playlistHoldBackMs(C.TIME_UNSET, 150_000)).isEqualTo(C.TIME_UNSET)
+        assertThat(playlistHoldBackMs(162_000_000L, C.TIME_UNSET)).isEqualTo(C.TIME_UNSET)
+        assertThat(playlistHoldBackMs(162_000_000L, 150_000)).isEqualTo(12_000)
+        assertThat(playlistHoldBackMs(140_000_000L, 150_000)).isEqualTo(0)
+    }
+
+    @Test
+    fun `a target offset larger than the hold-back does not keep playback from jumping`() {
+        givenLive(positionMs = 140_000, livePositionMs = 150_000, holdBackMs = 4_000)
+
+        playThenResume()
+
+        verify(exactly = 1) { player.seekToDefaultPosition() }
     }
 
     private fun playThenResume() {
@@ -167,19 +184,19 @@ internal class ExoHlsPlayerListenerTest {
     private fun givenLive(
         positionMs: Long,
         livePositionMs: Long,
-        targetOffsetMs: Long = C.TIME_UNSET,
+        holdBackMs: Long = C.TIME_UNSET,
     ) {
         every { player.isPlaying } returns true
         every { player.isCurrentMediaItemLive } returns true
         every { player.currentPosition } returns positionMs
         every { player.currentMediaItemIndex } returns 0
-        every { player.currentTimeline } returns liveTimeline(livePositionMs, targetOffsetMs)
+        every { player.currentTimeline } returns liveTimeline(livePositionMs, holdBackMs)
     }
 
     @OptIn(UnstableApi::class)
     private fun liveTimeline(
         defaultPositionMs: Long,
-        targetOffsetMs: Long = C.TIME_UNSET,
+        holdBackMs: Long = C.TIME_UNSET,
     ): Timeline = SinglePeriodTimeline(
         /* durationUs = */
         200_000_000L,
@@ -201,8 +218,15 @@ internal class ExoHlsPlayerListenerTest {
             ): Timeline.Window = super.getWindow(windowIndex, window, defaultPositionProjectionUs)
                 .also {
                     it.defaultPositionUs = defaultPositionMs * 1_000
+                    it.durationUs = if (holdBackMs == C.TIME_UNSET) {
+                        C.TIME_UNSET
+                    } else {
+                        (defaultPositionMs + holdBackMs) * 1_000
+                    }
+                    // Larger than the gap in the jump tests, so a selection that still reads
+                    // targetOffsetMs would not seek.
                     it.liveConfiguration = MediaItem.LiveConfiguration.Builder()
-                        .setTargetOffsetMs(targetOffsetMs)
+                        .setTargetOffsetMs(30_000)
                         .build()
                 }
         }

@@ -31,6 +31,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -330,8 +331,8 @@ internal fun hlsPlaybackStateOf(
  *
  * A live stream that stops playing falls behind its edge: a stall, or a pause for audio focus or
  * unplugged headphones, resumes where it stopped while the broadcast moved on. When playback
- * resumes, the listener jumps to the live edge if it is behind by more than the stream's target
- * live offset, see [isBehindLiveEdge]. The first play is not a resume. It also rejoins the edge
+ * resumes, the listener jumps to the live edge if it is behind by more than the playlist
+ * hold-back, see [isBehindLiveEdge]. The first play is not a resume. It also rejoins the edge
  * when playback falls behind the live window. Other errors are left to the player's default
  * handling.
  */
@@ -370,13 +371,14 @@ internal class ExoHlsPlayerListener(
         if (!player.isPlaying || !player.isCurrentMediaItemLive) return
         val timeline = player.currentTimeline
         if (timeline.isEmpty) return
-        // Measured against the default position, the live start point, rather than the live
-        // offset, which needs program date times that the playlist may not carry.
+        // Measured against the default position, the live start point. The tolerance is the
+        // hold-back already in the window, not liveConfiguration.targetOffsetMs: with program
+        // date time that offset also contains the gap between the clock and the playlist edge.
         val liveWindow = timeline.getWindow(player.currentMediaItemIndex, window)
         val behind = isBehindLiveEdge(
             positionMs = player.currentPosition,
             livePositionMs = liveWindow.defaultPositionMs,
-            targetOffsetMs = liveWindow.liveConfiguration?.targetOffsetMs ?: C.TIME_UNSET,
+            holdBackMs = playlistHoldBackMs(liveWindow.durationUs, liveWindow.defaultPositionMs),
         )
         if (behind) player.seekToDefaultPosition()
     }
@@ -392,22 +394,34 @@ internal class ExoHlsPlayerListener(
 
 /**
  * True when [positionMs] is behind [livePositionMs], the window's default position, by more than
- * [targetOffsetMs], the stream's target distance from its edge, or [DEFAULT_LIVE_EDGE_TOLERANCE_MS]
- * without one. Playback is then more than twice the target offset behind the edge, so the normal
- * offset and small drift, which the player catches up by playing slightly faster, never count.
+ * [holdBackMs]. That is the playlist hold-back, the end of the window minus the default position,
+ * or [DEFAULT_LIVE_EDGE_TOLERANCE_MS] when the window has no duration. Playback is then more than
+ * twice the hold-back behind the playlist edge, so the normal offset and small drift never count.
  */
 internal fun isBehindLiveEdge(
     positionMs: Long,
     livePositionMs: Long,
-    targetOffsetMs: Long,
+    holdBackMs: Long,
 ): Boolean {
     if (livePositionMs == C.TIME_UNSET) return false
-    val toleranceMs = if (targetOffsetMs == C.TIME_UNSET) {
+    val toleranceMs = if (holdBackMs == C.TIME_UNSET) {
         DEFAULT_LIVE_EDGE_TOLERANCE_MS
     } else {
-        targetOffsetMs
+        holdBackMs
     }
     return livePositionMs - positionMs > toleranceMs
+}
+
+/**
+ * The playlist hold-back, in milliseconds: how far [defaultPositionMs] sits behind the end of a
+ * window of [durationUs]. [C.TIME_UNSET] when the window has no duration, so the caller uses
+ * [DEFAULT_LIVE_EDGE_TOLERANCE_MS].
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun playlistHoldBackMs(durationUs: Long, defaultPositionMs: Long): Long {
+    if (durationUs == C.TIME_UNSET || defaultPositionMs == C.TIME_UNSET) return C.TIME_UNSET
+    val holdBackMs = Util.usToMs(durationUs) - defaultPositionMs
+    return if (holdBackMs < 0L) 0L else holdBackMs
 }
 
 /** How long the player retries before the first frame, before it gives up. */
@@ -429,7 +443,7 @@ internal fun loadErrorCodeName(error: IOException): String {
     return PlaybackException.getErrorCodeName(reason)
 }
 
-/** How far behind the live start point playback may resume when the stream sets no target offset. */
+/** How far behind the live start point playback may resume when the window has no duration. */
 internal const val DEFAULT_LIVE_EDGE_TOLERANCE_MS = 6_000L
 
 /**
