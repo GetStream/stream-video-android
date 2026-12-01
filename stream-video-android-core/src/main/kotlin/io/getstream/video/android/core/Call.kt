@@ -674,17 +674,11 @@ public class Call(
         startsAt: OffsetDateTime? = null,
     ): Result<UpdateCallResponse> = apiClient.update(custom, settingsOverride, startsAt)
 
-    /**
-     * Joins the call. Concurrent callers share one in-flight attempt.
-     *
-     * Cancelling this coroutine does not abort that attempt — only [leave] does.
-     *
-     * Join flags (`create`, `ring`, and the rest) come from the caller that created the
-     * in-flight attempt. [CallJoinInterceptor] is first-non-cancelled-wins: the first
-     * waiter whose coroutine is not cancelled supplies it. A later `join(interceptor)`
-     * is used only if every earlier waiter has been cancelled. `join(null)` does not
-     * erase an earlier interceptor.
-     */
+    /** Binary-compatible [join]. Existing callers keep joining over WebRTC. */
+    @Deprecated(
+        message = "Kept so existing binaries keep calling join. Use join(enableHlsPlayback = ).",
+        level = DeprecationLevel.HIDDEN,
+    )
     suspend fun join(
         create: Boolean = false,
         createOptions: CreateCallOptions? = null,
@@ -692,12 +686,49 @@ public class Call(
         notify: Boolean = false,
         hintHighScaleLivestreamPublisher: Boolean? = null,
         callJoinInterceptor: CallJoinInterceptor? = null,
+    ): Result<RtcSession> = join(
+        create = create,
+        createOptions = createOptions,
+        ring = ring,
+        notify = notify,
+        hintHighScaleLivestreamPublisher = hintHighScaleLivestreamPublisher,
+        enableHlsPlayback = false,
+        callJoinInterceptor = callJoinInterceptor,
+    )
+
+    /**
+     * Joins the call. Concurrent callers share one in-flight attempt.
+     *
+     * Cancelling this coroutine does not abort that attempt — only [leave] does.
+     *
+     * Join flags (`create`, `ring`, [enableHlsPlayback], and the rest) come from the caller
+     * that created the in-flight attempt. [CallJoinInterceptor] is first-non-cancelled-wins:
+     * the first waiter whose coroutine is not cancelled supplies it. A later
+     * `join(interceptor)` is used only if every earlier waiter has been cancelled.
+     * `join(null)` does not erase an earlier interceptor.
+     *
+     * @param enableHlsPlayback Asks the backend to serve this call as HLS. True on the first
+     * join declares HLS playback. A rejoin or a migration never declares it again. The client
+     * also needs an [io.getstream.video.android.core.call.hls.HlsPlayerFactory] on
+     * [StreamVideoBuilder]; that factory plays the broadcast, and without one this flag is
+     * ignored, because an HLS grant carries no SFU credentials. Default is false, so a call
+     * joins over WebRTC. iOS and JS take the same flag on join.
+     */
+    suspend fun join(
+        create: Boolean = false,
+        createOptions: CreateCallOptions? = null,
+        ring: Boolean = false,
+        notify: Boolean = false,
+        hintHighScaleLivestreamPublisher: Boolean? = null,
+        enableHlsPlayback: Boolean = false,
+        callJoinInterceptor: CallJoinInterceptor? = null,
     ): Result<RtcSession> = joinCoordinator.join(
         create,
         createOptions,
         ring,
         notify,
         hintHighScaleLivestreamPublisher,
+        enableHlsPlayback,
         callJoinInterceptor,
     )
 

@@ -140,6 +140,13 @@ class CallActivity : ComposeStreamCallActivity() {
      * [Call.setE2EEManager] is rejected once a session exists, so this is the last point at which a
      * scanned link can still become an encrypted call.
      */
+    /**
+     * A livestream call type asks for HLS playback. The client registers ExoHlsPlayerFactory,
+     * which builds the player.
+     */
+    protected override fun enableHlsPlayback(call: Call): Boolean =
+        call.type.contains("livestream", ignoreCase = true)
+
     @StreamCallActivityDelicateApi
     override fun join(
         call: Call,

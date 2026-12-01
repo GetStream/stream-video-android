@@ -114,13 +114,15 @@ import java.net.ConnectException
  * @property rejectCallWhenBusy Automatically rejects incoming calls when the user is already in another call.
  *          When enabled, the SDK suppresses incoming call notifications.
  *          CallRingEvent will not be propagated if there is an active or ongoing ringing call.
- * @property hlsPlayerFactory Enables HLS playback for viewers. When set, a join tells the backend
- *          that this client can play HLS, and a call served that way plays through the player it
- *          builds. Null by default: every call joins over WebRTC. The `stream-video-android-hls`
- *          artifact provides `ExoHlsPlayerFactory`. A call joined over HLS stays on HLS until it is
- *          left: if the host stops the HLS broadcast, or the viewer is granted permission to
- *          publish, the call is not moved to WebRTC: leave it and join a new call from
- *          [StreamVideo.call] with the same type and id.
+ * @property hlsPlayerFactory Builds the player when [io.getstream.video.android.core.Call.join]
+ *          is called with `enableHlsPlayback` and the backend serves the call as HLS. Register
+ *          `ExoHlsPlayerFactory` from `stream-video-android-hls`. Null by default. The factory
+ *          is the player, not the opt-in: a join asks for HLS with `enableHlsPlayback`, and
+ *          without a factory that flag is ignored because an HLS grant carries no SFU
+ *          credentials. A call joined over HLS stays on HLS until it is left: if the host stops
+ *          the HLS broadcast, or the viewer is granted permission to publish, the call is not
+ *          moved to WebRTC: leave it and join a new call from [StreamVideo.call] with the same
+ *          type and id.
  *          Beta.
  *
  * @see build

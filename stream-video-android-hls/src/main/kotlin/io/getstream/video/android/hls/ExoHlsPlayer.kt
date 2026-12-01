@@ -53,8 +53,8 @@ import java.io.IOException
 import kotlin.math.roundToInt
 
 /**
- * Plays HLS broadcasts with Media3 ExoPlayer. Pass it to [StreamVideoBuilder] to enable HLS
- * playback, and show a call with [HlsVideoRenderer].
+ * Plays HLS broadcasts with Media3 ExoPlayer. Register it on [StreamVideoBuilder], opt into HLS
+ * on the join, and show the call with [HlsVideoRenderer].
  *
  * ```kotlin
  * StreamVideoBuilder(
@@ -64,6 +64,8 @@ import kotlin.math.roundToInt
  *     token = token,
  *     hlsPlayerFactory = ExoHlsPlayerFactory(),
  * ).build()
+ *
+ * call.join(enableHlsPlayback = true)
  * ```
  */
 @ExperimentalStreamVideoApi

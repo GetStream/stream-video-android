@@ -984,6 +984,15 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
      * @param onSuccess invoked when the [Call.join] has finished.
      * @param onError invoked when operation failed.
      * */
+    /**
+     * Whether [join] asks the backend for HLS playback.
+     *
+     * False by default, so the call joins over WebRTC. A livestream viewer returns true and
+     * registers an [io.getstream.video.android.core.call.hls.HlsPlayerFactory] on the client.
+     * The factory builds the player. This flag is the opt-in.
+     */
+    protected open fun enableHlsPlayback(call: Call): Boolean = false
+
     @StreamCallActivityDelicateApi
     override fun join(
         call: Call,
@@ -1000,7 +1009,10 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
                     callJoinInterceptor = callJoinInterceptor,
                 )
             } else {
-                availableCall.join(callJoinInterceptor = callJoinInterceptor)
+                availableCall.join(
+                    enableHlsPlayback = enableHlsPlayback(availableCall),
+                    callJoinInterceptor = callJoinInterceptor,
+                )
             }
         }
     }
