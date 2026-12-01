@@ -674,28 +674,6 @@ public class Call(
         startsAt: OffsetDateTime? = null,
     ): Result<UpdateCallResponse> = apiClient.update(custom, settingsOverride, startsAt)
 
-    /** Binary-compatible [join]. Existing callers keep joining over WebRTC. */
-    @Deprecated(
-        message = "Kept so existing binaries keep calling join. Use join(enableHlsPlayback = ).",
-        level = DeprecationLevel.HIDDEN,
-    )
-    suspend fun join(
-        create: Boolean = false,
-        createOptions: CreateCallOptions? = null,
-        ring: Boolean = false,
-        notify: Boolean = false,
-        hintHighScaleLivestreamPublisher: Boolean? = null,
-        callJoinInterceptor: CallJoinInterceptor? = null,
-    ): Result<RtcSession> = join(
-        create = create,
-        createOptions = createOptions,
-        ring = ring,
-        notify = notify,
-        hintHighScaleLivestreamPublisher = hintHighScaleLivestreamPublisher,
-        enableHlsPlayback = false,
-        callJoinInterceptor = callJoinInterceptor,
-    )
-
     /**
      * Joins the call. Concurrent callers share one in-flight attempt.
      *
