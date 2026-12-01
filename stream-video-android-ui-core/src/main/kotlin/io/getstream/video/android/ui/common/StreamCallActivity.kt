@@ -978,13 +978,6 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
     }
 
     /**
-     * Accept an incoming call.
-     *
-     * @param call the call to accept.
-     * @param onSuccess invoked when the [Call.join] has finished.
-     * @param onError invoked when operation failed.
-     * */
-    /**
      * Whether [join] asks the backend for HLS playback.
      *
      * False by default, so the call joins over WebRTC. A livestream viewer returns true and
@@ -993,6 +986,13 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
      */
     protected open fun enableHlsPlayback(call: Call): Boolean = false
 
+    /**
+     * Accept an incoming call.
+     *
+     * @param call the call to accept.
+     * @param onSuccess invoked when the [Call.join] has finished.
+     * @param onError invoked when operation failed.
+     * */
     @StreamCallActivityDelicateApi
     override fun join(
         call: Call,

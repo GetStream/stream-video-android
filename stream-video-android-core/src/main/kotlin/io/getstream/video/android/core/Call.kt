@@ -690,7 +690,7 @@ public class Call(
      * also needs an [io.getstream.video.android.core.call.hls.HlsPlayerFactory] on
      * [StreamVideoBuilder]; that factory plays the broadcast, and without one this flag is
      * ignored, because an HLS grant carries no SFU credentials. Default is false, so a call
-     * joins over WebRTC. iOS and JS take the same flag on join.
+     * joins over WebRTC.
      */
     suspend fun join(
         create: Boolean = false,
