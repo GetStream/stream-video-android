@@ -25,6 +25,18 @@ end
 
 lane :stop_video_buddy do
   Net::HTTP.get_response(URI("http://localhost:#{video_buddy_port}/stop")) rescue nil
+
+  # Participants started with async run as their own processes and outlive the server. One still
+  # joining renames its recording, and a file renamed while the artifact upload zips the folder
+  # fails the whole upload, so they are stopped too.
+  participants = 'stream-video-buddy (join|ring)'
+  system('pkill', '-f', participants)
+  10.times do
+    break unless system('pgrep', '-f', participants, out: File::NULL)
+
+    sleep(1)
+  end
+  system('pkill', '-9', '-f', participants)
 end
 
 lane :restart_video_buddy do
