@@ -85,10 +85,10 @@ internal class CallSessionManager() {
 
     /**
      * Whether [hlsPlayer] is paused, as last set by `Call.setHlsPlaybackPaused`. Applied to every
-     * player the call installs, and cleared when the call leaves.
+     * player the call installs, and cleared when the call leaves. A pause requested after leave
+     * has started is ignored, so it cannot carry into the next join.
      */
-    @Volatile
-    var hlsPaused: Boolean = false
+    val hlsPaused = MutableStateFlow(false)
 
     /** Reports [hlsPlayer] playback to `hls_stats`, unless HLS stats are turned off. */
     @Volatile

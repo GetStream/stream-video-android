@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.getstream.video.android.compose.ui.components.call.controls.actions.LeaveCallAction
 import io.getstream.video.android.compose.ui.components.livestream.LivestreamPlayer
 import io.getstream.video.android.compose.ui.components.livestream.LivestreamPlayerOverlay
@@ -53,15 +54,15 @@ fun DemoHlsViewerScreen(
     onLeave: () -> Unit,
 ) {
     var audioEnabled by rememberSaveable { mutableStateOf(true) }
-    var paused by rememberSaveable { mutableStateOf(false) }
+    val paused by call.hlsPlaybackPaused.collectAsStateWithLifecycle()
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clickable {
-                paused = !paused
-                call.setHlsPlaybackPaused(paused)
+                val nowPaused = !paused
+                call.setHlsPlaybackPaused(nowPaused)
                 // A pause silences the broadcast, like LivestreamPlayer does for WebRTC.
-                audioEnabled = !paused
+                audioEnabled = !nowPaused
                 call.setIncomingAudioEnabled(audioEnabled)
             },
         contentAlignment = Alignment.Center,

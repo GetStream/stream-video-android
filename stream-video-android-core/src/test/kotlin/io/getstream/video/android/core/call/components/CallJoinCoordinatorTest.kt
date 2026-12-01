@@ -173,6 +173,7 @@ class CallJoinCoordinatorTest {
             heldPlaybackObserver = firstArg()
         }
         every { sessionManager.hlsPlayer } returns hlsPlayerFlow
+        every { sessionManager.hlsPaused } returns MutableStateFlow(false)
         callSessionFlow = MutableStateFlow(null)
         every { state.session } returns callSessionFlow
         heldPlaybackEndedJob = null
@@ -1104,7 +1105,7 @@ class CallJoinCoordinatorTest {
     fun `a call paused before HLS playback starts every player it installs paused`() =
         runTest(testDispatcher) {
             stubHlsPlayback()
-            every { sessionManager.hlsPaused } returns true
+            every { sessionManager.hlsPaused } returns MutableStateFlow(true)
             val restartedPlayer = mockk<HlsPlayer>(relaxed = true)
             val coordinator = coordinator(
                 createHlsPlayer = { url ->

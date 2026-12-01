@@ -40,6 +40,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Test
@@ -76,8 +77,14 @@ internal class HlsLivestreamRendererTest {
     private val paused = mutableListOf<Boolean>()
     private val callbacks = mutableListOf<Boolean>()
     private val audio = mutableListOf<Boolean>()
+    private val pausedFlow = MutableStateFlow(false)
     private val call: Call = mockk {
-        every { setHlsPlaybackPaused(any()) } answers { paused += firstArg<Boolean>() }
+        every { hlsPlaybackPaused } returns pausedFlow
+        every { setHlsPlaybackPaused(any()) } answers {
+            val value = firstArg<Boolean>()
+            pausedFlow.value = value
+            paused += value
+        }
     }
 
     @After
@@ -92,6 +99,18 @@ internal class HlsLivestreamRendererTest {
         show()
 
         assertThat(paused).isEmpty()
+    }
+
+    @Test
+    fun `tapping a broadcast the call already paused resumes it`() {
+        pausedFlow.value = true
+        val view = show()
+
+        view.tap()
+
+        assertThat(paused).containsExactly(false)
+        assertThat(callbacks).containsExactly(false)
+        assertThat(audio).containsExactly(true)
     }
 
     @Test

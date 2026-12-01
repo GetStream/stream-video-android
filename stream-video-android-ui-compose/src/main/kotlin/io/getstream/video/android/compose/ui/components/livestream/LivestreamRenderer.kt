@@ -106,16 +106,18 @@ internal fun BoxScope.HlsLivestreamRenderer(
     onAudioToggle: (Boolean) -> Unit,
     content: @Composable BoxScope.(Call) -> Unit,
 ) {
-    var isPaused by rememberSaveable { mutableStateOf(false) }
+    // The call keeps the pause, so the icon comes back with it after this renderer leaves the
+    // screen, for example while the host is backstage.
+    val isPaused by call.hlsPlaybackPaused.collectAsStateWithLifecycle()
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clickable(enabled = enablePausing && onPausedPlayer != null) {
-                isPaused = !isPaused
-                call.setHlsPlaybackPaused(isPaused)
-                onPausedPlayer?.invoke(isPaused)
-                onAudioToggle(!isPaused)
+                val paused = !isPaused
+                call.setHlsPlaybackPaused(paused)
+                onPausedPlayer?.invoke(paused)
+                onAudioToggle(!paused)
             },
         contentAlignment = Alignment.Center,
     ) {

@@ -40,7 +40,7 @@ class CallRendererTest {
 
     private val sessionManager = CallSessionManager()
 
-    private fun renderer() = CallRenderer(
+    private fun renderer(hasLeaveStarted: () -> Boolean = { false }) = CallRenderer(
         type = "default",
         id = "call-id",
         scope = mockk(relaxed = true),
@@ -48,6 +48,7 @@ class CallRendererTest {
         callAnalytics = mockk(relaxed = true),
         eglBase = { mockk(relaxed = true) },
         callSessionId = { "call-id" },
+        hasLeaveStarted = hasLeaveStarted,
     )
 
     @Test
@@ -201,21 +202,31 @@ class CallRendererTest {
         sessionManager.hlsPlayer.value = player
 
         renderer().setHlsPlaybackPaused(true)
-        assertThat(sessionManager.hlsPaused).isTrue()
+        assertThat(sessionManager.hlsPaused.value).isTrue()
         renderer().setHlsPlaybackPaused(false)
 
         verifyOrder {
             player.setPaused(true)
             player.setPaused(false)
         }
-        assertThat(sessionManager.hlsPaused).isFalse()
+        assertThat(sessionManager.hlsPaused.value).isFalse()
     }
 
     @Test
     fun `setHlsPlaybackPaused stores the setting before an hls player exists`() {
         renderer().setHlsPlaybackPaused(true)
 
-        assertThat(sessionManager.hlsPaused).isTrue()
+        assertThat(sessionManager.hlsPaused.value).isTrue()
+    }
+
+    @Test
+    fun `setHlsPlaybackPaused after leave does not carry into the next join`() {
+        renderer().setHlsPlaybackPaused(true)
+        sessionManager.hlsPaused.value = false
+
+        renderer(hasLeaveStarted = { true }).setHlsPlaybackPaused(true)
+
+        assertThat(sessionManager.hlsPaused.value).isFalse()
     }
 
     private fun sessionWithAudioTrack(audioTrack: AudioTrack): RtcSession {

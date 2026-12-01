@@ -51,6 +51,7 @@ internal class CallRenderer(
     private val callAnalytics: CallAnalytics,
     private val eglBase: () -> EglBase,
     private val callSessionId: () -> String,
+    private val hasLeaveStarted: () -> Boolean = { false },
 ) {
     private val logger by taggedLogger("Call:Renderer:$type:$id")
 
@@ -208,7 +209,8 @@ internal class CallRenderer(
     }
 
     fun setHlsPlaybackPaused(paused: Boolean) {
-        sessionManager.hlsPaused = paused
+        if (hasLeaveStarted()) return
+        sessionManager.hlsPaused.value = paused
         sessionManager.hlsPlayer.value?.setPaused(paused)
     }
 

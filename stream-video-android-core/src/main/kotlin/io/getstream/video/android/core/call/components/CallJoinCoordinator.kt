@@ -617,7 +617,7 @@ internal class CallJoinCoordinator(
     private fun installPlayer(player: HlsPlayer) {
         sessionManager.hlsPlayer.value = player
         player.setAudioEnabled(sessionManager.hlsAudioEnabled)
-        player.setPaused(sessionManager.hlsPaused)
+        player.setPaused(sessionManager.hlsPaused.value)
     }
 
     /** Stats reporting is best effort: a reporter that fails to start leaves playback running. */
