@@ -1402,7 +1402,7 @@ class CallJoinCoordinatorTest {
     ) {
         stubHlsPlayback()
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
         verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
 
@@ -1427,7 +1427,7 @@ class CallJoinCoordinatorTest {
         stubHlsPlayback()
         capabilitiesFlow.value = listOf(OwnCapability.JoinBackstage)
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
         backstageFlow.value = true
         advanceUntilIdle()
@@ -1445,8 +1445,9 @@ class CallJoinCoordinatorTest {
     ) {
         stubHlsPlayback()
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
+        assertThat(heldLiveEndedJob!!.isActive).isTrue()
         every { lifecycle.hasLeaveStarted() } returns true
 
         backstageFlow.value = true
@@ -1462,7 +1463,7 @@ class CallJoinCoordinatorTest {
         stubHlsPlayback()
         backstageFlow.value = true
 
-        coordinator().join()
+        coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
 
         verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
