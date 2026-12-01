@@ -177,6 +177,7 @@ class CallJoinCoordinatorTest {
             heldPlaybackObserver = firstArg()
         }
         every { sessionManager.hlsPlayer } returns hlsPlayerFlow
+        every { sessionManager.hlsPaused } returns MutableStateFlow(false)
         callSessionFlow = MutableStateFlow(null)
         every { state.session } returns callSessionFlow
         backstageFlow = MutableStateFlow(false)
@@ -1121,6 +1122,26 @@ class CallJoinCoordinatorTest {
 
             verify { hlsPlayer.setAudioEnabled(false) }
             verify { restartedPlayer.setAudioEnabled(false) }
+        }
+
+    @Test
+    fun `a call paused before HLS playback starts every player it installs paused`() =
+        runTest(testDispatcher) {
+            stubHlsPlayback()
+            every { sessionManager.hlsPaused } returns MutableStateFlow(true)
+            val restartedPlayer = mockk<HlsPlayer>(relaxed = true)
+            val coordinator = coordinator(
+                createHlsPlayer = { url ->
+                    if (url == RESTARTED_HLS_URL) restartedPlayer else hlsPlayer
+                },
+            )
+
+            coordinator.join()
+            advanceUntilIdle()
+            coordinator.onHlsBroadcastingStarted(RESTARTED_HLS_URL)
+
+            verify { hlsPlayer.setPaused(true) }
+            verify { restartedPlayer.setPaused(true) }
         }
 
     @Test
