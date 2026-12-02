@@ -136,11 +136,10 @@ class CallActivity : ComposeStreamCallActivity() {
     }
 
     /**
-     * A livestream call type asks for HLS playback. The client registers ExoHlsPlayerFactory,
-     * which builds the player.
+     * The demo registers [io.getstream.video.android.hls.ExoHlsPlayerFactory], so a normal join
+     * declares HLS. The backend grants it only for call types that have it enabled.
      */
-    protected override fun enableHlsPlayback(call: Call): Boolean =
-        call.type.contains("livestream", ignoreCase = true)
+    protected override fun enableHlsPlayback(call: Call): Boolean = true
 
     /**
      * Applies the shared key carried by the invite link before the call is joined.
