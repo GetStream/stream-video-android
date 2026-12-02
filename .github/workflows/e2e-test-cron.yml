@@ -52,7 +52,7 @@ jobs:
           name: apks
       - uses: GetStream/android-ci-actions/actions/setup-java@cb46e4f44d105a68738bfd2a1cfd156bb768665b
       - uses: GetStream/android-ci-actions/actions/enable-kvm@cb46e4f44d105a68738bfd2a1cfd156bb768665b
-      - uses: GetStream/android-ci-actions/actions/setup-ruby@cb46e4f44d105a68738bfd2a1cfd156bb768665b
+      - uses: GetStream/android-ci-actions/actions/setup-ruby@43fd2c3ad51daa8cfe12a2cd4b30a71645372c62
       - uses: GetStream/android-ci-actions/actions/allure-launch@cb46e4f44d105a68738bfd2a1cfd156bb768665b
         with:
           allure-token: ${{ secrets.ALLURE_TOKEN }}
