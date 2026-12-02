@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package io.getstream.video.android.hls
+package io.getstream.video.android.compose.ui.components.livestream
 
 import android.os.Handler
 import android.os.Looper

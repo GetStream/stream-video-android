@@ -54,8 +54,8 @@ import java.io.IOException
 import kotlin.math.roundToInt
 
 /**
- * Plays HLS broadcasts with Media3 ExoPlayer. Register it on [StreamVideoBuilder], opt into HLS
- * on the join, and show the call with [HlsVideoRenderer].
+ * Plays HLS broadcasts with Media3 ExoPlayer. Register it on [StreamVideoBuilder] and opt into
+ * HLS on the join. `LivestreamPlayer` shows the broadcast when the call's playback type is HLS.
  *
  * ```kotlin
  * StreamVideoBuilder(

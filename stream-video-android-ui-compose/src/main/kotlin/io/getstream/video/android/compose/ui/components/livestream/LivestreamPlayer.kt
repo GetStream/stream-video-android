@@ -65,13 +65,12 @@ import stream.video.sfu.models.ParticipantSource
  * @param liveStreamHostVideoNotAvailableContent UI shown when the host has no video available.
  * @param liveStreamErrorContent UI shown in case of an error joining or rendering the livestream.
  * @param onRetryJoin Callback triggered when retrying to join the livestream after a failure.
- * @param hlsContent UI that plays the broadcast when the call joined over HLS, typically
- * `{ call -> HlsVideoRenderer(call) }` from the `stream-video-android-hls` module. It replaces
- * [rendererContent] while the call is live; the audio toggle mutes the broadcast through
- * [Call.setIncomingAudioEnabled]. [enablePausing] and [onPausedPlayer] apply to it as well: a tap
- * pauses the broadcast through [Call.setHlsPlaybackPaused]. When null, HLS calls render like
- * WebRTC calls.
  *
+ * When [Call.state.playbackType] is [PlaybackType.Hls], [HlsVideoRenderer] replaces
+ * [rendererContent] while the call is live. The audio toggle mutes the broadcast through
+ * [Call.setIncomingAudioEnabled]. [enablePausing] and [onPausedPlayer] apply to it as well: a tap
+ * pauses the broadcast through [Call.setHlsPlaybackPaused]. A WebRTC playback type keeps
+ * [rendererContent].
  */
 
 @OptIn(ExperimentalStreamVideoApi::class)
@@ -126,12 +125,11 @@ public fun LivestreamPlayer(
         LivestreamErrorUi(call, retryJoin)
     },
     onRetryJoin: () -> Unit = {},
-    hlsContent: (@Composable BoxScope.(Call) -> Unit)? = null,
 ) {
     val (isAudioEnabled, onAudioToggle) = rememberAudioToggleState(call)
 
     val playbackType by call.state.playbackType.collectAsStateWithLifecycle()
-    val hlsRenderer = hlsContent?.takeIf { playbackType is PlaybackType.Hls }
+    val playingHls = playbackType is PlaybackType.Hls
 
     val wrappedRenderer = wrapRendererContent(
         call = call,
@@ -155,12 +153,12 @@ public fun LivestreamPlayer(
     val hlsPlaybackError by call.state.hlsPlaybackError.collectAsStateWithLifecycle()
     // An HLS call has no participants, so the broadcast itself stands in for the host video
     // until it ends.
-    val hostVideoAvailable = if (hlsRenderer != null) {
+    val hostVideoAvailable = if (playingHls) {
         hlsPlaybackState != HlsPlaybackState.Ended
     } else {
         livestream?.enabled == true
     }
-    val hlsFailed = hlsRenderer != null && hlsPlaybackError != null
+    val hlsFailed = playingHls && hlsPlaybackError != null
 
     val connection by call.state.connection.collectAsStateWithLifecycle()
     val endedAt by call.state.endedAt.collectAsStateWithLifecycle()
@@ -190,17 +188,20 @@ public fun LivestreamPlayer(
         livestreamFlow = livestreamFlow,
         hostVideoAvailable = hostVideoAvailable,
         livestreamState = livestreamState,
-        rendererContent = hlsRenderer?.let { renderer ->
+        rendererContent = if (playingHls) {
             {
                 HlsLivestreamRenderer(
                     call = it,
                     enablePausing = enablePausing,
                     onPausedPlayer = onPausedPlayer,
                     onAudioToggle = onAudioToggle,
-                    content = renderer,
-                )
+                ) { hlsCall ->
+                    HlsVideoRenderer(call = hlsCall, modifier = Modifier.fillMaxSize())
+                }
             }
-        } ?: wrappedRenderer,
+        } else {
+            wrappedRenderer
+        },
         overlayContent = wrappedOverlay,
         liveStreamEndedContent = liveStreamEndedContent,
         liveStreamHostVideoNotAvailableContent = liveStreamHostVideoNotAvailableContent,

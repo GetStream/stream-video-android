@@ -15,7 +15,7 @@
  */
 
 plugins {
-    id("io.getstream.video.android.library.compose")
+    id("io.getstream.video.android.library")
 }
 
 android {
@@ -46,19 +46,13 @@ baselineProfile {
 dependencies {
     api(project(":stream-video-android-core"))
 
-    // ExoPlayer only; the renderer supplies the surface, so media3-ui is not needed.
+    // ExoPlayer only. The caller supplies the surface, so media3-ui is not needed.
     // Version matches stream-chat-android 7.13 so an app using both gets a single Media3.
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
-
-    implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.runtime)
-    implementation(libs.androidx.compose.foundation)
-    implementation(libs.androidx.lifecycle.runtime.compose)
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)
     testImplementation(libs.mockk)
     testImplementation(libs.robolectric)
-    testImplementation(libs.androidx.activity.compose)
 }
