@@ -136,6 +136,12 @@ class CallActivity : ComposeStreamCallActivity() {
     }
 
     /**
+     * The demo registers [io.getstream.video.android.hls.ExoHlsPlayerFactory], so a normal join
+     * declares HLS. The backend grants it only for call types that have it enabled.
+     */
+    protected override fun enableHlsPlayback(call: Call): Boolean = true
+
+    /**
      * Applies the shared key carried by the invite link before the call is joined.
      * [Call.setE2EEManager] is rejected once a session exists, so this is the last point at which a
      * scanned link can still become an encrypted call.
