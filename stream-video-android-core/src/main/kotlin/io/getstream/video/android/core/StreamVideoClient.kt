@@ -143,6 +143,7 @@ import io.getstream.video.android.model.UserType
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -338,6 +339,18 @@ internal class StreamVideoClient internal constructor(
             }
         } catch (e: IOException) {
             throw e.restoreCoordinatorRequestContextFromCause()
+        }
+    }
+
+    /**
+     * Closes the idle connections of the coordinator HTTP client so the next request opens a
+     * new one. OkHttp keeps an HTTP/2 connection pooled after a request on it times out, so a
+     * retry would otherwise go out on the same dead connection. Connections with a request in
+     * flight, including the coordinator WebSocket, are left open.
+     */
+    internal suspend fun evictIdleCoordinatorConnections() {
+        withContext(Dispatchers.IO) {
+            coordinatorConnectionModule.http.connectionPool.evictAll()
         }
     }
 

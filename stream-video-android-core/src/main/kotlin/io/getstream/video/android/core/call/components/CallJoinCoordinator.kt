@@ -285,9 +285,7 @@ internal class CallJoinCoordinator(
         // Ensure factory is created with the current audioBitrateProfile before joining
         media.ensureFactoryMatchesAudioProfile()
 
-        // the join flow should retry up to 3 times
-        // if the error is not permanent
-        // and fail immediately on permanent errors
+        // Up to JoinRetryPolicy.MAX_ATTEMPTS attempts; a permanent error fails at once.
         state._connection.value = RealtimeConnection.InProgress
         var retryCount = 0
 
@@ -298,7 +296,7 @@ internal class CallJoinCoordinator(
 
         var result: Result<RtcSession>
 
-        while (retryCount < 3) {
+        while (retryCount < JoinRetryPolicy.MAX_ATTEMPTS) {
             result = joinInternal(
                 create,
                 createOptions,
@@ -344,11 +342,20 @@ internal class CallJoinCoordinator(
                         result.value.message,
                     )
                     return result
-                } else {
-                    retryCount += 1
+                }
+                retryCount += 1
+                if (retryCount < JoinRetryPolicy.MAX_ATTEMPTS) {
+                    if (JoinRetryPolicy.isTransportFailure(result.value)) {
+                        clientImpl.evictIdleCoordinatorConnections()
+                    }
+                    delay(JoinRetryPolicy.retryDelayMs(retryCount))
+                    if (lifecycle.hasLeaveStarted()) {
+                        logger.i { "[join] Leave started before the retry — not retrying" }
+                        return result
+                    }
+                    logger.w { "[join] Retrying join (attempt ${retryCount + 1})" }
                 }
             }
-            delay((retryCount - 1) * 1000L)
         }
         sessionManager.setActiveSession(null)
         val errorMessage = "Join failed after 3 retries"
@@ -400,12 +407,8 @@ internal class CallJoinCoordinator(
         }
     }
 
-    fun isPermanentError(error: Any): Boolean {
-        if (error is Error.ThrowableError && error.message.contains("Unable to resolve host")) {
-            return false
-        }
-        return true
-    }
+    fun isPermanentError(error: Any): Boolean =
+        !(error is Error && JoinRetryPolicy.isRetryable(error))
 
     /**
      * Performs one join attempt: coordinator round-trip, [RtcSession] creation and SFU connect.
