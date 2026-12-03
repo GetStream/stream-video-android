@@ -19,10 +19,8 @@ package io.getstream.video.android.hls
 import androidx.media3.common.PlaybackException
 import com.google.common.truth.Truth.assertThat
 import io.getstream.video.android.core.call.hls.HlsPlaybackError
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import org.junit.Test
 
-@OptIn(ExperimentalStreamVideoApi::class)
 internal class HlsPlaybackErrorMappingTest {
 
     @Test

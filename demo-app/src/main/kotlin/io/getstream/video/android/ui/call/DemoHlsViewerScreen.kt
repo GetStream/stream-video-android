@@ -38,7 +38,6 @@ import io.getstream.video.android.compose.ui.components.call.controls.actions.Le
 import io.getstream.video.android.compose.ui.components.livestream.LivestreamPlayer
 import io.getstream.video.android.compose.ui.components.livestream.LivestreamPlayerOverlay
 import io.getstream.video.android.core.Call
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.getstream.video.android.hls.HlsVideoRenderer
 
 /**
@@ -47,7 +46,6 @@ import io.getstream.video.android.hls.HlsVideoRenderer
  * leave button. Tapping the broadcast pauses it, like [LivestreamPlayer], and tapping again
  * resumes it at the live edge.
  */
-@OptIn(ExperimentalStreamVideoApi::class)
 @Composable
 fun DemoHlsViewerScreen(
     call: Call,

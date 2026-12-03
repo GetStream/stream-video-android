@@ -28,7 +28,6 @@ import com.google.common.truth.Truth.assertThat
 import io.getstream.video.android.core.call.hls.HlsPlaybackError
 import io.getstream.video.android.core.call.hls.HlsPlaybackListener
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,7 +41,6 @@ import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
-@OptIn(ExperimentalStreamVideoApi::class)
 internal class ExoHlsPlayerTest {
 
     private companion object {

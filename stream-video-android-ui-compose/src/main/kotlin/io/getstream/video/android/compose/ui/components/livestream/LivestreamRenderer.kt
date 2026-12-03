@@ -43,7 +43,6 @@ import io.getstream.video.android.compose.ui.components.video.config.VideoRender
 import io.getstream.video.android.compose.ui.components.video.config.videoRenderConfig
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.ParticipantState
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
@@ -97,7 +96,6 @@ internal fun LivestreamRenderer(
  * Shows [content], the call's HLS renderer, and pauses the broadcast on tap through
  * [Call.setHlsPlaybackPaused], like [LivestreamRenderer] pauses a WebRTC livestream.
  */
-@OptIn(ExperimentalStreamVideoApi::class)
 @Composable
 internal fun BoxScope.HlsLivestreamRenderer(
     call: Call,

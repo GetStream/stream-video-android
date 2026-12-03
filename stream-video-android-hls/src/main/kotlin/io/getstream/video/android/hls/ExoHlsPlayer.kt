@@ -45,7 +45,6 @@ import io.getstream.video.android.core.call.hls.HlsPlaybackMetrics
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
 import io.getstream.video.android.core.call.hls.HlsPlayer
 import io.getstream.video.android.core.call.hls.HlsPlayerFactory
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,7 +68,6 @@ import kotlin.math.roundToInt
  * call.join(enableHlsPlayback = true)
  * ```
  */
-@ExperimentalStreamVideoApi
 public class ExoHlsPlayerFactory : HlsPlayerFactory() {
 
     @InternalStreamVideoApi
@@ -85,7 +83,6 @@ public class ExoHlsPlayerFactory : HlsPlayerFactory() {
  * limit: playback that has not started [FIRST_FRAME_TIMEOUT_MS] after the player was built stops
  * with the error [ERROR_LOAD_TIMEOUT]. A pause stops that clock, and resuming starts it again.
  */
-@OptIn(ExperimentalStreamVideoApi::class)
 internal class ExoHlsPlayer(
     private val context: Context,
     override val playlistUrl: String,
@@ -365,11 +362,9 @@ internal class ExoHlsPlayer(
 }
 
 /** Maps an ExoPlayer error to the SDK's error, keeping ExoPlayer's name for it as the code. */
-@OptIn(ExperimentalStreamVideoApi::class)
 internal fun hlsPlaybackErrorOf(error: PlaybackException): HlsPlaybackError =
     HlsPlaybackError(reason = hlsPlaybackErrorReasonOf(error.errorCode), code = error.errorCodeName)
 
-@OptIn(ExperimentalStreamVideoApi::class)
 internal fun hlsPlaybackErrorReasonOf(errorCode: Int): HlsPlaybackError.Reason = when (errorCode) {
     PlaybackException.ERROR_CODE_TIMEOUT,
     PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
