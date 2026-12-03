@@ -85,7 +85,6 @@ import io.getstream.video.android.core.closedcaptions.ClosedCaptionsSettings
 import io.getstream.video.android.core.e2ee.E2EEManager
 import io.getstream.video.android.core.e2ee.StreamEncryptionManager
 import io.getstream.video.android.core.events.VideoEventListener
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.model.PreferredVideoResolution
 import io.getstream.video.android.core.model.QueriedMembers
@@ -181,7 +180,6 @@ public class Call(
      * renderer in `stream-video-android-hls`.
      */
     @InternalStreamVideoApi
-    @ExperimentalStreamVideoApi
     public val hlsPlayer: StateFlow<HlsPlayer?> get() = sessionManager.hlsPlayer
 
     /**
@@ -193,10 +191,7 @@ public class Call(
      * This is the viewer's own pause, not [CallState.hlsPlaybackState]: that is also
      * [io.getstream.video.android.core.call.hls.HlsPlaybackState.Paused] when the system holds
      * playback, such as during a phone call.
-     *
-     * Beta: HLS delivery is enabled per call type by Stream and may change.
      */
-    @ExperimentalStreamVideoApi
     public val hlsPlaybackPaused: StateFlow<Boolean> get() = sessionManager.hlsPaused
 
     var sessionId: String
@@ -569,7 +564,6 @@ public class Call(
     internal val mediaManager get() = media.mediaManager
 
     /** Delegate that drives the join flow (permissions, retry loop, session creation). */
-    @OptIn(ExperimentalStreamVideoApi::class)
     private val joinCoordinator = CallJoinCoordinator(
         clientImpl = clientImpl,
         state = state,
@@ -1457,13 +1451,10 @@ public class Call(
      *
      * `LivestreamPlayer` calls this when the viewer taps the broadcast.
      *
-     * Beta: HLS delivery is enabled per call type by Stream and may change.
-     *
      * @param paused `true` to pause the broadcast, `false` to resume it.
      * @return `false` when the call has been left and the pause was ignored. Listeners should
      * treat that as "nothing changed".
      */
-    @ExperimentalStreamVideoApi
     public fun setHlsPlaybackPaused(paused: Boolean): Boolean =
         callRenderer.setHlsPlaybackPaused(paused)
 

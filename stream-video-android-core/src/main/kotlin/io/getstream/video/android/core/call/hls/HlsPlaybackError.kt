@@ -17,7 +17,6 @@
 package io.getstream.video.android.core.call.hls
 
 import io.getstream.video.android.core.CallState
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 
 /**
  * An error that stopped HLS playback, published as [CallState.hlsPlaybackError].
@@ -25,13 +24,10 @@ import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
  * Branch on [reason]. [code] is for logs and support only: its values come from the player and
  * can change between SDK versions.
  *
- * Beta: HLS delivery is enabled per call type by Stream and may change.
- *
  * @property reason What kind of failure stopped playback.
  * @property code The player's name for the error, for example
  * `ERROR_CODE_IO_NETWORK_CONNECTION_FAILED`. Never contains the playlist URL.
  */
-@ExperimentalStreamVideoApi
 public class HlsPlaybackError(
     public val reason: Reason,
     public val code: String,

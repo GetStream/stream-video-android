@@ -35,7 +35,6 @@ import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.getstream.video.android.core.model.PlaybackType
 import io.getstream.video.android.core.sorting.bySourcePriority
 import kotlinx.coroutines.flow.Flow
@@ -74,7 +73,6 @@ import stream.video.sfu.models.ParticipantSource
  *
  */
 
-@OptIn(ExperimentalStreamVideoApi::class)
 @Composable
 public fun LivestreamPlayer(
     modifier: Modifier = Modifier,

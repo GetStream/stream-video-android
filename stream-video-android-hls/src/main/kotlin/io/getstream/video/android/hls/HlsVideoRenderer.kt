@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.getstream.video.android.core.Call
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.getstream.video.android.core.model.PlaybackType
 
 /**
@@ -48,7 +47,6 @@ import io.getstream.video.android.core.model.PlaybackType
  *
  * Mute the broadcast with [Call.setIncomingAudioEnabled], the same as a WebRTC call.
  */
-@ExperimentalStreamVideoApi
 @Composable
 public fun HlsVideoRenderer(
     call: Call,
