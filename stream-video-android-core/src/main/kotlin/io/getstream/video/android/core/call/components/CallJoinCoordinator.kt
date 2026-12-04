@@ -31,6 +31,7 @@ import io.getstream.video.android.core.CallJoinInterceptor
 import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.CreateCallOptions
+import io.getstream.video.android.core.MISSING_LOCATION
 import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.analytics.call.CallAnalytics
@@ -102,6 +103,13 @@ internal class CallJoinCoordinator(
     /** The join that granted HLS playback, kept to start a new stats session after a restart. */
     @Volatile
     private var playbackJoinResponse: JoinCallResponse? = null
+
+    /**
+     * The location the first attempt of a join resolved, reused by that join's retries. Each
+     * lookup already tries three times, so repeating it per attempt would multiply its wait.
+     */
+    @Volatile
+    private var joinLocation: String? = null
 
     /**
      * Coalesces concurrent [join] calls into one attempt on the call [scope].
@@ -295,6 +303,7 @@ internal class CallJoinCoordinator(
         val joinSource = consumeJoinSource()
 
         var result: Result<RtcSession>
+        joinLocation = null
 
         while (retryCount < JoinRetryPolicy.MAX_ATTEMPTS) {
             result = joinInternal(
@@ -411,6 +420,21 @@ internal class CallJoinCoordinator(
         !(error is Error && JoinRetryPolicy.isRetryable(error))
 
     /**
+     * The coordinator picks an SFU without a location hint, so a failed lookup falls back to
+     * [MISSING_LOCATION] instead of failing the join.
+     */
+    private suspend fun resolveLocation(): String =
+        when (val result = clientImpl.getCachedLocation()) {
+            is Success -> result.value
+            is Failure -> {
+                logger.w {
+                    "[joinInternal] Location lookup failed, joining without a hint: ${result.value.message}"
+                }
+                MISSING_LOCATION
+            }
+        }
+
+    /**
      * Performs one join attempt: coordinator round-trip, [RtcSession] creation and SFU connect.
      *
      * Direct callers (tests, retry loop) must not build a second session while one is live.
@@ -448,11 +472,8 @@ internal class CallJoinCoordinator(
         sessionManager.connectStartTime = System.currentTimeMillis()
 
         // step 1. call the join endpoint to get a list of SFUs
-        val locationResult = clientImpl.getCachedLocation()
-        if (locationResult !is Success) {
-            return locationResult as Failure
-        }
-        sessionManager.location = locationResult.value
+        val location = joinLocation ?: resolveLocation().also { joinLocation = it }
+        sessionManager.location = location
 
         val options = createOptions
             ?: if (create) {
@@ -471,7 +492,7 @@ internal class CallJoinCoordinator(
         val result =
             apiClient.joinRequest(
                 options,
-                locationResult.value,
+                location,
                 ring = ring,
                 notify = notify,
                 hintHighScaleLivestreamPublisher = hintHighScaleLivestreamPublisher,

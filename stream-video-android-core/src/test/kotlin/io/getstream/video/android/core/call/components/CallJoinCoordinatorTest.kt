@@ -31,6 +31,7 @@ import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.CallJoinInterceptor
 import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.CallState
+import io.getstream.video.android.core.MISSING_LOCATION
 import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.analytics.call.CallAnalytics
@@ -522,15 +523,54 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
-    fun `join fails when the location cannot be resolved`() = runTest(testDispatcher) {
+    fun `a failed location lookup joins with the fallback location`() = runTest(testDispatcher) {
         coEvery { clientImpl.getCachedLocation() } returns
             Failure(Error.GenericError("no location"))
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
 
-        val result = coordinator().joinInternal(
-            joinAnalyticsModel = JoinAnalyticsModel(0, JoinReason.FirstAttempt),
-        )
+        val result = coordinator().join()
+        advanceUntilIdle()
 
-        assertThat(result).isInstanceOf(Failure::class.java)
+        assertThat(result).isInstanceOf(Success::class.java)
+        verifyJoinLocation(MISSING_LOCATION, times = 1)
+    }
+
+    @Test
+    fun `a retried join reuses the location instead of looking it up again`() = runTest(
+        testDispatcher,
+    ) {
+        coEvery { clientImpl.getCachedLocation() } returns
+            Failure(Error.GenericError("no location"))
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returnsMany listOf(timeoutFailure(), Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        stubJoinAnalytics()
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Success::class.java)
+        coVerify(exactly = 1) { clientImpl.getCachedLocation() }
+        verifyJoinLocation(MISSING_LOCATION, times = 2)
+    }
+
+    private fun verifyJoinLocation(expected: String, times: Int) {
+        coVerify(exactly = times) {
+            apiClient.joinRequest(
+                create = any(),
+                location = expected,
+                migratingFrom = any(),
+                migratingFromList = any(),
+                ring = any(),
+                notify = any(),
+                hintHighScaleLivestreamPublisher = any(),
+                joinAnalyticsModel = any(),
+                e2ee = any(),
+                playbackCapabilities = any(),
+            )
+        }
     }
 
     @Test

@@ -170,6 +170,7 @@ import java.io.IOException
 import java.util.*
 
 internal const val WAIT_FOR_CONNECTION_ID_TIMEOUT = 5000L
+internal const val MISSING_LOCATION = "missing-location"
 internal const val defaultAudioUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION
 
 /**
@@ -1319,7 +1320,7 @@ internal class StreamVideoClient internal constructor(
                 throw Error("Unexpected code $response")
             }
             val locationHeader = response.headers["X-Amz-Cf-Pop"]
-            locationHeader?.take(3) ?: "missing-location"
+            locationHeader?.take(3) ?: MISSING_LOCATION
         }
     }
 
