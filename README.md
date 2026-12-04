@@ -23,6 +23,22 @@
 This is the official Android SDK for [Stream Video](https://getstream.io/video?utm_source=Github&utm_medium=Github_Repo_Content_Ad&utm_content=Developer&utm_campaign=Github_Android_Video_SDK&utm_term=DevRelOss), a service for building video calls, audio rooms, and live-streaming applications. This library includes both a low-level video SDK and a set of reusable UI components.
 Most users start with the Compose UI components and fall back to the lower-level API when they want to customize things.
 
+## Current Version
+
+**v1** is the current major version. Read the [documentation](https://getstream.io/video/docs/android/), and find the latest release on the [releases page](https://github.com/GetStream/stream-video-android/releases).
+
+Newer features include:
+
+- **Closed captions and transcriptions**
+- **Noise cancellation**
+- **Picture in picture**
+- **Livestreaming**: host and watch livestreams, with HLS and RTMP
+- **Ringing calls**, with Telecom integration
+- **Video filters**, such as background blur
+- **End-to-end encryption**
+- **High-fidelity audio**
+- **Speaking while muted** detection
+
 ## 🔗 Quick Links
 
 - [Video & Audio Calling Tutorial](https://getstream.io/video/docs/android/tutorials/video-calling?utm_source=Github&utm_medium=Github_Repo_Content_Ad&utm_content=Developer&utm_campaign=Github_Android_Video_SDK&utm_term=DevRelOss)
@@ -73,7 +89,7 @@ With Stream's video components, you can use their SDK to build in-app video call
 - **[Audio Rooms Tutorial](https://getstream.io/video/docs/android/tutorials/audio-room?utm_source=Github&utm_medium=Github_Repo_Content_Ad&utm_content=Developer&utm_campaign=Github_Android_Video_SDK&utm_term=DevRelOss)**
 - **[Livestreaming Tutorial](https://getstream.io/video/docs/android/tutorials/livestream?utm_source=Github&utm_medium=Github_Repo_Content_Ad&utm_content=Developer&utm_campaign=Github_Android_Video_SDK&utm_term=DevRelOss)**
 
-If you're interested in customizing the UI components for the Video SDK, check out the **[UI Cookbook](https://getstream.io/video/docs/android/ui-cookbook/overview?utm_source=Github&utm_medium=Github_Repo_Content_Ad&utm_content=Developer&utm_campaign=Github_Android_Video_SDK&utm_term=DevRelOss)**.
+If you're interested in customizing the UI components for the Video SDK, check out the **[UI Components](https://getstream.io/video/docs/android/ui-components/overview/?utm_source=Github&utm_medium=Github_Repo_Content_Ad&utm_content=Developer&utm_campaign=Github_Android_Video_SDK&utm_term=DevRelOss)** docs.
 
 ## 📱 Previews
 
