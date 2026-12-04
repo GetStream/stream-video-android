@@ -168,9 +168,11 @@ import org.webrtc.ManagedAudioProcessingFactory
 import retrofit2.HttpException
 import java.io.IOException
 import java.util.*
+import java.util.concurrent.TimeUnit
 
 internal const val WAIT_FOR_CONNECTION_ID_TIMEOUT = 5000L
 internal const val MISSING_LOCATION = "missing-location"
+internal const val LOCATION_HINT_TIMEOUT_MS = 2_000L
 internal const val defaultAudioUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION
 
 /**
@@ -1300,6 +1302,9 @@ internal class StreamVideoClient internal constructor(
             val url = "https://hint.stream-io-video.com/"
             val request: Request = Request.Builder().url(url).method("HEAD", null).build()
             val call = coordinatorConnectionModule.http.newCall(request)
+            // Each try is bounded on its own: the join waits on this lookup, which would
+            // otherwise get the coordinator's full timeout on every one of its tries.
+            call.timeout().timeout(LOCATION_HINT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             val response = suspendCancellableCoroutine { continuation ->
                 call.enqueue(object : Callback {
                     override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {

@@ -537,11 +537,13 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
-    fun `a retried join reuses the location instead of looking it up again`() = runTest(
+    fun `a retry after a failed location lookup looks the location up again`() = runTest(
         testDispatcher,
     ) {
-        coEvery { clientImpl.getCachedLocation() } returns
-            Failure(Error.GenericError("no location"))
+        coEvery { clientImpl.getCachedLocation() } returnsMany listOf(
+            Failure(Error.GenericError("no location")),
+            Success("AMS"),
+        )
         coEvery {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returnsMany listOf(timeoutFailure(), Success(mockJoinResponse))
@@ -552,8 +554,9 @@ class CallJoinCoordinatorTest {
         advanceUntilIdle()
 
         assertThat(result).isInstanceOf(Success::class.java)
-        coVerify(exactly = 1) { clientImpl.getCachedLocation() }
-        verifyJoinLocation(MISSING_LOCATION, times = 2)
+        coVerify(exactly = 2) { clientImpl.getCachedLocation() }
+        verifyJoinLocation(MISSING_LOCATION, times = 1)
+        verifyJoinLocation("AMS", times = 1)
     }
 
     private fun verifyJoinLocation(expected: String, times: Int) {

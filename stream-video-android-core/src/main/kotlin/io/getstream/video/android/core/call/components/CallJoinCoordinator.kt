@@ -105,13 +105,6 @@ internal class CallJoinCoordinator(
     private var playbackJoinResponse: JoinCallResponse? = null
 
     /**
-     * The location the first attempt of a join resolved, reused by that join's retries. Each
-     * lookup already tries three times, so repeating it per attempt would multiply its wait.
-     */
-    @Volatile
-    private var joinLocation: String? = null
-
-    /**
      * Coalesces concurrent [join] calls into one attempt on the call [scope].
      *
      * Without this, overlapping joins each build an [RtcSession] while reusing
@@ -303,7 +296,6 @@ internal class CallJoinCoordinator(
         val joinSource = consumeJoinSource()
 
         var result: Result<RtcSession>
-        joinLocation = null
 
         while (retryCount < JoinRetryPolicy.MAX_ATTEMPTS) {
             result = joinInternal(
@@ -421,7 +413,8 @@ internal class CallJoinCoordinator(
 
     /**
      * The coordinator picks an SFU without a location hint, so a failed lookup falls back to
-     * [MISSING_LOCATION] instead of failing the join.
+     * [MISSING_LOCATION] instead of failing the join. A successful lookup is cached by
+     * [StreamVideoClient.getCachedLocation]; after a failed one, the next attempt looks up again.
      */
     private suspend fun resolveLocation(): String =
         when (val result = clientImpl.getCachedLocation()) {
@@ -472,7 +465,7 @@ internal class CallJoinCoordinator(
         sessionManager.connectStartTime = System.currentTimeMillis()
 
         // step 1. call the join endpoint to get a list of SFUs
-        val location = joinLocation ?: resolveLocation().also { joinLocation = it }
+        val location = resolveLocation()
         sessionManager.location = location
 
         val options = createOptions
