@@ -16,7 +16,9 @@
 
 package io.getstream.video.android.core.call.components
 
+import io.getstream.android.video.generated.models.JoinCallResponse
 import io.getstream.log.taggedLogger
+import io.getstream.result.Result
 import io.getstream.result.Result.Success
 import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.CallLeaveReason
@@ -57,6 +59,9 @@ private sealed class ReconnectOutcome {
 
     /** A transient failure occurred. The loop should retry with escalation. */
     data class Failed(val error: Exception) : ReconnectOutcome()
+
+    /** The coordinator refused the join and marked it unrecoverable. Terminal — don't retry. */
+    data class Unrecoverable(val reason: String) : ReconnectOutcome()
 }
 
 /**
@@ -287,6 +292,12 @@ internal class CallReconnector(
                         break
                     }
 
+                    is ReconnectOutcome.Unrecoverable -> {
+                        logger.w { "[reconnect] Join refused as unrecoverable — giving up: ${outcome.reason}" }
+                        state._connection.value = RealtimeConnection.ReconnectingFailed
+                        break
+                    }
+
                     is ReconnectOutcome.PeerConnectionStale -> {
                         logger.w { "[reconnect] Peer connections stale — escalating to REJOIN" }
                         delay(RECONNECT_DELAY_MS)
@@ -397,9 +408,7 @@ internal class CallReconnector(
             joinAnalyticsModel = joinAnalyticsModel,
         )
         if (joinResponse !is Success) {
-            return ReconnectOutcome.Failed(
-                Exception("Failed to get join response: ${joinResponse.errorOrNull()}"),
-            )
+            return joinFailureOutcome(joinResponse, "Failed to get join response")
         }
 
         val cred = joinResponse.value.credentials
@@ -465,11 +474,7 @@ internal class CallReconnector(
                 joinAnalyticsModel = joinAnalyticsModel,
             )
         if (joinResponse !is Success) {
-            return ReconnectOutcome.Failed(
-                Exception(
-                    "Failed to get join response during migration: ${joinResponse.errorOrNull()}",
-                ),
-            )
+            return joinFailureOutcome(joinResponse, "Failed to get join response during migration")
         }
 
         val cred = joinResponse.value.credentials
@@ -515,6 +520,23 @@ internal class CallReconnector(
             }
         } finally {
             oldSession.finalizeMigration()
+        }
+    }
+
+    /**
+     * A failed rejoin or migrate join is retried by the loop, unless the coordinator marked it
+     * unrecoverable: a refused join (such as one of an ended single-use call) never succeeds.
+     */
+    private fun joinFailureOutcome(
+        joinResponse: Result<JoinCallResponse>,
+        message: String,
+    ): ReconnectOutcome {
+        val error = joinResponse.errorOrNull()
+        val detail = "$message: $error"
+        return if (error != null && JoinRetryPolicy.isUnrecoverable(error)) {
+            ReconnectOutcome.Unrecoverable(detail)
+        } else {
+            ReconnectOutcome.Failed(Exception(detail))
         }
     }
 

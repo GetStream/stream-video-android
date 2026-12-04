@@ -18,6 +18,7 @@ package io.getstream.video.android.core.call.components
 
 import com.google.common.truth.Truth.assertThat
 import io.getstream.result.Error
+import io.getstream.video.android.core.utils.peekErrorBody
 import kotlinx.coroutines.CancellationException
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
@@ -37,8 +38,11 @@ class JoinRetryPolicyTest {
 
     private fun throwable(cause: Throwable) = Error.ThrowableError("Safe call failed", cause)
 
-    private fun http(code: Int) =
-        throwable(HttpException(Response.error<Any>(code, "{}".toResponseBody())))
+    private fun http(code: Int, body: String = "{}") =
+        throwable(HttpException(Response.error<Any>(code, body.toResponseBody())))
+
+    private val unrecoverableBody =
+        """{"code":17,"message":"call has ended","StatusCode":403,"unrecoverable":true}"""
 
     @Test
     fun `timeouts and transport failures are retried`() {
@@ -72,6 +76,48 @@ class JoinRetryPolicyTest {
         listOf(400, 401, 403, 404, 409).forEach { code ->
             assertThat(JoinRetryPolicy.isRetryable(http(code))).isFalse()
         }
+    }
+
+    @Test
+    fun `a response marked unrecoverable is not retried`() {
+        val error = http(503, unrecoverableBody)
+
+        assertThat(JoinRetryPolicy.isUnrecoverable(error)).isTrue()
+        assertThat(JoinRetryPolicy.isRetryable(error)).isFalse()
+    }
+
+    @Test
+    fun `responses without the unrecoverable flag keep their status rule`() {
+        val unflagged = http(503, """{"code":-1,"unrecoverable":false}""")
+        val htmlGateway = http(502, "<html>Bad Gateway</html>")
+        val emptyBody = http(503, "")
+
+        listOf(unflagged, htmlGateway, emptyBody).forEach { error ->
+            assertThat(JoinRetryPolicy.isUnrecoverable(error)).isFalse()
+            assertThat(JoinRetryPolicy.isRetryable(error)).isTrue()
+        }
+        assertThat(JoinRetryPolicy.isUnrecoverable(throwable(SocketTimeoutException()))).isFalse()
+        assertThat(JoinRetryPolicy.isUnrecoverable(Error.GenericError("SFU failure"))).isFalse()
+    }
+
+    @Test
+    fun `the unrecoverable flag is still read after the body was read once`() {
+        val error = http(503, unrecoverableBody)
+        val exception = error.cause as HttpException
+
+        assertThat(exception.peekErrorBody()).isEqualTo(unrecoverableBody)
+        assertThat(JoinRetryPolicy.isUnrecoverable(error)).isTrue()
+    }
+
+    @Test
+    fun `another attempt fits only while its request can still time out in the budget`() {
+        val budget = JoinRetryPolicy.MAX_JOIN_DURATION_MS
+
+        assertThat(JoinRetryPolicy.fitsInJoinBudget(0, 500, 10_000)).isTrue()
+        assertThat(JoinRetryPolicy.fitsInJoinBudget(budget - 10_500, 500, 10_000)).isTrue()
+        assertThat(JoinRetryPolicy.fitsInJoinBudget(budget - 10_499, 500, 10_000)).isFalse()
+        assertThat(JoinRetryPolicy.fitsInJoinBudget(budget, 0, 0)).isTrue()
+        assertThat(JoinRetryPolicy.fitsInJoinBudget(budget + 1, 0, 0)).isFalse()
     }
 
     @Test
