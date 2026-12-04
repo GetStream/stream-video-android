@@ -62,6 +62,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -235,6 +236,7 @@ class CallJoinCoordinatorTest {
         createPlaybackSession = { playbackSession },
         hlsPlayerFactory = { createHlsPlayer },
         createHlsStatsReporter = createHlsStatsReporter,
+        clockMs = { testDispatcher.scheduler.currentTime },
     )
 
     /** Replaces the mocked session manager and lifecycle with real ones sharing the test scope. */
@@ -677,6 +679,66 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `a join that keeps timing out stops when no attempt fits in the time budget`() = runTest(
+        testDispatcher,
+    ) {
+        every { clientImpl.connectionTimeoutInMs } returns 10_000L
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            delay(10_000L)
+            timeoutFailure()
+        }
+        val joinAnalytics = stubJoinAnalytics()
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Failure::class.java)
+        assertThat(connectionFlow.value).isInstanceOf(RealtimeConnection.Failed::class.java)
+        // The second attempt ends after about 20.5 s; a third could not time out by 30 s.
+        coVerify(exactly = 2) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        coVerify(exactly = 1) { clientImpl.evictIdleCoordinatorConnections() }
+        verify(exactly = 1) {
+            joinAnalytics.onJoinRequestRetryExhausted(2, "RETRY_EXHAUSTED", any())
+        }
+        assertThat(currentTime).isLessThan(JoinRetryPolicy.MAX_JOIN_DURATION_MS)
+    }
+
+    @Test
+    fun `fast failures get every attempt inside the time budget`() = runTest(testDispatcher) {
+        every { clientImpl.connectionTimeoutInMs } returns 10_000L
+        stubJoinCall(httpFailure(503))
+
+        coordinator().join()
+        advanceUntilIdle()
+
+        coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    @Test
+    fun `a join refused as unrecoverable fails at once without retrying`() = runTest(
+        testDispatcher,
+    ) {
+        stubJoinCall(httpFailure(503, """{"code":17,"unrecoverable":true}"""))
+        val joinAnalytics = stubJoinAnalytics()
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Failure::class.java)
+        assertThat(connectionFlow.value).isInstanceOf(RealtimeConnection.Failed::class.java)
+        coVerify(exactly = 1) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        verify(exactly = 1) { joinAnalytics.onJoinRequestPermanentError(0, "SERVER_ERROR", any()) }
+    }
+
+    @Test
     fun `a leave during the retry delay stops the join without another attempt`() = runTest(
         testDispatcher,
     ) {
@@ -718,10 +780,10 @@ class CallJoinCoordinatorTest {
         ),
     )
 
-    private fun httpFailure(code: Int) = Failure(
+    private fun httpFailure(code: Int, body: String = "{}") = Failure(
         Error.ThrowableError(
             "Safe call failed with HTTP $code",
-            HttpException(Response.error<Any>(code, "{}".toResponseBody())),
+            HttpException(Response.error<Any>(code, body.toResponseBody())),
         ),
     )
 

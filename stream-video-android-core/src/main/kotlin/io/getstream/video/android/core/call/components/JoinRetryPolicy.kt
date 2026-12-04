@@ -17,7 +17,10 @@
 package io.getstream.video.android.core.call.components
 
 import io.getstream.result.Error
+import io.getstream.video.android.core.utils.peekErrorBody
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import retrofit2.HttpException
 import java.io.IOException
 import java.security.cert.CertificateException
@@ -30,11 +33,18 @@ import kotlin.random.Random
  * Timeouts, transport failures, 408, 429 and 5xx responses are retried: the request may never
  * have reached the coordinator, or its response may have been lost on the way back, and the
  * join is safe to repeat. Other 4xx responses, certificate failures, cancellation and errors
- * without a cause (such as a terminal SFU failure) fail the join at once.
+ * without a cause (such as a terminal SFU failure) fail the join at once, and so does any
+ * response the coordinator marks `unrecoverable`.
  */
 internal object JoinRetryPolicy {
 
     const val MAX_ATTEMPTS = 3
+
+    /**
+     * Time budget for all attempts of one join. Another attempt starts only if its request
+     * could still time out inside it, so a join that keeps timing out gets fewer attempts.
+     */
+    const val MAX_JOIN_DURATION_MS = 30_000L
 
     private const val HTTP_REQUEST_TIMEOUT = 408
     private const val HTTP_TOO_MANY_REQUESTS = 429
@@ -43,7 +53,13 @@ internal object JoinRetryPolicy {
     private const val RETRY_DELAY_STEP_MS = 2_000L
     private const val MAX_RETRY_DELAY_MS = 5_000L
 
+    private val errorBodyJson = Json { ignoreUnknownKeys = true }
+
+    @Serializable
+    private data class UnrecoverableFlag(val unrecoverable: Boolean? = null)
+
     fun isRetryable(error: Error): Boolean {
+        if (isUnrecoverable(error)) return false
         return when (error) {
             is Error.NetworkError -> isRetryableStatus(error.statusCode) ||
                 error.cause?.let(::isRetryableCause) == true
@@ -51,6 +67,33 @@ internal object JoinRetryPolicy {
             else -> false
         }
     }
+
+    /**
+     * True when the coordinator answered with `unrecoverable: true`, which means no retry of
+     * this request can succeed, for example a join of an ended single-use call.
+     */
+    fun isUnrecoverable(error: Error): Boolean {
+        val cause = when (error) {
+            is Error.ThrowableError -> error.cause
+            is Error.NetworkError -> error.cause
+            else -> null
+        } ?: return false
+        val body = cause.causeChain().firstNotNullOfOrNull { it as? HttpException }
+            ?.peekErrorBody()
+            ?: return false
+        return try {
+            errorBodyJson.decodeFromString<UnrecoverableFlag>(body).unrecoverable == true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /**
+     * True when another attempt, started after [delayMs], could still run to
+     * [requestTimeoutMs] inside [MAX_JOIN_DURATION_MS], [elapsedMs] after the join started.
+     */
+    fun fitsInJoinBudget(elapsedMs: Long, delayMs: Long, requestTimeoutMs: Long): Boolean =
+        elapsedMs + delayMs + requestTimeoutMs <= MAX_JOIN_DURATION_MS
 
     /**
      * True when [error] came from the transport rather than from a server response. The

@@ -93,6 +93,8 @@ internal class CallJoinCoordinator(
     // HlsStatsConfig.from.
     private val createHlsStatsReporter: (HlsPlayer, JoinCallResponse) -> HlsStatsReporter? =
         { _, _ -> null },
+    // Monotonic milliseconds, for the join time budget.
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private companion object {
         const val JOIN_FLIGHT_KEY = "join"
@@ -286,7 +288,8 @@ internal class CallJoinCoordinator(
         // Ensure factory is created with the current audioBitrateProfile before joining
         media.ensureFactoryMatchesAudioProfile()
 
-        // Up to JoinRetryPolicy.MAX_ATTEMPTS attempts; a permanent error fails at once.
+        // Up to JoinRetryPolicy.MAX_ATTEMPTS attempts within JoinRetryPolicy.MAX_JOIN_DURATION_MS;
+        // a permanent error fails at once.
         state._connection.value = RealtimeConnection.InProgress
         var retryCount = 0
 
@@ -296,6 +299,7 @@ internal class CallJoinCoordinator(
         val joinSource = consumeJoinSource()
 
         var result: Result<RtcSession>
+        val joinStartMs = clockMs()
 
         while (retryCount < JoinRetryPolicy.MAX_ATTEMPTS) {
             result = joinInternal(
@@ -346,10 +350,21 @@ internal class CallJoinCoordinator(
                 }
                 retryCount += 1
                 if (retryCount < JoinRetryPolicy.MAX_ATTEMPTS) {
+                    val retryDelayMs = JoinRetryPolicy.retryDelayMs(retryCount)
+                    val elapsedMs = clockMs() - joinStartMs
+                    if (!JoinRetryPolicy.fitsInJoinBudget(
+                            elapsedMs,
+                            retryDelayMs,
+                            clientImpl.connectionTimeoutInMs,
+                        )
+                    ) {
+                        logger.w { "[join] No time left for another attempt after ${elapsedMs}ms" }
+                        break
+                    }
                     if (JoinRetryPolicy.isTransportFailure(result.value)) {
                         clientImpl.evictIdleCoordinatorConnections()
                     }
-                    delay(JoinRetryPolicy.retryDelayMs(retryCount))
+                    delay(retryDelayMs)
                     if (lifecycle.hasLeaveStarted()) {
                         logger.i { "[join] Leave started before the retry — not retrying" }
                         return result
@@ -359,7 +374,7 @@ internal class CallJoinCoordinator(
             }
         }
         sessionManager.setActiveSession(null)
-        val errorMessage = "Join failed after 3 retries"
+        val errorMessage = "Join failed after $retryCount attempts"
         state._connection.value = RealtimeConnection.Failed(errorMessage)
         callAnalytics.joinAnalytics.onJoinRequestRetryExhausted(
             retryCount,
