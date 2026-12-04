@@ -11,6 +11,7 @@ io.getstream.video.android.core.call
 io.getstream.video.android.core.call.audio
 io.getstream.video.android.core.call.connection
 io.getstream.video.android.core.call.connection.stats
+io.getstream.video.android.core.call.hls
 io.getstream.video.android.core.call.signal.socket
 io.getstream.video.android.core.call.state
 io.getstream.video.android.core.call.stats
@@ -69,6 +70,8 @@ io.getstream.video.android.model.mapper
 io.getstream.webrtc.android.ui
 module:stream-video-android-filters-video
 io.getstream.video.android.filters.video
+module:stream-video-android-hls
+io.getstream.video.android.hls
 module:stream-video-android-previewdata
 io.getstream.video.android.mock
 module:stream-video-android-ui-compose

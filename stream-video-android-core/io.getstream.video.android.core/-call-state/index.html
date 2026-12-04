@@ -38,7 +38,7 @@
             </a>        <button class="navigation-controls--btn navigation-controls--btn_toc ui-kit_mobile-only" id="toc-toggle" type="button">Toggle table of contents
         </button>
         <div class="navigation-controls--break ui-kit_mobile-only"></div>
-        <div class="library-version" id="library-version">1.38.0
+        <div class="library-version" id="library-version">1.39.0
         </div>
         <div class="navigation-controls">
         <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
@@ -509,6 +509,36 @@
               </div>
             </div>
           </div>
+<a data-name="1253541829%2FProperties%2F-224610753" anchor-label="hlsPlaybackError" id="1253541829%2FProperties%2F-224610753" data-filterable-set=":stream-video-android-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":stream-video-android-core/main" data-filterable-set=":stream-video-android-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="hls-playback-error.html"><span>hls</span><wbr><span>Playback</span><wbr><span><span>Error</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1253541829%2FProperties%2F-224610753"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":stream-video-android-core/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="hls-playback-error.html">hlsPlaybackError</a><span class="token operator">: </span><span data-unresolved-link="kotlinx.coroutines.flow/StateFlow///PointingToDeclaration/">StateFlow</span><span class="token operator">&lt;</span><a href="../../io.getstream.video.android.core.call.hls/-hls-playback-error/index.html">HlsPlaybackError</a><span class="token operator">?</span><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">The last error that stopped HLS playback, or null. Playback that did not start within a minute stops with <a href="../../io.getstream.video.android.core.call.hls/-hls-playback-error/-reason/-network/index.html">HlsPlaybackError.Reason.Network</a>. Cleared when playback reaches <a href="../../io.getstream.video.android.core.call.hls/-hls-playback-state/-playing/index.html">HlsPlaybackState.Playing</a> again, and null while <a href="playback-type.html">playbackType</a> is not <a href="../../io.getstream.video.android.core.model/-playback-type/-hls/index.html">PlaybackType.Hls</a>. See <a href="hls-playback-state.html">hlsPlaybackState</a> for how to recover.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1351397028%2FProperties%2F-224610753" anchor-label="hlsPlaybackState" id="-1351397028%2FProperties%2F-224610753" data-filterable-set=":stream-video-android-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":stream-video-android-core/main" data-filterable-set=":stream-video-android-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="hls-playback-state.html"><span>hls</span><wbr><span>Playback</span><wbr><span><span>State</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1351397028%2FProperties%2F-224610753"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":stream-video-android-core/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="hls-playback-state.html">hlsPlaybackState</a><span class="token operator">: </span><span data-unresolved-link="kotlinx.coroutines.flow/StateFlow///PointingToDeclaration/">StateFlow</span><span class="token operator">&lt;</span><a href="../../io.getstream.video.android.core.call.hls/-hls-playback-state/index.html">HlsPlaybackState</a><span class="token operator">?</span><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">State of the HLS player while <a href="playback-type.html">playbackType</a> is <a href="../../io.getstream.video.android.core.model/-playback-type/-hls/index.html">PlaybackType.Hls</a>, or null otherwise and until the player reports its first state, which happens once a renderer is shown.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
 <a data-name="1323199071%2FProperties%2F-224610753" anchor-label="individualRecording" id="1323199071%2FProperties%2F-224610753" data-filterable-set=":stream-video-android-core/main"></a>
           <div class="table-row table-row_content" data-filterable-current=":stream-video-android-core/main" data-filterable-set=":stream-video-android-core/main">
             <div class="main-subrow keyValue ">
@@ -790,6 +820,21 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":stream-video-android-core/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="pinned-participants.html">pinnedParticipants</a><span class="token operator">: </span><span data-unresolved-link="kotlinx.coroutines.flow/StateFlow///PointingToDeclaration/">StateFlow</span><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-map/index.html">Map</a><span class="token operator">&lt;</span><a href="../../../stream-video-android-core/io.getstream.video.android.core/-session-id/index.html">SessionId</a><span class="token punctuation">, </span><span data-unresolved-link="org.threeten.bp/OffsetDateTime///PointingToDeclaration/">OffsetDateTime</span><span class="token operator">&gt;</span><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Pinned participants, combined value both from server and local pins.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="893065134%2FProperties%2F-224610753" anchor-label="playbackType" id="893065134%2FProperties%2F-224610753" data-filterable-set=":stream-video-android-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":stream-video-android-core/main" data-filterable-set=":stream-video-android-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="playback-type.html"><span>playback</span><wbr><span><span>Type</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="893065134%2FProperties%2F-224610753"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":stream-video-android-core/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="playback-type.html">playbackType</a><span class="token operator">: </span><span data-unresolved-link="kotlinx.coroutines.flow/StateFlow///PointingToDeclaration/">StateFlow</span><span class="token operator">&lt;</span><a href="../../io.getstream.video.android.core.model/-playback-type/index.html">PlaybackType</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">How this client receives the call's media. The backend decides on join: a viewer can be served the call's HLS broadcast instead of joining the SFU, in which case this is <a href="../../io.getstream.video.android.core.model/-playback-type/-hls/index.html">PlaybackType.Hls</a> and participants carry no video or audio tracks. Back to <a href="../../io.getstream.video.android.core.model/-playback-type/-web-rtc/index.html">PlaybackType.WebRtc</a> after leaving.</p></div></div></div>
                 </div>
               </div>
             </div>
