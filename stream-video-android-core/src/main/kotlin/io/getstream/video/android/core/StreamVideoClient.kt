@@ -210,6 +210,8 @@ internal class StreamVideoClient internal constructor(
     internal val telecomConfig: TelecomConfig? = null,
     internal val rejectCallWhenBusy: Boolean = false,
     internal val hlsPlayerFactory: HlsPlayerFactory? = null,
+    /** Time allowed for one join, including retries. `0` or less means no limit. */
+    internal val joinTimeoutInMs: Long = StreamVideoBuilder.DEFAULT_JOIN_TIMEOUT_IN_MS,
     internal val analytics: AnalyticsModule = AnalyticsModule.getDefault(
         coordinatorConnectionModule.api,
         scope,

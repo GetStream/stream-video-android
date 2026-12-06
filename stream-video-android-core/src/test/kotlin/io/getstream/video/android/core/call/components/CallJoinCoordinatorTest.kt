@@ -679,10 +679,10 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
-    fun `a join that keeps timing out stops when no attempt fits in the time budget`() = runTest(
+    fun `a join that keeps timing out is cancelled when its deadline elapses`() = runTest(
         testDispatcher,
     ) {
-        every { clientImpl.connectionTimeoutInMs } returns 10_000L
+        every { clientImpl.joinTimeoutInMs } returns 30_000L
         coEvery {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
@@ -696,20 +696,45 @@ class CallJoinCoordinatorTest {
 
         assertThat(result).isInstanceOf(Failure::class.java)
         assertThat(connectionFlow.value).isInstanceOf(RealtimeConnection.Failed::class.java)
-        // The second attempt ends after about 20.5 s; a third could not time out by 30 s.
+        // Two attempts finish, the third is in flight when the 30s deadline cancels it.
+        coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        verify(exactly = 1) {
+            joinAnalytics.onJoinRequestRetryExhausted(
+                JoinRetryPolicy.MAX_ATTEMPTS,
+                "RETRY_EXHAUSTED",
+                any(),
+            )
+        }
+        assertThat(currentTime).isEqualTo(30_000L)
+    }
+
+    @Test
+    fun `a shorter join timeout cancels the join at the configured time`() = runTest(
+        testDispatcher,
+    ) {
+        every { clientImpl.joinTimeoutInMs } returns 12_000L
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            delay(10_000L)
+            timeoutFailure()
+        }
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Failure::class.java)
         coVerify(exactly = 2) {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
-        coVerify(exactly = 1) { clientImpl.evictIdleCoordinatorConnections() }
-        verify(exactly = 1) {
-            joinAnalytics.onJoinRequestRetryExhausted(2, "RETRY_EXHAUSTED", any())
-        }
-        assertThat(currentTime).isLessThan(JoinRetryPolicy.MAX_JOIN_DURATION_MS)
+        assertThat(currentTime).isEqualTo(12_000L)
     }
 
     @Test
     fun `fast failures get every attempt inside the time budget`() = runTest(testDispatcher) {
-        every { clientImpl.connectionTimeoutInMs } returns 10_000L
+        every { clientImpl.joinTimeoutInMs } returns 30_000L
         stubJoinCall(httpFailure(503))
 
         coordinator().join()
