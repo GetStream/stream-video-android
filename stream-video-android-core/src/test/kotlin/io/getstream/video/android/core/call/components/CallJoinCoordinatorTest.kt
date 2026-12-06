@@ -217,6 +217,7 @@ class CallJoinCoordinatorTest {
             HlsPlayer,
             JoinCallResponse,
         ) -> HlsStatsReporter? = { _, _ -> null },
+        joinTimeoutMs: Long = 0L,
     ) = CallJoinCoordinator(
         clientImpl = clientImpl,
         state = state,
@@ -237,6 +238,7 @@ class CallJoinCoordinatorTest {
         hlsPlayerFactory = { createHlsPlayer },
         createHlsStatsReporter = createHlsStatsReporter,
         clockMs = { testDispatcher.scheduler.currentTime },
+        joinTimeoutMs = joinTimeoutMs,
     )
 
     /** Replaces the mocked session manager and lifecycle with real ones sharing the test scope. */
@@ -682,7 +684,6 @@ class CallJoinCoordinatorTest {
     fun `a join that keeps timing out is cancelled when its deadline elapses`() = runTest(
         testDispatcher,
     ) {
-        every { clientImpl.joinTimeoutInMs } returns 30_000L
         coEvery {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
@@ -691,7 +692,7 @@ class CallJoinCoordinatorTest {
         }
         val joinAnalytics = stubJoinAnalytics()
 
-        val result = coordinator().join()
+        val result = coordinator(joinTimeoutMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS).join()
         advanceUntilIdle()
 
         assertThat(result).isInstanceOf(Failure::class.java)
@@ -707,37 +708,14 @@ class CallJoinCoordinatorTest {
                 any(),
             )
         }
-        assertThat(currentTime).isEqualTo(30_000L)
-    }
-
-    @Test
-    fun `a shorter join timeout cancels the join at the configured time`() = runTest(
-        testDispatcher,
-    ) {
-        every { clientImpl.joinTimeoutInMs } returns 12_000L
-        coEvery {
-            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
-        } coAnswers {
-            delay(10_000L)
-            timeoutFailure()
-        }
-
-        val result = coordinator().join()
-        advanceUntilIdle()
-
-        assertThat(result).isInstanceOf(Failure::class.java)
-        coVerify(exactly = 2) {
-            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
-        }
-        assertThat(currentTime).isEqualTo(12_000L)
+        assertThat(currentTime).isEqualTo(JoinRetryPolicy.MAX_JOIN_DURATION_MS)
     }
 
     @Test
     fun `fast failures get every attempt inside the time budget`() = runTest(testDispatcher) {
-        every { clientImpl.joinTimeoutInMs } returns 30_000L
         stubJoinCall(httpFailure(503))
 
-        coordinator().join()
+        coordinator(joinTimeoutMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS).join()
         advanceUntilIdle()
 
         coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {

@@ -111,7 +111,7 @@ class JoinRetryPolicyTest {
 
     @Test
     fun `another attempt starts while the backoff still lands before the deadline`() {
-        val budget = 30_000L
+        val budget = JoinRetryPolicy.MAX_JOIN_DURATION_MS
 
         assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(0, 500, budget)).isTrue()
         assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(20_000, 500, budget)).isTrue()

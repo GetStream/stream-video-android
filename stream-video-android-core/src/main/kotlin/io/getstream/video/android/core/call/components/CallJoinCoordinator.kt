@@ -97,6 +97,8 @@ internal class CallJoinCoordinator(
         { _, _ -> null },
     // Monotonic milliseconds, for the join time budget.
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    // JoinRetryPolicy.MAX_JOIN_DURATION_MS in production. Tests that hold a join open pass 0.
+    private val joinTimeoutMs: Long = JoinRetryPolicy.MAX_JOIN_DURATION_MS,
 ) {
     private companion object {
         const val JOIN_FLIGHT_KEY = "join"
@@ -290,16 +292,16 @@ internal class CallJoinCoordinator(
         // Ensure factory is created with the current audioBitrateProfile before joining
         media.ensureFactoryMatchesAudioProfile()
 
-        // Up to JoinRetryPolicy.MAX_ATTEMPTS attempts, inside clientImpl.joinTimeoutInMs when
-        // that is set. A permanent error fails at once. The deadline cancels the attempt in
-        // flight, so a slow request uses whatever time is left.
+        // Up to JoinRetryPolicy.MAX_ATTEMPTS attempts, inside JoinRetryPolicy.MAX_JOIN_DURATION_MS.
+        // A permanent error fails at once. The deadline cancels the attempt in flight, so a slow
+        // request uses whatever time is left.
         state._connection.value = RealtimeConnection.InProgress
 
         // Read once, outside the loop: the source is one-shot, so consuming it per attempt would
         // leave every retry - and therefore the attempt that actually succeeds - unattributed.
         // Retries are the flaky-network case, which is exactly the population this measures.
         val joinSource = consumeJoinSource()
-        val budgetMs = clientImpl.joinTimeoutInMs
+        val budgetMs = joinTimeoutMs
         val joinStartMs = clockMs()
         var attemptsStarted = 0
 

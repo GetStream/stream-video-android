@@ -40,6 +40,13 @@ internal object JoinRetryPolicy {
 
     const val MAX_ATTEMPTS = 3
 
+    /**
+     * Time allowed for one join, including its retries. The attempt in flight is cancelled when
+     * this elapses. Same duration as the iOS join deadline, and like that one it is not
+     * configurable.
+     */
+    const val MAX_JOIN_DURATION_MS = 30_000L
+
     private const val HTTP_REQUEST_TIMEOUT = 408
     private const val HTTP_TOO_MANY_REQUESTS = 429
     private const val MIN_RETRY_DELAY_MS = 250L
