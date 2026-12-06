@@ -17,12 +17,14 @@
 package io.getstream.video.android.core.call.components
 
 import io.getstream.result.Error
+import io.getstream.video.android.core.analytics.reporting.model.AnalyticsCallAbortReason
 import io.getstream.video.android.core.utils.peekErrorBody
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import retrofit2.HttpException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.security.cert.CertificateException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.random.Random
@@ -90,6 +92,29 @@ internal object JoinRetryPolicy {
     }
 
     /**
+     * The `retry_failure_code` for a join that fails without another attempt. A client timeout is
+     * [AnalyticsCallAbortReason.REQUEST_TIMEOUT]. An HTTP response is reported by its status, so a
+     * gateway 502 with an HTML body is still distinguishable. Anything else stays
+     * [AnalyticsCallAbortReason.SERVER_ERROR].
+     */
+    fun failureCode(error: Error): String {
+        if (isClientTimeout(error)) return AnalyticsCallAbortReason.REQUEST_TIMEOUT.name
+        val status = httpStatus(error)
+        if (status != null && status > 0) return status.toString()
+        return AnalyticsCallAbortReason.SERVER_ERROR.name
+    }
+
+    /** True when the client gave up waiting, rather than receiving an HTTP response. */
+    fun isClientTimeout(error: Error): Boolean {
+        val cause = when (error) {
+            is Error.ThrowableError -> error.cause
+            is Error.NetworkError -> error.cause
+            else -> null
+        } ?: return false
+        return cause.causeChain().any { it is InterruptedIOException }
+    }
+
+    /**
      * True when the next attempt can start after [delayMs], [elapsedMs] into a join whose
      * deadline is [budgetMs]. A non-positive budget is no deadline. The attempt itself runs
      * until that deadline and is cancelled then, so it does not have to fit a full request
@@ -136,6 +161,13 @@ internal object JoinRetryPolicy {
         }
         if (chain.any { it is SSLPeerUnverifiedException || it is CertificateException }) return false
         return chain.any { it is IOException }
+    }
+
+    private fun httpStatus(error: Error): Int? = when (error) {
+        is Error.NetworkError -> error.statusCode
+        is Error.ThrowableError ->
+            error.cause.causeChain().firstNotNullOfOrNull { it as? HttpException }?.code()
+        else -> null
     }
 
     private fun isRetryableStatus(statusCode: Int): Boolean =

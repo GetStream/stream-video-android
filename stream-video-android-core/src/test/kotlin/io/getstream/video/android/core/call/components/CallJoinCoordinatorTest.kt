@@ -649,7 +649,7 @@ class CallJoinCoordinatorTest {
         coVerify(exactly = 1) {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
-        verify(exactly = 1) { joinAnalytics.onJoinRequestPermanentError(0, "SERVER_ERROR", any()) }
+        verify(exactly = 1) { joinAnalytics.onJoinRequestPermanentError(0, "403", any()) }
     }
 
     @Test
@@ -672,7 +672,7 @@ class CallJoinCoordinatorTest {
         verify(exactly = 1) {
             joinAnalytics.onJoinRequestRetryExhausted(
                 JoinRetryPolicy.MAX_ATTEMPTS,
-                "RETRY_EXHAUSTED",
+                "REQUEST_TIMEOUT",
                 any(),
             )
         }
@@ -704,7 +704,7 @@ class CallJoinCoordinatorTest {
         verify(exactly = 1) {
             joinAnalytics.onJoinRequestRetryExhausted(
                 JoinRetryPolicy.MAX_ATTEMPTS,
-                "RETRY_EXHAUSTED",
+                "REQUEST_TIMEOUT",
                 any(),
             )
         }
@@ -714,12 +714,20 @@ class CallJoinCoordinatorTest {
     @Test
     fun `fast failures get every attempt inside the time budget`() = runTest(testDispatcher) {
         stubJoinCall(httpFailure(503))
+        val joinAnalytics = stubJoinAnalytics()
 
         coordinator(joinTimeoutMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS).join()
         advanceUntilIdle()
 
         coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        verify(exactly = 1) {
+            joinAnalytics.onJoinRequestRetryExhausted(
+                JoinRetryPolicy.MAX_ATTEMPTS,
+                "RETRY_EXHAUSTED",
+                any(),
+            )
         }
     }
 
@@ -738,7 +746,7 @@ class CallJoinCoordinatorTest {
         coVerify(exactly = 1) {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
-        verify(exactly = 1) { joinAnalytics.onJoinRequestPermanentError(0, "SERVER_ERROR", any()) }
+        verify(exactly = 1) { joinAnalytics.onJoinRequestPermanentError(0, "503", any()) }
     }
 
     @Test
