@@ -110,14 +110,14 @@ class JoinRetryPolicyTest {
     }
 
     @Test
-    fun `another attempt fits only while its request can still time out in the budget`() {
-        val budget = JoinRetryPolicy.MAX_JOIN_DURATION_MS
+    fun `another attempt starts while the backoff still lands before the deadline`() {
+        val budget = 30_000L
 
-        assertThat(JoinRetryPolicy.fitsInJoinBudget(0, 500, 10_000)).isTrue()
-        assertThat(JoinRetryPolicy.fitsInJoinBudget(budget - 10_500, 500, 10_000)).isTrue()
-        assertThat(JoinRetryPolicy.fitsInJoinBudget(budget - 10_499, 500, 10_000)).isFalse()
-        assertThat(JoinRetryPolicy.fitsInJoinBudget(budget, 0, 0)).isTrue()
-        assertThat(JoinRetryPolicy.fitsInJoinBudget(budget + 1, 0, 0)).isFalse()
+        assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(0, 500, budget)).isTrue()
+        assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(20_000, 500, budget)).isTrue()
+        assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(29_500, 500, budget)).isFalse()
+        assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(budget, 0, budget)).isFalse()
+        assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(budget + 1, 0, 0)).isTrue()
     }
 
     @Test

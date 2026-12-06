@@ -40,12 +40,6 @@ internal object JoinRetryPolicy {
 
     const val MAX_ATTEMPTS = 3
 
-    /**
-     * Time budget for all attempts of one join. Another attempt starts only if its request
-     * could still time out inside it, so a join that keeps timing out gets fewer attempts.
-     */
-    const val MAX_JOIN_DURATION_MS = 30_000L
-
     private const val HTTP_REQUEST_TIMEOUT = 408
     private const val HTTP_TOO_MANY_REQUESTS = 429
     private const val MIN_RETRY_DELAY_MS = 250L
@@ -89,11 +83,13 @@ internal object JoinRetryPolicy {
     }
 
     /**
-     * True when another attempt, started after [delayMs], could still run to
-     * [requestTimeoutMs] inside [MAX_JOIN_DURATION_MS], [elapsedMs] after the join started.
+     * True when the next attempt can start after [delayMs], [elapsedMs] into a join whose
+     * deadline is [budgetMs]. A non-positive budget is no deadline. The attempt itself runs
+     * until that deadline and is cancelled then, so it does not have to fit a full request
+     * timeout.
      */
-    fun fitsInJoinBudget(elapsedMs: Long, delayMs: Long, requestTimeoutMs: Long): Boolean =
-        elapsedMs + delayMs + requestTimeoutMs <= MAX_JOIN_DURATION_MS
+    fun hasTimeForAnotherAttempt(elapsedMs: Long, delayMs: Long, budgetMs: Long): Boolean =
+        budgetMs <= 0L || elapsedMs + delayMs < budgetMs
 
     /**
      * True when [error] came from the transport rather than from a server response. The

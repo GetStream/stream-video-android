@@ -113,6 +113,9 @@ import java.net.ConnectException
  * @property rejectCallWhenBusy Automatically rejects incoming calls when the user is already in another call.
  *          When enabled, the SDK suppresses incoming call notifications.
  *          CallRingEvent will not be propagated if there is an active or ongoing ringing call.
+ * @property joinTimeoutInMs Time allowed for one join, including its retries. The attempt in
+ * flight is cancelled when this elapses, so a slow request uses the time that is left instead
+ * of being skipped. `0` or less disables the limit. Defaults to 30 seconds.
  * @property hlsPlayerFactory Builds the player when [io.getstream.video.android.core.Call.join]
  *          is called with `enableHlsPlayback` and the backend serves the call as HLS. Register
  *          `ExoHlsPlayerFactory` from `stream-video-android-hls`. Null by default. The factory
@@ -181,7 +184,13 @@ public class StreamVideoBuilder @JvmOverloads constructor(
     private val rejectCallWhenBusy: Boolean = false,
     private val ringStatePolling: RingStatePollingConfig? = RingStatePollingConfig(),
     private val hlsPlayerFactory: HlsPlayerFactory? = null,
+    private val joinTimeoutInMs: Long = DEFAULT_JOIN_TIMEOUT_IN_MS,
 ) {
+    public companion object {
+        /** Default [joinTimeoutInMs]: 30 seconds for a join and its retries. */
+        public const val DEFAULT_JOIN_TIMEOUT_IN_MS: Long = 30_000L
+    }
+
     private val context: Context = context.applicationContext
     private val scope = UserScope(ClientScope())
 
@@ -342,6 +351,7 @@ public class StreamVideoBuilder @JvmOverloads constructor(
             tokenRepository = tokenRepository,
             rejectCallWhenBusy = rejectCallWhenBusy,
             hlsPlayerFactory = hlsPlayerFactory,
+            joinTimeoutInMs = joinTimeoutInMs,
         )
 
         if (user.type == UserType.Guest) {
