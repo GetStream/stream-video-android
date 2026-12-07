@@ -59,6 +59,7 @@ import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
@@ -706,6 +707,41 @@ class CallJoinCoordinatorTest {
                 JoinRetryPolicy.MAX_ATTEMPTS,
                 "REQUEST_TIMEOUT",
                 any(),
+            )
+        }
+        assertThat(currentTime).isEqualTo(JoinRetryPolicy.MAX_JOIN_DURATION_MS)
+    }
+
+    @Test
+    fun `a deadline cancellation wrapped by the safe call is a request timeout`() = runTest(
+        testDispatcher,
+    ) {
+        // safeSuspendingCallWithResult catches the deadline and returns it as a failure.
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            try {
+                delay(10_000L)
+                timeoutFailure()
+            } catch (e: TimeoutCancellationException) {
+                Failure(Error.ThrowableError("Safe call failed with ${e.message}", e))
+            }
+        }
+        val joinAnalytics = stubJoinAnalytics()
+
+        val result = coordinator(joinTimeoutMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS).join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Failure::class.java)
+        assertThat((result as Failure).value.message).isEqualTo("Join timed out after 3 attempts")
+        verify(exactly = 0) {
+            joinAnalytics.onJoinRequestPermanentError(any(), "SERVER_ERROR", any())
+        }
+        verify(exactly = 1) {
+            joinAnalytics.onJoinRequestRetryExhausted(
+                JoinRetryPolicy.MAX_ATTEMPTS,
+                "REQUEST_TIMEOUT",
+                "Join timed out after 3 attempts",
             )
         }
         assertThat(currentTime).isEqualTo(JoinRetryPolicy.MAX_JOIN_DURATION_MS)

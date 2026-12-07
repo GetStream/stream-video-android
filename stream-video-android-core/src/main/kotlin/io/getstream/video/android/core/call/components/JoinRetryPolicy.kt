@@ -20,6 +20,7 @@ import io.getstream.result.Error
 import io.getstream.video.android.core.analytics.reporting.model.AnalyticsCallAbortReason
 import io.getstream.video.android.core.utils.peekErrorBody
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import retrofit2.HttpException
@@ -102,6 +103,21 @@ internal object JoinRetryPolicy {
         val status = httpStatus(error)
         if (status != null && status > 0) return status.toString()
         return AnalyticsCallAbortReason.SERVER_ERROR.name
+    }
+
+    /**
+     * The deadline cancellation, when [error] is that cancellation wrapped by the safe call.
+     * The safe call turns it into a [Error.ThrowableError], which would otherwise look like a
+     * permanent failure.
+     */
+    fun deadlineCancellation(error: Error): TimeoutCancellationException? {
+        val cause = when (error) {
+            is Error.ThrowableError -> error.cause
+            is Error.NetworkError -> error.cause
+            else -> null
+        } ?: return null
+        return cause.causeChain().firstOrNull { it is TimeoutCancellationException }
+            as? TimeoutCancellationException
     }
 
     /** True when the client gave up waiting, rather than receiving an HTTP response. */

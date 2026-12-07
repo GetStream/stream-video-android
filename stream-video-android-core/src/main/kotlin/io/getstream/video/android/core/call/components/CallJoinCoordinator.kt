@@ -346,6 +346,10 @@ internal class CallJoinCoordinator(
                         logger.i { "[join] Leave started during join — discarding the result" }
                         return result
                     }
+                    // The safe call wraps the deadline cancellation as a failure. Reporting it
+                    // here would send SERVER_ERROR and close the analytics stage, so the handler
+                    // outside this loop could no longer record the timeout.
+                    JoinRetryPolicy.deadlineCancellation(result.value)?.let { throw it }
                     sessionManager.setActiveSession(null)
                     logger.e { "Join failed with error $result" }
                     lastFailure = result.value
