@@ -29,6 +29,7 @@ import io.getstream.video.android.core.sounds.MutedRingingConfig
 import io.getstream.video.android.core.sounds.RingingCallVibrationConfig
 import io.getstream.video.android.core.sounds.RingingConfig
 import io.getstream.video.android.core.sounds.Sounds
+import io.getstream.video.android.model.User
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -47,6 +48,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
+import org.threeten.bp.OffsetDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -67,6 +69,11 @@ class CallServiceRingingStateObserverTest {
     private val incomingRingtoneOwnerFlow =
         MutableStateFlow<IncomingRingtoneOwner>(IncomingRingtoneOwner.Legacy)
 
+    private val endedAtFlow = MutableStateFlow<OffsetDateTime?>(null)
+    private val acceptedByFlow = MutableStateFlow<Set<String>>(emptySet())
+    private val rejectedByFlow = MutableStateFlow<Set<String>>(emptySet())
+    private val createdByFlow = MutableStateFlow<User?>(User(id = "caller"))
+
     private val onStopServiceInvoked = mutableListOf<Unit>()
 
     private val testContext: Context = mockk()
@@ -79,6 +86,11 @@ class CallServiceRingingStateObserverTest {
         callState = mockk {
             every { this@mockk.ringingState } returns ringingStateFlow
             every { this@mockk.incomingRingtoneOwner } returns incomingRingtoneOwnerFlow
+            every { this@mockk.endedAt } returns endedAtFlow
+            every { this@mockk.acceptedBy } returns acceptedByFlow
+            every { this@mockk.rejectedBy } returns rejectedByFlow
+            every { this@mockk.createdBy } returns createdByFlow
+            every { this@mockk.acceptedOnThisDevice } returns false
         }
 
         call = mockk {
@@ -114,6 +126,7 @@ class CallServiceRingingStateObserverTest {
 
         streamVideo = mockk {
             every { this@mockk.context } returns testContext
+            every { this@mockk.userId } returns "me"
             every { this@mockk.vibrationConfig } returns vibrationConfig
             every { this@mockk.sounds } returns sounds
         }
@@ -254,6 +267,54 @@ class CallServiceRingingStateObserverTest {
 
         verify { soundPlayer.stopCallSound() }
         assertEquals(1, onStopServiceInvoked.size)
+    }
+
+    @Test
+    fun `rejected by all of an ended incoming call stops service without rejecting`() = runTest {
+        every { streamVideo.scope } returns testScope
+        endedAtFlow.value = OffsetDateTime.parse("2026-01-01T00:00:00Z")
+        observer.observe { onStopServiceInvoked.add(Unit) }
+        advanceUntilIdle()
+
+        ringingStateFlow.value = RingingState.RejectedByAll
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { call.reject(any(), any()) }
+        verify { soundPlayer.stopCallSound() }
+        assertEquals(1, onStopServiceInvoked.size)
+    }
+
+    @Test
+    fun `rejected by all after the user rejected elsewhere does not reject again`() = runTest {
+        every { streamVideo.scope } returns testScope
+        rejectedByFlow.value = setOf("me")
+        observer.observe { onStopServiceInvoked.add(Unit) }
+        advanceUntilIdle()
+
+        ringingStateFlow.value = RingingState.RejectedByAll
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { call.reject(any(), any()) }
+        assertEquals(1, onStopServiceInvoked.size)
+    }
+
+    @Test
+    fun `rejected by all of an ended outgoing call still rejects`() = runTest {
+        every { streamVideo.scope } returns testScope
+        createdByFlow.value = User(id = "me")
+        endedAtFlow.value = OffsetDateTime.parse("2026-01-01T00:00:00Z")
+        observer.observe { onStopServiceInvoked.add(Unit) }
+        advanceUntilIdle()
+
+        ringingStateFlow.value = RingingState.RejectedByAll
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            call.reject(
+                source = "RingingState.RejectedByAll",
+                reason = RejectReason.Decline,
+            )
+        }
     }
 
     @Test

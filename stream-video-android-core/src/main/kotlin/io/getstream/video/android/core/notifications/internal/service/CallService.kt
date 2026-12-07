@@ -279,9 +279,17 @@ internal open class CallService : Service() {
             serviceScope,
             streamVideo,
             call,
-        ) { error ->
-            stopServiceGracefully(error?.message)
-        }
+            onError = { error -> stopServiceGracefully(error?.message) },
+            // Only a ring push can be stale; ongoing and outgoing calls must not be dismissed.
+            onRingAlreadyHandled = if (trigger == TRIGGER_INCOMING_CALL) {
+                { reason ->
+                    logger.w { "[initializeService] ring already handled: ${reason.value}" }
+                    removeIncomingCall(call)
+                }
+            } else {
+                null
+            },
+        )
 
         if (trigger == TRIGGER_INCOMING_CALL) {
             callServiceLifecycleManager.updateRingingCall(

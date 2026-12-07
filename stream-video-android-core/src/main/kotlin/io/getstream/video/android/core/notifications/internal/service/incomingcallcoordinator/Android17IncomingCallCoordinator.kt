@@ -34,6 +34,7 @@ import io.getstream.video.android.core.notifications.NotificationType
 import io.getstream.video.android.core.notifications.internal.VideoPushDelegate.Companion.DEFAULT_CALL_TEXT
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfig
 import io.getstream.video.android.core.notifications.internal.service.DefaultCallConfigurations
+import io.getstream.video.android.core.notifications.internal.service.HandledRingCallResolver
 import io.getstream.video.android.core.notifications.internal.service.IncomingCallPresenter
 import io.getstream.video.android.core.notifications.internal.service.IncomingCallRequest
 import io.getstream.video.android.core.notifications.internal.service.JetpackTelecomRepositoryProvider
@@ -116,6 +117,7 @@ internal class Android17IncomingCallCoordinator(
                         if (client.enableCallNotificationUpdates) {
                             TelecomNotificationUpdateObserver(call, client, call.scope).observe()
                         }
+                        dismissIfRingAlreadyHandled(call)
                     }
                 },
                 onException = { error ->
@@ -134,6 +136,27 @@ internal class Android17IncomingCallCoordinator(
     override fun finishIncomingCall(call: Call) {
         dismissIncomingCall(StreamCallId.fromCallCid(call.cid), DefaultCallConfigurations.default)
         telecomCallController.leaveCall(call)
+    }
+
+    /**
+     * Fetches the call and, if the ring is stale (ended, or this user already responded on
+     * another device), dismisses it. A `call.ended` event never arrives for a call that ended
+     * before the socket connected. No reject is sent. If the fetch fails the ring keeps going.
+     */
+    private fun dismissIfRingAlreadyHandled(call: Call) {
+        call.scope.launch {
+            if (call.get().isFailure) return@launch
+
+            val reason = HandledRingCallResolver.resolve(call, client.userId) ?: return@launch
+            logger.i {
+                "[dismissIfRingAlreadyHandled] reason: ${reason.value}, " +
+                    "dismissesRing: ${reason.dismissesRing}, call_cid: ${call.cid}"
+            }
+            if (!reason.dismissesRing) return@launch
+
+            client.state.removeRingingCall(call)
+            finishIncomingCall(call)
+        }
     }
 
     private fun fallbackToCallService(request: IncomingCallRequest, reason: String) {

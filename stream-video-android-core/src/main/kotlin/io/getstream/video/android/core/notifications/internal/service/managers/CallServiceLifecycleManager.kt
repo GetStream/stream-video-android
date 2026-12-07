@@ -24,6 +24,8 @@ import io.getstream.video.android.core.RingingState
 import io.getstream.video.android.core.SdkCause
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.model.RejectReason
+import io.getstream.video.android.core.notifications.internal.service.HandledRingCallResolver
+import io.getstream.video.android.core.notifications.internal.service.HandledRingReason
 import io.getstream.video.android.model.StreamCallId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -40,12 +42,18 @@ internal class CallServiceLifecycleManager {
      * fail until the user has tap on the notification which opens the activity.
      * After accepting the call we restart the service with trigger [io.getstream.video.android.core.notifications.internal.service.CallService.TRIGGER_ONGOING_CALL]
      * So Should only be required in ongoing-call
+     *
+     * @param onRingAlreadyHandled Pass it only for an incoming ring. Once `call.get()` succeeds and
+     * the call turns out to be stale (ended, or this user already responded on another device) the
+     * ring is removed from the client state and this is invoked so the caller can dismiss its UI.
+     * No reject is sent. When `call.get()` fails it is never invoked and the ring timer applies.
      */
     fun initializeCallAndSocket(
         scope: CoroutineScope,
         streamVideo: StreamVideo,
         call: Call,
         onError: (Error?) -> Unit,
+        onRingAlreadyHandled: ((HandledRingReason) -> Unit)? = null,
     ) {
         scope.launch {
             val update = call.get()
@@ -58,11 +66,31 @@ internal class CallServiceLifecycleManager {
                 )
                 return@launch
             }
+
+            if (onRingAlreadyHandled != null) {
+                dismissRingIfAlreadyHandled(streamVideo, call, onRingAlreadyHandled)
+            }
         }
 
         scope.launch {
             streamVideo.connectIfNotAlreadyConnected()
         }
+    }
+
+    private fun dismissRingIfAlreadyHandled(
+        streamVideo: StreamVideo,
+        call: Call,
+        onRingAlreadyHandled: (HandledRingReason) -> Unit,
+    ) {
+        val reason = HandledRingCallResolver.resolve(call, streamVideo.userId) ?: return
+        logger.i {
+            "[dismissRingIfAlreadyHandled] reason: ${reason.value}, " +
+                "dismissesRing: ${reason.dismissesRing}, call_cid: ${call.cid}"
+        }
+        if (!reason.dismissesRing) return
+
+        streamVideo.state.removeRingingCall(call)
+        onRingAlreadyHandled(reason)
     }
 
     fun updateRingingCall(
