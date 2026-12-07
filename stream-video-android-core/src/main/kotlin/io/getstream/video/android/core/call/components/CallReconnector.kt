@@ -57,8 +57,16 @@ private sealed class ReconnectOutcome {
     /** Server-initiated disconnect — leave the call cleanly. */
     object Disconnect : ReconnectOutcome()
 
-    /** A transient failure occurred. The loop should retry with escalation. */
-    data class Failed(val error: Exception) : ReconnectOutcome()
+    /**
+     * A transient failure occurred. The loop should retry with escalation.
+     *
+     * [reconnectStrategy] is the strategy the SFU asked for, when the failure carried one. A
+     * REJOIN means the SFU no longer knows this participant, so another FAST attempt cannot work.
+     */
+    data class Failed(
+        val error: Exception,
+        val reconnectStrategy: WebsocketReconnectStrategy? = null,
+    ) : ReconnectOutcome()
 
     /** The coordinator refused the join and marked it unrecoverable. Terminal — don't retry. */
     data class Unrecoverable(val reason: String) : ReconnectOutcome()
@@ -97,6 +105,19 @@ internal class CallReconnector(
     private val reconnectMutex = Mutex()
 
     /**
+     * Guards [pendingRejoin] together with [reconnectMutex]: a caller either takes the mutex or
+     * records a pending REJOIN, and the loop clears the flag and unlocks in one step, so a request
+     * can neither be lost nor leak into the next loop.
+     */
+    private val pendingUpgradeLock = Any()
+
+    /**
+     * Set when a REJOIN is requested while a reconnect loop is already running. The loop applies
+     * it on its next iteration. Cleared when the loop exits, whatever the reason.
+     */
+    private var pendingRejoin = false
+
+    /**
      * SFU IDs (edge names) we failed to connect to (e.g. SFU_FULL). Sent in migrating_from_list
      * when requesting new credentials so the coordinator can exclude them.
      */
@@ -108,8 +129,11 @@ internal class CallReconnector(
      * this method. It acquires [reconnectMutex] so only one flow runs at a time,
      * and implements a retry loop that **escalates** the strategy on failure:
      *
-     * - **FAST** → **REJOIN** after [MAX_FAST_RECONNECT_ATTEMPTS] failures *or*
-     *   when the elapsed time exceeds the reconnect deadline.
+     * - **FAST** → **REJOIN** when any of these holds: the SFU answered a failed attempt with
+     *   REJOIN (escalates without the retry delay), a REJOIN was requested while the loop was
+     *   running, [MAX_FAST_RECONNECT_ATTEMPTS] FAST/UNSPECIFIED attempts failed, the elapsed
+     *   time exceeds the reconnect deadline, or the peer connections are closed.
+     *   Only FAST/UNSPECIFIED failures count towards the limit.
      * - **MIGRATE** → **REJOIN** if the migration attempt fails.
      * - **DISCONNECT** → leaves the call (server-initiated).
      * - **UNSPECIFIED** → treated as FAST (HealthMonitor already attempted the WS).
@@ -143,8 +167,22 @@ internal class CallReconnector(
         // Use tryLock so concurrent triggers (stateJob, NetworkStateListener,
         // SfuSocket errors) don't queue up. If a reconnect loop is already
         // running it will handle recovery; redundant callers return immediately.
-        if (!reconnectMutex.tryLock()) {
-            logger.d { "[reconnect] Active reconnect loop running — skipping ($reason)" }
+        // A REJOIN is the exception: the running loop may be retrying FAST against an SFU
+        // that no longer knows this participant, so the request is recorded and the loop
+        // upgrades to REJOIN on its next iteration. Any other strategy cannot downgrade it.
+        val acquired = synchronized(pendingUpgradeLock) {
+            val locked = reconnectMutex.tryLock()
+            if (!locked &&
+                strategy == WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
+            ) {
+                pendingRejoin = true
+            }
+            locked
+        }
+        if (!acquired) {
+            logger.d {
+                "[reconnect] Active reconnect loop running — not starting another ($strategy, $reason)"
+            }
             return
         }
         var currentStrategy = strategy
@@ -172,6 +210,9 @@ internal class CallReconnector(
             // Controls MAX_RECONNECT_ATTEMPTS cap and FAST→REJOIN escalation.
             // Distinct from the class-level reconnectAttempts which is cumulative.
             var loopIteration = 0
+            // Failed FAST/UNSPECIFIED iterations in this loop. REJOIN and MIGRATE failures do
+            // not count; reaching MAX_FAST_RECONNECT_ATTEMPTS escalates to REJOIN.
+            var fastFailures = 0
 
             while (true) {
                 // EARLY EXIT CASE 1 - State based
@@ -210,6 +251,28 @@ internal class CallReconnector(
                     }
                     delay(RECONNECT_DELAY_MS)
                     continue
+                }
+
+                // Apply a REJOIN requested while this loop was running.
+                val rejoinRequested = synchronized(pendingUpgradeLock) {
+                    val requested = pendingRejoin
+                    pendingRejoin = false
+                    requested
+                }
+                if (rejoinRequested) {
+                    when (currentStrategy) {
+                        WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                        WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED,
+                        -> {
+                            logger.w {
+                                "[reconnect] REJOIN requested during the loop — upgrading from $currentStrategy"
+                            }
+                            currentStrategy =
+                                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
+                        }
+
+                        else -> Unit
+                    }
                 }
 
                 val currentTimeInMillis = System.currentTimeMillis()
@@ -310,16 +373,33 @@ internal class CallReconnector(
                             "[reconnect] $currentStrategy (${sessionManager.nonFastReconnectAttempts}) failed: ${outcome.error.message}"
                         }
 
-                        delay(RECONNECT_DELAY_MS)
                         loopIteration++
 
                         val wasMigrating = currentStrategy ==
                             WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE
+                        val wasFast = currentStrategy ==
+                            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST ||
+                            currentStrategy ==
+                            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED
+                        if (wasFast) {
+                            fastFailures++
+                        }
+                        // The SFU said a FAST retry cannot work (it no longer knows this
+                        // participant): rejoin on the next iteration without waiting.
+                        val sfuRequestedRejoin = wasFast &&
+                            outcome.reconnectStrategy ==
+                            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
                         val pastFastReconnectDeadline = (System.currentTimeMillis() - loopStartTime) >
                             sessionManager.reconnectDeadlineMillis
+                        val tooManyFastFailures = wasFast && fastFailures >= MAX_FAST_RECONNECT_ATTEMPTS
                         val shouldEscalateToRejoin = wasMigrating ||
-                            pastFastReconnectDeadline
+                            pastFastReconnectDeadline ||
+                            tooManyFastFailures ||
+                            sfuRequestedRejoin
 
+                        if (!sfuRequestedRejoin) {
+                            delay(RECONNECT_DELAY_MS)
+                        }
                         if (shouldEscalateToRejoin) {
                             currentStrategy = WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
                         }
@@ -346,8 +426,13 @@ internal class CallReconnector(
             }
         } finally {
             // Always release the mutex — even on exceptions or coroutine
-            // cancellation — so future reconnect() calls aren't permanently blocked.
-            reconnectMutex.unlock()
+            // cancellation — so future reconnect() calls aren't permanently blocked. A pending
+            // REJOIN dies with the loop; clearing it under the same lock as the unlock stops a
+            // finished or cancelled loop from forcing the next reconnect to REJOIN.
+            synchronized(pendingUpgradeLock) {
+                pendingRejoin = false
+                reconnectMutex.unlock()
+            }
             logger.d {
                 "[reconnect] Free reconnectMutex, initialStrategy: $strategy, finalStrategy: $currentStrategy"
             }
@@ -382,7 +467,8 @@ internal class CallReconnector(
         return when (val result = currentSession.fastReconnect(reconnectDetails)) {
             is FastReconnectResult.Connected -> ReconnectOutcome.Success
             is FastReconnectResult.PeerConnectionStale -> ReconnectOutcome.PeerConnectionStale
-            is FastReconnectResult.Failed -> ReconnectOutcome.Failed(result.error)
+            is FastReconnectResult.Failed ->
+                ReconnectOutcome.Failed(result.error, result.reconnectStrategy)
         }
     }
 
@@ -449,7 +535,8 @@ internal class CallReconnector(
                 sessionMonitor().monitorSession(joinResponse.value)
                 ReconnectOutcome.Success
             }
-            is SfuConnectionResult.Failure -> ReconnectOutcome.Failed(result.error)
+            is SfuConnectionResult.Failure ->
+                ReconnectOutcome.Failed(result.error, result.reconnectStrategy)
         }
     }
 
@@ -516,7 +603,8 @@ internal class CallReconnector(
                     sessionMonitor().monitorSession(joinResponse.value)
                     ReconnectOutcome.Success
                 }
-                is SfuConnectionResult.Failure -> ReconnectOutcome.Failed(result.error)
+                is SfuConnectionResult.Failure ->
+                    ReconnectOutcome.Failed(result.error, result.reconnectStrategy)
             }
         } finally {
             oldSession.finalizeMigration()

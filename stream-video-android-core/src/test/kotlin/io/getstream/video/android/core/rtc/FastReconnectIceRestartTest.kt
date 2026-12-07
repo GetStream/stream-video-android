@@ -54,6 +54,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.webrtc.SessionDescription
+import stream.video.sfu.models.WebsocketReconnectStrategy
 
 /**
  * Tests that [RtcSession.fastReconnect] proactively restarts ICE on both
@@ -256,5 +257,30 @@ class FastReconnectIceRestartTest {
         assertThat(result).isInstanceOf(FastReconnectResult.Failed::class.java)
         coVerify(exactly = 0) { pub.restartIce(any()) }
         coVerify(exactly = 0) { session.requestSubscriberIceRestart() }
+    }
+
+    @Test
+    fun `fastReconnect carries the SFU reconnect strategy on failure`() = runTest(
+        UnconfinedTestDispatcher(),
+    ) {
+        val session = createRtcSession()
+        session.publisher.value = mockPublisher()
+        session.subscriber.value = mockSubscriber()
+
+        val error = Exception("PARTICIPANT_NOT_FOUND")
+        coEvery { session.connectInternal(any(), any()) } returns SfuConnectionResult.Failure(
+            error,
+            cause = SfuConnectFailureCause.RecoverableSocketFailure,
+            reconnectStrategy = WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+        )
+
+        val result = session.fastReconnect(null)
+
+        assertThat(result).isEqualTo(
+            FastReconnectResult.Failed(
+                error,
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+            ),
+        )
     }
 }
