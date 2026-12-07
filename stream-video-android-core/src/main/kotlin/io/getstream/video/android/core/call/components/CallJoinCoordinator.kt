@@ -348,12 +348,15 @@ internal class CallJoinCoordinator(
                     }
                     // The safe call wraps the deadline cancellation as a failure. Reporting it
                     // here would send SERVER_ERROR and close the analytics stage, so the handler
-                    // outside this loop could no longer record the timeout.
-                    JoinRetryPolicy.deadlineCancellation(result.value)?.let { throw it }
+                    // outside this loop could no longer record the timeout. Only the join
+                    // deadline counts: another withTimeout in the attempt is retried instead.
+                    val deadlineCancellation = JoinRetryPolicy.deadlineCancellation(result.value)
+                    val deadlineReached = budgetMs > 0L && clockMs() - joinStartMs >= budgetMs
+                    if (deadlineCancellation != null && deadlineReached) throw deadlineCancellation
                     sessionManager.setActiveSession(null)
                     logger.e { "Join failed with error $result" }
                     lastFailure = result.value
-                    if (isPermanentError(result.value)) {
+                    if (deadlineCancellation == null && isPermanentError(result.value)) {
                         state._connection.value = RealtimeConnection.Failed(result.value)
                         callAnalytics.joinAnalytics.onJoinRequestPermanentError(
                             attemptIndex,

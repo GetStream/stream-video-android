@@ -70,6 +70,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Before
@@ -746,6 +747,43 @@ class CallJoinCoordinatorTest {
         }
         assertThat(currentTime).isEqualTo(JoinRetryPolicy.MAX_JOIN_DURATION_MS)
     }
+
+    @Test
+    fun `a timeout cancellation before the deadline is not reported as the join deadline`() =
+        runTest(testDispatcher) {
+            coEvery {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                try {
+                    withTimeout(1_000L) { delay(5_000L) }
+                    timeoutFailure()
+                } catch (e: TimeoutCancellationException) {
+                    Failure(Error.ThrowableError("Safe call failed with ${e.message}", e))
+                }
+            }
+            val joinAnalytics = stubJoinAnalytics()
+
+            val result = coordinator(joinTimeoutMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS).join()
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            assertThat((result as Failure).value.message)
+                .isEqualTo("Join failed after ${JoinRetryPolicy.MAX_ATTEMPTS} attempts")
+            coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            verify(exactly = 0) {
+                joinAnalytics.onJoinRequestPermanentError(any(), any(), any())
+            }
+            verify(exactly = 1) {
+                joinAnalytics.onJoinRequestRetryExhausted(
+                    JoinRetryPolicy.MAX_ATTEMPTS,
+                    "RETRY_EXHAUSTED",
+                    "Join failed after ${JoinRetryPolicy.MAX_ATTEMPTS} attempts",
+                )
+            }
+            assertThat(currentTime).isLessThan(JoinRetryPolicy.MAX_JOIN_DURATION_MS)
+        }
 
     @Test
     fun `fast failures get every attempt inside the time budget`() = runTest(testDispatcher) {
