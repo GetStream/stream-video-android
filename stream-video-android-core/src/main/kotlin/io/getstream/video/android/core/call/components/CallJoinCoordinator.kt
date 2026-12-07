@@ -408,8 +408,10 @@ internal class CallJoinCoordinator(
     }
 
     /**
-     * Attempts that all timed out are a client timeout. Running out of attempts on responses
-     * the server did send, such as a 503, stays [AnalyticsCallAbortReason.RETRY_EXHAUSTED].
+     * The code follows the last failed attempt. A last attempt that timed out is
+     * [AnalyticsCallAbortReason.REQUEST_TIMEOUT], including when earlier attempts received a
+     * response. A last attempt that received a response, such as a 503, stays
+     * [AnalyticsCallAbortReason.RETRY_EXHAUSTED].
      */
     private fun exhaustedFailureCode(error: Error?): String =
         if (error != null && JoinRetryPolicy.isClientTimeout(error)) {
