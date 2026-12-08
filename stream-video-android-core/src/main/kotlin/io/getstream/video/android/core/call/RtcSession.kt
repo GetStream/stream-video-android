@@ -353,6 +353,20 @@ public open class RtcSession internal constructor(
      */
     private val muteSyncEnabled = AtomicBoolean(true)
 
+    /**
+     * Becomes true once the SFU has accepted this session's join ([SfuSocketState.Connected] /
+     * [JoinCallResponseEvent]). Kept true across temporary disconnects after a successful join,
+     * because the SFU still knows the participant; cleared on [cleanup].
+     */
+    private val hasJoinedSfu = AtomicBoolean(false)
+
+    /**
+     * True while the SFU has not yet accepted this session's join. There is no SFU session to
+     * resume yet, so the reconnect loop uses REJOIN instead of FAST.
+     */
+    internal val isAwaitingSfuJoin: Boolean
+        get() = !hasJoinedSfu.get()
+
     private val oneBasedSessionCounter = sessionCounter + 1
 
     /**
@@ -860,6 +874,7 @@ public open class RtcSession internal constructor(
                 _sfuSfuSocketState.value = sfuSocketState
                 when (sfuSocketState) {
                     is SfuSocketState.Connected -> {
+                        hasJoinedSfu.set(true)
                         // Capture how many retries it took, then reset for the next cycle.
                         val retryCount = sfuWsRetryCount.getAndSet(0)
                         call.state._connection.value =
@@ -1102,6 +1117,7 @@ public open class RtcSession internal constructor(
             )
         }
         return if (sfuSocketState is SfuSocketState.Connected) {
+            hasJoinedSfu.set(true)
             sendConnectionTimeStats(reconnectDetails?.strategy)
             sfuTracer.trace("sfu-connected", sfuName)
             SfuConnectionResult.Success
@@ -1322,6 +1338,7 @@ public open class RtcSession internal constructor(
 
     private suspend fun connectRtc() {
         logger.d { "[connectRtc] #sfu; #track; no args" }
+        hasJoinedSfu.set(true)
         resumeMuteSync()
         // step 6 - onNegotiationNeeded will trigger and complete the setup using SetPublisherRequest
         publisher.value?.let {
@@ -1419,6 +1436,7 @@ public open class RtcSession internal constructor(
         }
 
         mediaScope.cancel()
+        hasJoinedSfu.set(false)
         muteSyncEnabled.set(false)
         muteStateSyncJobs.cancelAll()
 

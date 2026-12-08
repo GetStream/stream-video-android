@@ -259,6 +259,10 @@ internal open class SfuSocket(
      * [VideoErrorCode.SFU_JOIN_RESPONSE_TIMEOUT] so the connection resolves to
      * [SfuSocketState.Disconnected.DisconnectedTemporarily] (carrying the precise
      * code/reason) instead of hanging.
+     *
+     * The socket cannot tell a fast reconnect's join from a session's first join, so it always
+     * asks for FAST; the reconnect loop rejoins instead while the session has never been
+     * accepted by the SFU.
      */
     private fun startJoinResponseTimeout() {
         joinResponseTimeoutJob?.cancel()
