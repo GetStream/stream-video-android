@@ -20,6 +20,7 @@ import com.google.common.truth.Truth.assertThat
 import io.getstream.android.video.generated.models.CallAcceptedEvent
 import io.getstream.android.video.generated.models.CallCreatedEvent
 import io.getstream.android.video.generated.models.CallRejectedEvent
+import io.getstream.android.video.generated.models.CallRingEvent
 import io.getstream.android.video.generated.models.CallSessionResponse
 import io.getstream.android.video.generated.models.GetCallRingStateResponse
 import io.getstream.video.android.core.base.IntegrationTestBase
@@ -358,5 +359,51 @@ class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false)
             assertThat(call.state.session.value).isEqualTo(rejectSession)
             assertThat(call.state.acceptedBy.value).isEmpty()
             assertThat(call.state.rejectedBy.value).containsExactly(callee.id)
+        }
+
+    @Test
+    fun `CallRingEvent on a call with prior ended session resets stale state before evaluating ringingState`() =
+        runTest {
+            val caller = testData.users["tommaso"]!!.toResponse()
+            val call = client.call("default", randomUUID())
+            // Seed a prior ended session where the local user had accepted.
+            call.state.updateFromResponse(
+                call.toResponse(caller).copy(
+                    createdAt = now,
+                    endedAt = now,
+                    session = session(
+                        id = "session-1",
+                        acceptedBy = mapOf(client.user.id to now),
+                    ),
+                ),
+            )
+            assertThat(call.state.acceptedBy.value).containsExactly(client.user.id)
+            assertThat(call.state.endedAt.value).isEqualTo(now)
+
+            // Re-ring the same call in a new session while registered as ringingCall.
+            client.state._ringingCall.value = call
+            val newSession = session(id = "session-2")
+            call.state.handleEvent(
+                CallRingEvent(
+                    call = call.toResponse(caller).copy(
+                        createdAt = now,
+                        endedAt = null,
+                        session = newSession,
+                    ),
+                    callCid = call.cid,
+                    createdAt = now,
+                    members = emptyList(),
+                    sessionId = newSession.id,
+                    type = "call.ring",
+                    user = caller,
+                    video = true,
+                ),
+            )
+
+            assertThat(call.state.session.value).isEqualTo(newSession)
+            assertThat(call.state.acceptedBy.value).isEmpty()
+            assertThat(call.state.endedAt.value).isNull()
+            assertThat(call.state.ringingState.value)
+                .isEqualTo(RingingState.Incoming(acceptedByMe = false))
         }
 }

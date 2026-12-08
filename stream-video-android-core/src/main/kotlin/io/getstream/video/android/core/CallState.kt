@@ -1076,22 +1076,23 @@ public class CallState(
             }
 
             is CallCreatedEvent -> {
-                getOrCreateMembers(event.members)
                 // A delayed creation snapshot must not clear an already-hydrated session
                 // (matches iOS CallState.updateState(.typeCallCreatedEvent)).
-                if (_session.value == null ||
+                val shouldApplyCall = _session.value == null ||
                     event.call.session != null ||
                     event.call.createdAt != _createdAt.value
-                ) {
+                getOrCreateMembers(event.members, updateRingingState = !shouldApplyCall)
+                if (shouldApplyCall) {
                     updateFromResponse(event.call)
                 }
             }
 
             is CallRingEvent -> {
-                getOrCreateMembers(event.members)
-                updateFromResponse(event.call)
+                // Populate members (including caller) before updateFromResponse so
+                // updateRingingState runs once with both fresh members and the fresh
+                // call/session/settings snapshot (never reading stale endedAt/acceptedBy).
+                getOrCreateMembers(event.members, updateRingingState = false)
 
-                // Fill caller in members if not present
                 val memberMap = _members.value.toSortedMap()
                 if (!memberMap.contains(event.call.createdBy.id)) {
                     memberMap[event.call.createdBy.id] = MemberState(
@@ -1103,6 +1104,8 @@ public class CallState(
                     )
                     _members.value = memberMap
                 }
+
+                updateFromResponse(event.call)
             }
 
             is CallUpdatedEvent -> {
@@ -1885,22 +1888,23 @@ public class CallState(
         return participantState
     }
 
-    internal fun getOrCreateMembers(members: List<MemberResponse>) {
+    internal fun getOrCreateMembers(
+        members: List<MemberResponse>,
+        updateRingingState: Boolean = true,
+    ) {
         val memberMap = _members.value.toSortedMap()
 
-        val memberStates = members.map {
+        members.forEach {
             val userId = it.user.id
-            val memberState = if (memberMap.contains(userId)) {
-                memberMap[userId]!!
-            } else {
-                val member = it.toMemberState()
-                memberMap[userId] = member
-                member
+            if (!memberMap.contains(userId)) {
+                memberMap[userId] = it.toMemberState()
             }
         }
         _members.value = memberMap
 
-        updateRingingState()
+        if (updateRingingState) {
+            updateRingingState()
+        }
     }
 
     fun getParticipantBySessionId(sessionId: String): ParticipantState? {
