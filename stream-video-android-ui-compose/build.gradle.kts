@@ -40,6 +40,13 @@ baselineProfile {
     }
 }
 
+// Espresso (used by the Compose test rule) pulls in Hamcrest 1.3 library/integration jars, whose
+// `Matchers` cannot run against the Hamcrest 2.x `AllOf` it also needs.
+configurations.matching { it.name == "testImplementation" }.configureEach {
+    exclude(group = "org.hamcrest", module = "hamcrest-library")
+    exclude(group = "org.hamcrest", module = "hamcrest-integration")
+}
+
 dependencies {
     api(project(":stream-video-android-core"))
     api(project(":stream-video-android-ui-core"))
@@ -79,11 +86,16 @@ dependencies {
     testImplementation(project(":stream-video-android-previewdata"))
 
     // unit tests
+    // Hamcrest 2.x must precede the legacy 1.x copies bundled by Paparazzi's layoutlib.
+    testImplementation(libs.hamcrest)
+    testImplementation(libs.hamcrest.core)
     testImplementation(libs.junit)
     testImplementation(libs.truth)
     testImplementation(libs.mockk)
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.compose.ui.test.manifest)
     testImplementation(libs.kotlin.test.junit)
 }
