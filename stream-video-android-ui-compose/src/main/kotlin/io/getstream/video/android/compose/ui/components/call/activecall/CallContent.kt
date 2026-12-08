@@ -179,7 +179,6 @@ public fun CallContent(
         pictureInPictureContent(call)
     } else {
         Scaffold(
-            modifier = modifier,
             backgroundColor = VideoTheme.colors.baseSheetPrimary,
             contentColor = VideoTheme.colors.baseSheetPrimary,
             topBar = {
@@ -207,7 +206,7 @@ public fun CallContent(
                 )
                 var showDiagnostics by remember { mutableStateOf(false) }
                 Row(
-                    modifier = Modifier
+                    modifier = modifier
                         .background(color = VideoTheme.colors.baseSheetPrimary)
                         .padding(paddings)
                         .pointerInput(Unit) {

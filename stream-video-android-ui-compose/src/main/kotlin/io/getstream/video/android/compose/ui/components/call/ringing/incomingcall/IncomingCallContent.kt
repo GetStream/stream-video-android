@@ -16,7 +16,6 @@
 
 package io.getstream.video.android.compose.ui.components.call.ringing.incomingcall
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -37,7 +36,6 @@ import io.getstream.video.android.compose.theme.IncomingCallDetailsContentParams
 import io.getstream.video.android.compose.theme.IncomingCallHeaderContentParams
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.background.CallBackground
-import io.getstream.video.android.compose.ui.components.call.internal.NoOpOnBackPressed
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.MemberState
 import io.getstream.video.android.core.call.state.CallAction
@@ -72,7 +70,7 @@ public fun IncomingCallContent(
         ) -> Unit
     )? = null,
     controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    onBackPressed: () -> Unit = NoOpOnBackPressed,
+    onBackPressed: () -> Unit = {},
     onCallAction: (CallAction) -> Unit = {},
 ) {
     val members: List<MemberState> by call.state.members.collectAsStateWithLifecycle()
@@ -138,13 +136,9 @@ public fun IncomingCallContent(
         ) -> Unit
     )? = null,
     controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    onBackPressed: () -> Unit = NoOpOnBackPressed,
+    onBackPressed: () -> Unit = {},
     onCallAction: (CallAction) -> Unit = {},
 ) {
-    if (onBackPressed !== NoOpOnBackPressed) {
-        BackHandler(onBack = onBackPressed)
-    }
-
     CallBackground(
         modifier = modifier,
         backgroundContent = backgroundContent,

@@ -16,7 +16,6 @@
 
 package io.getstream.video.android.compose.ui.components.call.activecall
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +48,6 @@ import io.getstream.video.android.compose.ui.components.call.activecall.internal
 import io.getstream.video.android.compose.ui.components.call.controls.actions.DefaultOnCallActionHandler
 import io.getstream.video.android.compose.ui.components.call.controls.actions.LeaveCallAction
 import io.getstream.video.android.compose.ui.components.call.controls.actions.ToggleMicrophoneAction
-import io.getstream.video.android.compose.ui.components.call.internal.NoOpOnBackPressed
 import io.getstream.video.android.compose.ui.components.call.ringing.outgoingcall.OutgoingCallContent
 import io.getstream.video.android.compose.ui.components.call.ringing.outgoingcall.OutgoingCallControls
 import io.getstream.video.android.compose.ui.components.participants.ParticipantAvatars
@@ -102,7 +100,7 @@ public fun AudioCallContent(
         ) -> Unit
     )? = null,
     controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    onBackPressed: () -> Unit = NoOpOnBackPressed,
+    onBackPressed: () -> Unit = {},
 ) {
     val duration by call.state.duration.collectAsStateWithLifecycle()
     val durationText = duration?.toString() ?: durationPlaceholder
@@ -181,17 +179,13 @@ public fun AudioOnlyCallContent(
     onCallAction: (CallAction) -> Unit = { action: CallAction ->
         DefaultOnCallActionHandler.onCallAction(call, action)
     },
-    onBackPressed: () -> Unit = NoOpOnBackPressed,
+    onBackPressed: () -> Unit = {},
 ) {
     val remoteParticipants by call.state.remoteParticipants.collectAsStateWithLifecycle()
     val duration by call.state.duration.collectAsStateWithLifecycle()
     val durationText = duration?.toString() ?: durationPlaceholder
 
     DefaultPermissionHandler(videoPermission = permissions)
-
-    if (onBackPressed !== NoOpOnBackPressed) {
-        BackHandler(onBack = onBackPressed)
-    }
 
     Box(
         modifier = modifier
