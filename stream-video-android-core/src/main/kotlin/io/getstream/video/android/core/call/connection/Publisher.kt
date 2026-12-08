@@ -23,11 +23,13 @@ import io.getstream.video.android.core.api.SignalServerService
 import io.getstream.video.android.core.call.connection.job.RestartIceJobDelegate
 import io.getstream.video.android.core.call.connection.stats.ComputedStats
 import io.getstream.video.android.core.call.connection.transceivers.TransceiverCache
+import io.getstream.video.android.core.call.connection.utils.DEFAULT_ENCODING_MAX_FRAMERATE
 import io.getstream.video.android.core.call.connection.utils.OptimalVideoLayer
 import io.getstream.video.android.core.call.connection.utils.computeTransceiverEncodings
 import io.getstream.video.android.core.call.connection.utils.findOptimalVideoLayers
 import io.getstream.video.android.core.call.connection.utils.isAudioTrackType
 import io.getstream.video.android.core.call.connection.utils.isSvcCodec
+import io.getstream.video.android.core.call.connection.utils.resolveEncodingMaxFramerate
 import io.getstream.video.android.core.call.connection.utils.stringify
 import io.getstream.video.android.core.call.connection.utils.toRtcDegradationPreference
 import io.getstream.video.android.core.call.connection.utils.toVideoDimension
@@ -69,6 +71,7 @@ import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.VideoDimension
 import stream.video.sfu.signal.SetPublisherRequest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 internal class Publisher(
     private val mediaManager: MediaManagerImpl,
@@ -105,6 +108,22 @@ internal class Publisher(
     tracer,
     "Publisher",
 ) {
+    private data class EncodingKey(
+        val trackType: TrackType,
+        val publishOptionId: Int,
+        val rid: String?,
+    )
+
+    /**
+     * The frame rate the camera is actually delivering, or null when unknown. Encodings are capped
+     * to it so WebRTC's CPU overuse detector budgets encode time against the real frame interval.
+     */
+    @Volatile
+    private var captureFrameRate: Int? = null
+
+    /** The latest positive `max_framerate` the SFU asked for per encoding; the cap never exceeds it. */
+    private val sfuMaxFramerates = ConcurrentHashMap<EncodingKey, Int>()
+
     private val defaultScreenShareFormat = CaptureFormat(1280, 720, 24, 30)
     private val defaultFormat = CaptureFormat(1280, 720, 24, 30)
     private var isIceRestarting = false
@@ -492,6 +511,7 @@ internal class Publisher(
             captureFormat,
             publishOption,
             audioBitrateProfileProvider = { mediaManager.microphone.audioBitrateProfile.value },
+            captureFrameRate = captureFrameRate,
         )
         try {
             logger.d {
@@ -528,8 +548,53 @@ internal class Publisher(
                 "Added ${publishOption.track_type} transceiver. (trackID: ${track.id()}, encodings: ${transceiver.sender?.parameters?.encodings?.joinToString { it.stringify() }})"
             }
             transceiverCache.add(publishOption, transceiver)
+            // The camera rate may have been measured while this transceiver was being built.
+            applyCaptureFrameRate(publishOption, transceiver.sender)
         } catch (e: Exception) {
             logger.e(e) { "Failed to add transceiver for ${publishOption.track_type}" }
+        }
+    }
+
+    /**
+     * Caps the camera video encodings to the frame rate the camera is actually delivering.
+     *
+     * A camera asked for 30 fps often runs at 15 fps indoors. With `maxFramerate` left at 30,
+     * WebRTC's overuse detector measures encode time against a 30 fps budget, overstates the CPU
+     * load, and steps the resolution down on phones that are coping. The change is applied to the
+     * live senders without renegotiation, and lifted again when the camera speeds back up.
+     *
+     * @param fps The measured camera rate in whole fps, or null when it is not known (the encodings
+     * then return to the rate negotiated with the SFU).
+     */
+    internal fun updateCaptureFrameRate(fps: Int?) {
+        captureFrameRate = fps?.takeIf { it > 0 }
+        for ((publishOption, transceiver) in transceiverCache.items()) {
+            applyCaptureFrameRate(publishOption, transceiver.sender)
+        }
+    }
+
+    private fun applyCaptureFrameRate(publishOption: PublishOption, sender: RtpSender?) {
+        if (publishOption.track_type != TrackType.TRACK_TYPE_VIDEO || sender == null) return
+        safeCall {
+            val params = sender.parameters ?: return@safeCall
+            var changed = false
+            for (encoding in params.encodings) {
+                val ceiling = sfuMaxFramerates[
+                    EncodingKey(publishOption.track_type, publishOption.id, encoding.rid),
+                ] ?: publishOption.fps.takeIf { it > 0 } ?: DEFAULT_ENCODING_MAX_FRAMERATE
+                val target = resolveEncodingMaxFramerate(ceiling, captureFrameRate)
+                if (encoding.maxFramerate != target) {
+                    encoding.maxFramerate = target
+                    changed = true
+                }
+            }
+            if (changed) {
+                val accepted = sender.setParameters(params)
+                logger.i {
+                    "[updateCaptureFrameRate] captureFps: $captureFrameRate, accepted: $accepted, " +
+                        "encodings: ${params.encodings.joinToString { it.stringify() }}"
+                }
+            }
         }
     }
 
@@ -713,7 +778,13 @@ internal class Publisher(
 
         val codecInUse = params.codecs.firstOrNull()
         val usesSvcCodec = codecInUse != null && isSvcCodec(codecInUse.name)
-        var changed = updateEncodings(params, usesSvcCodec, enabledLayers)
+        var changed = updateEncodings(
+            params,
+            usesSvcCodec,
+            enabledLayers,
+            trackType = trackType,
+            publishOptionId = publishOptionId,
+        )
 
         val degradationPreference = videoSender.degradation_preference.toRtcDegradationPreference()
         if (degradationPreference != null && params.degradationPreference != degradationPreference) {
@@ -741,7 +812,10 @@ internal class Publisher(
         params: RtpParameters,
         usesSvcCodec: Boolean,
         enabledLayers: List<VideoLayerSetting>,
+        trackType: TrackType = TrackType.TRACK_TYPE_VIDEO,
+        publishOptionId: Int = 0,
     ): Boolean {
+        val captureFps = if (trackType == TrackType.TRACK_TYPE_VIDEO) captureFrameRate else null
         var changed = false
         for (encoder in params.encodings) {
             val layer = if (usesSvcCodec) {
@@ -768,9 +842,14 @@ internal class Publisher(
                 encoder.maxBitrateBps = maxBitrate
                 changed = true
             }
-            if (maxFramerate > 0 && maxFramerate != encoder.maxFramerate) {
-                encoder.maxFramerate = maxFramerate
-                changed = true
+            if (maxFramerate > 0) {
+                // Remember what the SFU allows so a later camera rate change can lift the cap again.
+                sfuMaxFramerates[EncodingKey(trackType, publishOptionId, encoder.rid)] = maxFramerate
+                val target = resolveEncodingMaxFramerate(maxFramerate, captureFps)
+                if (target != encoder.maxFramerate) {
+                    encoder.maxFramerate = target
+                    changed = true
+                }
             }
             if (scalabilityMode != encoder.scalabilityMode) {
                 encoder.scalabilityMode = scalabilityMode

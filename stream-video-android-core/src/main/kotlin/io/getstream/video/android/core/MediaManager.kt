@@ -51,6 +51,7 @@ import io.getstream.video.android.core.audio.StreamAudioDevice.Companion.fromAud
 import io.getstream.video.android.core.audio.StreamAudioDevice.Companion.toAudioDevice
 import io.getstream.video.android.core.audio.UsbAudioInputDevice
 import io.getstream.video.android.core.audio.UsbAudioInputDevice.Companion.isUsbInputDevice
+import io.getstream.video.android.core.call.video.CaptureFrameRateMeter
 import io.getstream.video.android.core.call.video.FilterVideoProcessor
 import io.getstream.video.android.core.camera.CameraCharacteristicsValidator
 import io.getstream.video.android.core.camera.DefaultCameraCharacteristicsValidator
@@ -1461,6 +1462,15 @@ class CameraManager(
     private val _resolution = MutableStateFlow<CameraEnumerationAndroid.CaptureFormat?>(null)
     public val resolution: StateFlow<CameraEnumerationAndroid.CaptureFormat?> = _resolution
 
+    private val _captureFrameRate = MutableStateFlow<Int?>(null)
+
+    /**
+     * The frame rate, in whole fps, the camera is actually delivering, or null when it is not
+     * capturing or has not been measured yet. Can be lower than the selected [resolution]'s rate
+     * (e.g. 15 fps indoors) and is used to size the published encodings.
+     */
+    internal val captureFrameRate: StateFlow<Int?> = _captureFrameRate
+
     private val _availableResolutions:
         MutableStateFlow<List<CameraEnumerationAndroid.CaptureFormat>> =
         MutableStateFlow(emptyList())
@@ -1649,7 +1659,10 @@ class CameraManager(
             videoCapturer.initialize(
                 surfaceTextureHelper,
                 mediaManager.context,
-                mediaManager.videoSource.capturerObserver,
+                CaptureFrameRateMeter(
+                    delegate = mediaManager.videoSource.capturerObserver,
+                    onFrameRate = { _captureFrameRate.value = it },
+                ),
             )
 
             // and start capture
@@ -1667,9 +1680,13 @@ class CameraManager(
      */
     internal fun stopCapture() = synchronized(this) {
         safeCall {
-            if (isCapturingVideo) {
-                videoCapturer.stopCapture()
-                isCapturingVideo = false
+            try {
+                if (isCapturingVideo) {
+                    videoCapturer.stopCapture()
+                    isCapturingVideo = false
+                }
+            } finally {
+                _captureFrameRate.value = null
             }
         }
     }

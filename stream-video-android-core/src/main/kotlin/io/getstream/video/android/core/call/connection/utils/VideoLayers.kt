@@ -172,10 +172,52 @@ internal fun CaptureFormat.toVideoDimension(): VideoDimension {
     return VideoDimension(width, height)
 }
 
+/** Frame rate assumed for an encoding when neither the SFU nor the publish option names one. */
+internal const val DEFAULT_ENCODING_MAX_FRAMERATE = 30
+
+/**
+ * A capture rate below this share of the encoding's ceiling is treated as a genuinely slower
+ * camera. Anything above it is normal jitter (a "30 fps" camera delivering 29.4), and keeps the
+ * ceiling so cameras that run at their nominal rate are left untouched.
+ */
+private const val CAPTURE_RATE_TOLERANCE = 0.9
+
+/**
+ * The highest frame rate the capture [CaptureFormat] can deliver, in fps, or null when unknown.
+ *
+ * WebRTC's camera enumerators report the range in fps * 1000, while formats built by hand (e.g. the
+ * SDK defaults) use plain fps; both are normalised here.
+ */
+internal fun CaptureFormat.maxFps(): Int? {
+    val max = framerate.max
+    if (max <= 0) return null
+    return if (max >= 1000) max / 1000 else max
+}
+
+/**
+ * Resolves the `maxFramerate` to put on a video encoding.
+ *
+ * WebRTC's overuse detector budgets encode time against `1 / maxFramerate`. When the camera
+ * actually delivers fewer frames than the encoding allows (e.g. 15 fps indoors against a ceiling of
+ * 30), the budget is too tight and the detector reports CPU overuse on a phone that is coping fine.
+ * So the encoding is capped to the rate the camera really delivers.
+ *
+ * @param ceiling The frame rate the SFU / publish option allows for this encoding.
+ * @param captureFps The frame rate the camera delivers, or null when unknown.
+ * @return [ceiling] when the camera is unknown or runs at (roughly) the ceiling, otherwise
+ * [captureFps].
+ */
+internal fun resolveEncodingMaxFramerate(ceiling: Int, captureFps: Int?): Int {
+    if (captureFps == null || captureFps <= 0) return ceiling
+    val limit = if (ceiling > 0) ceiling else DEFAULT_ENCODING_MAX_FRAMERATE
+    return if (captureFps >= limit * CAPTURE_RATE_TOLERANCE) ceiling else captureFps
+}
+
 internal fun computeTransceiverEncodings(
     captureFormat: CaptureFormat?,
     publishOption: PublishOption,
     audioBitrateProfileProvider: (() -> AudioBitrateProfile)? = null,
+    captureFrameRate: Int? = null,
 ): List<RtpParameters.Encoding> {
     if (isAudioTrackType(publishOption.track_type)) {
         val audioEncoding = RtpParameters.Encoding(null, true, null)
@@ -211,6 +253,13 @@ internal fun computeTransceiverEncodings(
         layers
     }
 
+    // Camera video is capped to the rate the camera really delivers; screen share is left alone.
+    val captureFps = if (publishOption.track_type == TrackType.TRACK_TYPE_VIDEO) {
+        listOfNotNull(captureFormat?.maxFps(), captureFrameRate).minOrNull()
+    } else {
+        null
+    }
+
     return codecLayers.map {
         RtpParameters.Encoding(
             it.rid,
@@ -219,7 +268,10 @@ internal fun computeTransceiverEncodings(
         ).apply {
             scalabilityMode = it.scalabilityMode
             maxBitrateBps = it.maxBitrate
-            maxFramerate = it.maxFramerate ?: 30
+            maxFramerate = resolveEncodingMaxFramerate(
+                it.maxFramerate ?: DEFAULT_ENCODING_MAX_FRAMERATE,
+                captureFps,
+            )
             numTemporalLayers = publishOption.max_temporal_layers
         }
     }
