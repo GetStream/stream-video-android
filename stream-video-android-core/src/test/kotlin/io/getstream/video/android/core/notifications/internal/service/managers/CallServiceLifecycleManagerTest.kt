@@ -16,6 +16,7 @@
 
 package io.getstream.video.android.core.notifications.internal.service.managers
 
+import io.getstream.android.video.generated.models.CallSessionResponse
 import io.getstream.android.video.generated.models.GetCallResponse
 import io.getstream.result.Error
 import io.getstream.result.Result
@@ -29,6 +30,7 @@ import io.getstream.video.android.core.SdkCause
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.notifications.internal.service.HandledRingReason
 import io.getstream.video.android.model.StreamCallId
+import io.getstream.video.android.model.User
 import io.mockk.Called
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -74,6 +76,7 @@ class CallServiceLifecycleManagerTest {
         every { call.state } returns callState
         every { callState.ringingState } returns ringingStateFlow
         every { callState.members } returns membersFlow
+        every { callState.session } returns MutableStateFlow<CallSessionResponse?>(null)
     }
 
     @After
@@ -288,5 +291,66 @@ class CallServiceLifecycleManagerTest {
 
         assertEquals(emptyList(), handled)
         verify(exactly = 0) { clientState.removeRingingCall(any()) }
+    }
+
+    @Test
+    fun `initializeCallAndSocket dismisses an incoming ring when creator already rejected`() = testScope.runTest {
+        val clientState = mockk<ClientState>(relaxed = true)
+        every { streamVideo.userId } returns "me"
+        every { streamVideo.state } returns clientState
+        every { callState.endedAt } returns MutableStateFlow<OffsetDateTime?>(null)
+        every { callState.acceptedBy } returns MutableStateFlow(emptySet<String>())
+        every { callState.rejectedBy } returns MutableStateFlow(setOf("caller"))
+        every { callState.createdBy } returns MutableStateFlow(User(id = "caller"))
+        every { callState.acceptedOnThisDevice } returns false
+        coEvery { call.get() } returns mockk<Result.Success<GetCallResponse>>(relaxed = true)
+        val handled = mutableListOf<HandledRingReason>()
+
+        sut.initializeCallAndSocket(
+            scope = this,
+            streamVideo = streamVideo,
+            call = call,
+            onError = {},
+            onRingAlreadyHandled = { handled += it },
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf(HandledRingReason.CREATOR_REJECTED), handled)
+        verify { clientState.removeRingingCall(call) }
+        coVerify(exactly = 0) { call.reject(any(), any()) }
+    }
+
+    @Test
+    fun `initializeCallAndSocket dismisses an incoming ring when current user already missed`() = testScope.runTest {
+        val clientState = mockk<ClientState>(relaxed = true)
+        every { streamVideo.userId } returns "me"
+        every { streamVideo.state } returns clientState
+        every { callState.endedAt } returns MutableStateFlow<OffsetDateTime?>(null)
+        every { callState.session } returns MutableStateFlow(
+            CallSessionResponse(
+                anonymousParticipantCount = 0,
+                id = "session-1",
+                missedBy = mapOf("me" to OffsetDateTime.parse("2026-01-01T00:00:00Z")),
+            ),
+        )
+        every { callState.acceptedBy } returns MutableStateFlow(emptySet<String>())
+        every { callState.rejectedBy } returns MutableStateFlow(emptySet<String>())
+        every { callState.createdBy } returns MutableStateFlow(User(id = "caller"))
+        every { callState.acceptedOnThisDevice } returns false
+        coEvery { call.get() } returns mockk<Result.Success<GetCallResponse>>(relaxed = true)
+        val handled = mutableListOf<HandledRingReason>()
+
+        sut.initializeCallAndSocket(
+            scope = this,
+            streamVideo = streamVideo,
+            call = call,
+            onError = {},
+            onRingAlreadyHandled = { handled += it },
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf(HandledRingReason.USER_RESPONDED_ELSEWHERE), handled)
+        verify { clientState.removeRingingCall(call) }
+        coVerify(exactly = 0) { call.reject(any(), any()) }
     }
 }

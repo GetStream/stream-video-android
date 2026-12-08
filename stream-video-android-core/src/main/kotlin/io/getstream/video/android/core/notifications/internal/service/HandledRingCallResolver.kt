@@ -26,18 +26,16 @@ import io.getstream.video.android.core.Call
  * the server.
  *
  * @property value The reason name shared with iOS.
- * @property dismissesRing Whether the incoming UI must be dismissed. [CREATOR_REJECTED] is only
- * reported; the existing ringing-state handling already reacts to it.
  */
-internal enum class HandledRingReason(val value: String, val dismissesRing: Boolean) {
-    /** The call already has `endedAt` set, so it ended before this device could ring. */
-    CALL_HAS_ENDED("call-has-ended", true),
+internal enum class HandledRingReason(val value: String) {
+    /** The call or ring session already has `endedAt` set, so it ended before this device could ring. */
+    CALL_HAS_ENDED("call-has-ended"),
 
-    /** The current user already accepted or rejected this session on another device. */
-    USER_RESPONDED_ELSEWHERE("user-responded-elsewhere", true),
+    /** The current user already accepted, rejected, or missed this session on another device. */
+    USER_RESPONDED_ELSEWHERE("user-responded-elsewhere"),
 
     /** The creator hung up before anyone else accepted. */
-    CREATOR_REJECTED("ring: creator rejected", false),
+    CREATOR_REJECTED("ring: creator rejected"),
 }
 
 /**
@@ -51,17 +49,21 @@ internal object HandledRingCallResolver {
      */
     fun resolve(call: Call, currentUserId: String): HandledRingReason? {
         val state = call.state
+        val session = state.session.value
         val creatorId = state.createdBy.value?.id
         val acceptedBy = state.acceptedBy.value
         val rejectedBy = state.rejectedBy.value
+        val missedBy = session?.missedBy.orEmpty()
 
         // Accepting on this device is not "elsewhere": a delayed GET can echo our own acceptance.
         val acceptedElsewhere = currentUserId in acceptedBy && !state.acceptedOnThisDevice
         val rejectedByCurrentUser = currentUserId in rejectedBy
+        val missedByCurrentUser = currentUserId in missedBy
 
         return when {
-            state.endedAt.value != null -> HandledRingReason.CALL_HAS_ENDED
-            acceptedElsewhere || rejectedByCurrentUser -> HandledRingReason.USER_RESPONDED_ELSEWHERE
+            state.endedAt.value != null || session?.endedAt != null -> HandledRingReason.CALL_HAS_ENDED
+            acceptedElsewhere || rejectedByCurrentUser || missedByCurrentUser ->
+                HandledRingReason.USER_RESPONDED_ELSEWHERE
             creatorId != null &&
                 creatorId in rejectedBy &&
                 acceptedBy.none { it != creatorId } -> HandledRingReason.CREATOR_REJECTED
@@ -70,14 +72,15 @@ internal object HandledRingCallResolver {
     }
 
     /**
-     * Whether an incoming call needs no reject from this device: it already ended, or this user
-     * already responded. A second reject would be redundant at best and wrong at worst.
+     * Whether an incoming call needs no reject from this device: it already ended, this user
+     * already responded/missed, or the creator already cancelled. A second reject would be
+     * redundant at best and wrong at worst.
      *
      * Always `false` for calls created by [currentUserId]: the caller still cancels its own
      * outgoing ring.
      */
     fun isRejectRedundant(call: Call, currentUserId: String): Boolean {
         if (call.state.createdBy.value?.id == currentUserId) return false
-        return resolve(call, currentUserId)?.dismissesRing == true
+        return resolve(call, currentUserId) != null
     }
 }

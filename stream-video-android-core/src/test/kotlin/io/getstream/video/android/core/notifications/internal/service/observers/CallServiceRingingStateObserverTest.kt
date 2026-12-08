@@ -18,6 +18,7 @@ package io.getstream.video.android.core.notifications.internal.service.observers
 
 import android.content.Context
 import android.media.AudioManager
+import io.getstream.android.video.generated.models.CallSessionResponse
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.IncomingRingtoneOwner
@@ -70,6 +71,7 @@ class CallServiceRingingStateObserverTest {
         MutableStateFlow<IncomingRingtoneOwner>(IncomingRingtoneOwner.Legacy)
 
     private val endedAtFlow = MutableStateFlow<OffsetDateTime?>(null)
+    private val sessionFlow = MutableStateFlow<CallSessionResponse?>(null)
     private val acceptedByFlow = MutableStateFlow<Set<String>>(emptySet())
     private val rejectedByFlow = MutableStateFlow<Set<String>>(emptySet())
     private val createdByFlow = MutableStateFlow<User?>(User(id = "caller"))
@@ -87,6 +89,7 @@ class CallServiceRingingStateObserverTest {
             every { this@mockk.ringingState } returns ringingStateFlow
             every { this@mockk.incomingRingtoneOwner } returns incomingRingtoneOwnerFlow
             every { this@mockk.endedAt } returns endedAtFlow
+            every { this@mockk.session } returns sessionFlow
             every { this@mockk.acceptedBy } returns acceptedByFlow
             every { this@mockk.rejectedBy } returns rejectedByFlow
             every { this@mockk.createdBy } returns createdByFlow
@@ -288,6 +291,39 @@ class CallServiceRingingStateObserverTest {
     fun `rejected by all after the user rejected elsewhere does not reject again`() = runTest {
         every { streamVideo.scope } returns testScope
         rejectedByFlow.value = setOf("me")
+        observer.observe { onStopServiceInvoked.add(Unit) }
+        advanceUntilIdle()
+
+        ringingStateFlow.value = RingingState.RejectedByAll
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { call.reject(any(), any()) }
+        assertEquals(1, onStopServiceInvoked.size)
+    }
+
+    @Test
+    fun `rejected by all after the creator rejected does not send decline`() = runTest {
+        every { streamVideo.scope } returns testScope
+        rejectedByFlow.value = setOf("caller")
+        observer.observe { onStopServiceInvoked.add(Unit) }
+        advanceUntilIdle()
+
+        ringingStateFlow.value = RingingState.RejectedByAll
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { call.reject(any(), any()) }
+        verify { soundPlayer.stopCallSound() }
+        assertEquals(1, onStopServiceInvoked.size)
+    }
+
+    @Test
+    fun `rejected by all after the user already missed does not send decline`() = runTest {
+        every { streamVideo.scope } returns testScope
+        sessionFlow.value = CallSessionResponse(
+            anonymousParticipantCount = 0,
+            id = "session-1",
+            missedBy = mapOf("me" to OffsetDateTime.parse("2026-01-01T00:00:00Z")),
+        )
         observer.observe { onStopServiceInvoked.add(Unit) }
         advanceUntilIdle()
 

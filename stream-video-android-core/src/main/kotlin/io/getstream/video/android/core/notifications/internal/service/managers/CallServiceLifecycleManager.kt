@@ -84,10 +84,8 @@ internal class CallServiceLifecycleManager {
     ) {
         val reason = HandledRingCallResolver.resolve(call, streamVideo.userId) ?: return
         logger.i {
-            "[dismissRingIfAlreadyHandled] reason: ${reason.value}, " +
-                "dismissesRing: ${reason.dismissesRing}, call_cid: ${call.cid}"
+            "[dismissRingIfAlreadyHandled] reason: ${reason.value}, call_cid: ${call.cid}"
         }
-        if (!reason.dismissesRing) return
 
         streamVideo.state.removeRingingCall(call)
         onRingAlreadyHandled(reason)

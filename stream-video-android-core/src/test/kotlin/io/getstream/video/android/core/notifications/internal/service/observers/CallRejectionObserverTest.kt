@@ -16,6 +16,7 @@
 
 package io.getstream.video.android.core.notifications.internal.service.observers
 
+import io.getstream.android.video.generated.models.CallSessionResponse
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.RingingState
@@ -45,6 +46,7 @@ class CallRejectionObserverTest {
         val callState = mockk<CallState> {
             every { this@mockk.ringingState } returns ringingState
             every { this@mockk.endedAt } returns MutableStateFlow<OffsetDateTime?>(null)
+            every { this@mockk.session } returns MutableStateFlow<CallSessionResponse?>(null)
             every { this@mockk.acceptedBy } returns MutableStateFlow(emptySet<String>())
             every { this@mockk.rejectedBy } returns MutableStateFlow(emptySet<String>())
             every { this@mockk.createdBy } returns MutableStateFlow(User(id = "caller"))

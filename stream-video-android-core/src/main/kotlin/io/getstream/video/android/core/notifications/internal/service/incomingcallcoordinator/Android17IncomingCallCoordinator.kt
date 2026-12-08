@@ -149,10 +149,8 @@ internal class Android17IncomingCallCoordinator(
 
             val reason = HandledRingCallResolver.resolve(call, client.userId) ?: return@launch
             logger.i {
-                "[dismissIfRingAlreadyHandled] reason: ${reason.value}, " +
-                    "dismissesRing: ${reason.dismissesRing}, call_cid: ${call.cid}"
+                "[dismissIfRingAlreadyHandled] reason: ${reason.value}, call_cid: ${call.cid}"
             }
-            if (!reason.dismissesRing) return@launch
 
             client.state.removeRingingCall(call)
             finishIncomingCall(call)
