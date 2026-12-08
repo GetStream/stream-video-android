@@ -51,11 +51,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.getstream.android.video.generated.models.CallModerationBlurEvent
 import io.getstream.android.video.generated.models.CallModerationWarningEvent
-import io.getstream.log.StreamLog
 import io.getstream.video.android.compose.lifecycle.MediaPiPLifecycle
 import io.getstream.video.android.compose.permission.VideoPermissionsState
 import io.getstream.video.android.compose.permission.rememberCallPermissionsState
-import io.getstream.video.android.compose.pip.enterPictureInPicture
+import io.getstream.video.android.compose.pip.handlePictureInPictureBackPress
 import io.getstream.video.android.compose.pip.rememberIsInPipMode
 import io.getstream.video.android.compose.theme.CallAppBarParams
 import io.getstream.video.android.compose.theme.CallContentClosedCaptionsParams
@@ -78,9 +77,7 @@ import io.getstream.video.android.compose.ui.components.call.renderer.VideoRende
 import io.getstream.video.android.compose.ui.components.call.renderer.internal.LocalVideoContentSize
 import io.getstream.video.android.compose.ui.components.video.VideoRenderer
 import io.getstream.video.android.core.Call
-import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.ParticipantState
-import io.getstream.video.android.core.SdkCause
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.call.state.CallAction
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfig
@@ -169,27 +166,20 @@ public fun CallContent(
     MediaPiPLifecycle(call = call, pictureInPictureConfiguration)
 
     BackHandler {
-        if (pictureInPictureConfiguration.enable) {
-            try {
-                enterPictureInPicture(context = context, call = call, pictureInPictureConfiguration)
-            } catch (e: Exception) {
-                StreamLog.e(tag = "CallContent") { e.stackTraceToString() }
-                call.leave(
-                    CallLeaveReason.SdkDriven(
-                        SdkCause.PIP_ERROR,
-                        "Error in Pip: ${e.message}",
-                    ),
-                )
-            }
-        } else {
-            onBackPressed.invoke()
-        }
+        handlePictureInPictureBackPress(
+            context = context,
+            call = call,
+            pictureInPictureConfiguration = pictureInPictureConfiguration,
+            tag = "CallContent",
+            onBackPressed = onBackPressed,
+        )
     }
 
     if (isInPictureInPicture && pictureInPictureConfiguration.enable) {
         pictureInPictureContent(call)
     } else {
         Scaffold(
+            modifier = modifier,
             backgroundColor = VideoTheme.colors.baseSheetPrimary,
             contentColor = VideoTheme.colors.baseSheetPrimary,
             topBar = {
@@ -217,7 +207,7 @@ public fun CallContent(
                 )
                 var showDiagnostics by remember { mutableStateOf(false) }
                 Row(
-                    modifier = modifier
+                    modifier = Modifier
                         .background(color = VideoTheme.colors.baseSheetPrimary)
                         .padding(paddings)
                         .pointerInput(Unit) {
