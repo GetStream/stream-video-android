@@ -16,6 +16,7 @@
 
 package io.getstream.video.android.compose.ui.components.call.activecall
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +49,7 @@ import io.getstream.video.android.compose.ui.components.call.activecall.internal
 import io.getstream.video.android.compose.ui.components.call.controls.actions.DefaultOnCallActionHandler
 import io.getstream.video.android.compose.ui.components.call.controls.actions.LeaveCallAction
 import io.getstream.video.android.compose.ui.components.call.controls.actions.ToggleMicrophoneAction
+import io.getstream.video.android.compose.ui.components.call.internal.NoOpOnBackPressed
 import io.getstream.video.android.compose.ui.components.call.ringing.outgoingcall.OutgoingCallContent
 import io.getstream.video.android.compose.ui.components.call.ringing.outgoingcall.OutgoingCallControls
 import io.getstream.video.android.compose.ui.components.participants.ParticipantAvatars
@@ -100,7 +102,7 @@ public fun AudioCallContent(
         ) -> Unit
     )? = null,
     controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    onBackPressed: () -> Unit = {},
+    onBackPressed: () -> Unit = NoOpOnBackPressed,
 ) {
     val duration by call.state.duration.collectAsStateWithLifecycle()
     val durationText = duration?.toString() ?: durationPlaceholder
@@ -113,8 +115,8 @@ public fun AudioCallContent(
         headerContent = headerContent,
         call = call,
         isVideoType = false,
-        detailsContent = detailsContent ?: { members, topPadding ->
-            Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
+        detailsContent = detailsContent ?: { members, _ ->
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
                 ParticipantAvatars(members = members)
                 Spacer(modifier = Modifier.height(VideoTheme.dimens.spacingM))
                 ParticipantInformation(
@@ -179,7 +181,7 @@ public fun AudioOnlyCallContent(
     onCallAction: (CallAction) -> Unit = { action: CallAction ->
         DefaultOnCallActionHandler.onCallAction(call, action)
     },
-    onBackPressed: () -> Unit = {},
+    onBackPressed: () -> Unit = NoOpOnBackPressed,
 ) {
     val remoteParticipants by call.state.remoteParticipants.collectAsStateWithLifecycle()
     val duration by call.state.duration.collectAsStateWithLifecycle()
@@ -187,13 +189,17 @@ public fun AudioOnlyCallContent(
 
     DefaultPermissionHandler(videoPermission = permissions)
 
+    if (onBackPressed !== NoOpOnBackPressed) {
+        BackHandler(onBack = onBackPressed)
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(color = VideoTheme.colors.baseSheetTertiary),
     ) {
         Column(
-            modifier = modifier
+            modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.Center),
             verticalArrangement = Arrangement.Center,

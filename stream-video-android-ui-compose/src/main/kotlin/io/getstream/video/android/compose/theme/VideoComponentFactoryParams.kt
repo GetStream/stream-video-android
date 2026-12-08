@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import io.getstream.video.android.compose.ui.components.call.internal.NoOpOnBackPressed
 import io.getstream.video.android.compose.ui.components.call.pinning.ParticipantAction
 import io.getstream.video.android.compose.ui.components.call.renderer.LayoutType
 import io.getstream.video.android.compose.ui.components.call.renderer.MirrorMode
@@ -371,7 +372,7 @@ public data class IncomingCallContentParams(
         ) -> Unit
     )? = null,
     val controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    val onBackPressed: () -> Unit = {},
+    val onBackPressed: () -> Unit = NoOpOnBackPressed,
     val onCallAction: (CallAction) -> Unit = {},
 )
 
@@ -446,7 +447,7 @@ public data class OutgoingCallContentParams(
         ) -> Unit
     )? = null,
     val controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    val onBackPressed: () -> Unit = {},
+    val onBackPressed: () -> Unit = NoOpOnBackPressed,
     val onCallAction: (CallAction) -> Unit = {},
 )
 

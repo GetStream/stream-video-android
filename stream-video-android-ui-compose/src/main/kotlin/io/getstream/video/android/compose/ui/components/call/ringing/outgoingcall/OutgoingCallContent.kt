@@ -16,6 +16,7 @@
 
 package io.getstream.video.android.compose.ui.components.call.ringing.outgoingcall
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import io.getstream.video.android.compose.theme.OutgoingCallDetailsContentParams
 import io.getstream.video.android.compose.theme.OutgoingCallHeaderContentParams
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.background.CallBackground
+import io.getstream.video.android.compose.ui.components.call.internal.NoOpOnBackPressed
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.MemberState
 import io.getstream.video.android.core.call.state.CallAction
@@ -68,7 +70,7 @@ public fun OutgoingCallContent(
         ) -> Unit
     )? = null,
     controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    onBackPressed: () -> Unit = {},
+    onBackPressed: () -> Unit = NoOpOnBackPressed,
     onCallAction: (CallAction) -> Unit = {},
 ) {
     val members: List<MemberState> by call.state.members.collectAsStateWithLifecycle()
@@ -119,7 +121,7 @@ public fun OutgoingCallContent(
         ) -> Unit
     )? = null,
     controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    onBackPressed: () -> Unit = {},
+    onBackPressed: () -> Unit = NoOpOnBackPressed,
     onCallAction: (CallAction) -> Unit = {},
 ) {
     val isCameraEnabled by if (LocalInspectionMode.current) {
@@ -131,6 +133,10 @@ public fun OutgoingCallContent(
         remember { mutableStateOf(true) }
     } else {
         call.microphone.isEnabled.collectAsStateWithLifecycle()
+    }
+
+    if (onBackPressed !== NoOpOnBackPressed) {
+        BackHandler(onBack = onBackPressed)
     }
 
     CallBackground(
