@@ -17,8 +17,14 @@
 package io.getstream.video.android.core
 
 import com.google.common.truth.Truth.assertThat
+import io.getstream.android.video.generated.models.CallAcceptedEvent
+import io.getstream.android.video.generated.models.CallCreatedEvent
+import io.getstream.android.video.generated.models.CallRejectedEvent
+import io.getstream.android.video.generated.models.CallSessionResponse
 import io.getstream.android.video.generated.models.GetCallRingStateResponse
 import io.getstream.video.android.core.base.IntegrationTestBase
+import io.getstream.video.android.core.base.toResponse
+import io.getstream.video.android.core.utils.toResponse
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,13 +33,46 @@ import org.threeten.bp.OffsetDateTime
 import org.threeten.bp.ZoneOffset
 
 /**
- * Covers how a polled ring state is folded into call state. The join that may follow is not
- * asserted here — it needs a live coordinator — so these pin the inputs that decision reads.
+ * Covers how polled ring states and full call-state refreshes are folded into [CallState],
+ * matching iOS `CallState` semantics (AND-1413).
  */
 @RunWith(RobolectricTestRunner::class)
 class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false) {
 
+    // A fixed instant on a plain UTC offset: ThreeTenBP has no time-zone data registered in
+    // unit tests, so anything resolving a zone id throws.
+    private val now: OffsetDateTime =
+        OffsetDateTime.of(2026, 9, 15, 12, 0, 0, 0, ZoneOffset.UTC)
+
+    private fun session(
+        id: String = "session-1",
+        acceptedBy: Map<String, OffsetDateTime> = emptyMap(),
+        rejectedBy: Map<String, OffsetDateTime> = emptyMap(),
+        missedBy: Map<String, OffsetDateTime> = emptyMap(),
+        endedAt: OffsetDateTime? = null,
+    ) = CallSessionResponse(
+        anonymousParticipantCount = 0,
+        id = id,
+        acceptedBy = acceptedBy,
+        rejectedBy = rejectedBy,
+        missedBy = missedBy,
+        endedAt = endedAt,
+    )
+
+    private fun callWithSession(
+        session: CallSessionResponse? = session(),
+    ): Call {
+        val call = client.call("default", randomUUID())
+        val response = call.toResponse(client.user.toResponse()).copy(
+            createdAt = now,
+            session = session,
+        )
+        call.state.updateFromResponse(response)
+        return call
+    }
+
     private fun ringState(
+        sessionId: String = "session-1",
         acceptedBy: Map<String, OffsetDateTime> = emptyMap(),
         rejectedBy: Map<String, OffsetDateTime> = emptyMap(),
         missedBy: Map<String, OffsetDateTime> = emptyMap(),
@@ -43,7 +82,7 @@ class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false)
         callCid = "default:ring-state",
         createdByUserId = "caller",
         duration = "0ms",
-        sessionId = "session-1",
+        sessionId = sessionId,
         acceptedBy = acceptedBy,
         rejectedBy = rejectedBy,
         missedBy = missedBy,
@@ -51,27 +90,33 @@ class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false)
         callEndedAt = callEndedAt,
     )
 
-    // A fixed instant on a plain UTC offset: ThreeTenBP has no time-zone data registered in
-    // unit tests, so anything resolving a zone id throws.
-    private val now: OffsetDateTime =
-        OffsetDateTime.of(2026, 9, 15, 12, 0, 0, 0, ZoneOffset.UTC)
-
     @Test
-    fun `a polled accept lands in acceptedBy`() = runTest {
-        val call = client.call("default", randomUUID())
+    fun `a polled accept lands in acceptedBy and session`() = runTest {
+        val call = callWithSession()
 
         call.state.updateFromRingState(ringState(acceptedBy = mapOf("callee" to now)))
 
         assertThat(call.state.acceptedBy.value).containsExactly("callee")
+        assertThat(call.state.session.value?.acceptedBy).containsExactly("callee", now)
     }
 
     @Test
-    fun `a polled reject lands in rejectedBy`() = runTest {
-        val call = client.call("default", randomUUID())
+    fun `a polled reject lands in rejectedBy and session`() = runTest {
+        val call = callWithSession()
 
         call.state.updateFromRingState(ringState(rejectedBy = mapOf("callee" to now)))
 
         assertThat(call.state.rejectedBy.value).containsExactly("callee")
+        assertThat(call.state.session.value?.rejectedBy).containsExactly("callee", now)
+    }
+
+    @Test
+    fun `a polled miss merges into session missedBy`() = runTest {
+        val call = callWithSession()
+
+        call.state.updateFromRingState(ringState(missedBy = mapOf("callee" to now)))
+
+        assertThat(call.state.session.value?.missedBy).containsExactly("callee", now)
     }
 
     /**
@@ -80,28 +125,94 @@ class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false)
      */
     @Test
     fun `polling one map does not erase the other`() = runTest {
-        val call = client.call("default", randomUUID())
+        val call = callWithSession()
 
         call.state.updateFromRingState(ringState(rejectedBy = mapOf("first" to now)))
         call.state.updateFromRingState(ringState(acceptedBy = mapOf("second" to now)))
 
         assertThat(call.state.rejectedBy.value).containsExactly("first")
         assertThat(call.state.acceptedBy.value).containsExactly("second")
+        assertThat(call.state.session.value?.rejectedBy).containsExactly("first", now)
+        assertThat(call.state.session.value?.acceptedBy).containsExactly("second", now)
     }
 
     @Test
     fun `an empty read does not narrow what is already known`() = runTest {
-        val call = client.call("default", randomUUID())
+        val call = callWithSession()
 
         call.state.updateFromRingState(ringState(acceptedBy = mapOf("callee" to now)))
         call.state.updateFromRingState(ringState())
 
         assertThat(call.state.acceptedBy.value).containsExactly("callee")
+        assertThat(call.state.session.value?.acceptedBy).containsExactly("callee", now)
+    }
+
+    @Test
+    fun `polling preserves existing websocket timestamps when both sides know a user`() = runTest {
+        val wsTime = now.minusSeconds(10)
+        val pollTime = now
+        val call = callWithSession(
+            session(
+                acceptedBy = mapOf("u1" to wsTime),
+                rejectedBy = mapOf("u2" to wsTime),
+                missedBy = mapOf("u3" to wsTime),
+            ),
+        )
+
+        call.state.updateFromRingState(
+            ringState(
+                acceptedBy = mapOf("u1" to pollTime, "u4" to pollTime),
+                rejectedBy = mapOf("u2" to pollTime),
+                missedBy = mapOf("u3" to pollTime),
+            ),
+        )
+
+        val updated = call.state.session.value!!
+        assertThat(updated.acceptedBy).containsExactly("u1", wsTime, "u4", pollTime)
+        assertThat(updated.rejectedBy).containsExactly("u2", wsTime)
+        assertThat(updated.missedBy).containsExactly("u3", wsTime)
+    }
+
+    @Test
+    fun `a polled ring state is ignored when session is null`() = runTest {
+        val call = client.call("default", randomUUID())
+
+        call.state.updateFromRingState(
+            ringState(
+                acceptedBy = mapOf("callee" to now),
+                rejectedBy = mapOf("other" to now),
+                callEndedAt = now,
+            ),
+        )
+
+        assertThat(call.state.acceptedBy.value).isEmpty()
+        assertThat(call.state.rejectedBy.value).isEmpty()
+        assertThat(call.state.endedAt.value).isNull()
+    }
+
+    @Test
+    fun `a polled ring state for another session is ignored`() = runTest {
+        val call = callWithSession(session(id = "session-2"))
+
+        call.state.updateFromRingState(
+            ringState(
+                sessionId = "session-1",
+                acceptedBy = mapOf("callee" to now),
+                rejectedBy = mapOf("other" to now),
+                missedBy = mapOf("third" to now),
+                callEndedAt = now,
+            ),
+        )
+
+        assertThat(call.state.acceptedBy.value).isEmpty()
+        assertThat(call.state.rejectedBy.value).isEmpty()
+        assertThat(call.state.session.value?.missedBy).isEmpty()
+        assertThat(call.state.endedAt.value).isNull()
     }
 
     @Test
     fun `an ended session is recorded even when the same read carries an accept`() = runTest {
-        val call = client.call("default", randomUUID())
+        val call = callWithSession()
 
         call.state.updateFromRingState(
             ringState(acceptedBy = mapOf("callee" to now), sessionEndedAt = now),
@@ -109,26 +220,143 @@ class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false)
 
         // endedAt is what updateRingingState reads to refuse the join, so it must be set by the
         // same read that reports the accept, not by a later one.
-        assertThat(call.state.endedAt.value).isNotNull()
+        assertThat(call.state.endedAt.value).isEqualTo(now)
+        assertThat(call.state.session.value?.endedAt).isEqualTo(now)
     }
 
     @Test
     fun `a call end is recorded`() = runTest {
-        val call = client.call("default", randomUUID())
+        val call = callWithSession()
 
         call.state.updateFromRingState(ringState(callEndedAt = now))
 
-        assertThat(call.state.endedAt.value).isNotNull()
+        assertThat(call.state.endedAt.value).isEqualTo(now)
+        assertThat(call.state.session.value?.endedAt).isEqualTo(now)
     }
 
     @Test
     fun `an already known end is not overwritten by a later read`() = runTest {
-        val call = client.call("default", randomUUID())
+        val call = callWithSession()
         val earlier = now.minusSeconds(30)
 
         call.state.updateFromRingState(ringState(callEndedAt = earlier))
         call.state.updateFromRingState(ringState(callEndedAt = now))
 
         assertThat(call.state.endedAt.value).isEqualTo(earlier)
+        assertThat(call.state.session.value?.endedAt).isEqualTo(earlier)
     }
+
+    @Test
+    fun `full call response replaces acceptedBy and rejectedBy symmetrically`() = runTest {
+        val call = callWithSession(
+            session(
+                id = "session-1",
+                acceptedBy = mapOf("u1" to now),
+                rejectedBy = mapOf("u2" to now),
+            ),
+        )
+        assertThat(call.state.acceptedBy.value).containsExactly("u1")
+        assertThat(call.state.rejectedBy.value).containsExactly("u2")
+
+        // Server snapshot for a new ring attempt / reset replaces both maps symmetrically.
+        val refreshed = call.toResponse(client.user.toResponse()).copy(
+            createdAt = now,
+            session = session(
+                id = "session-2",
+                acceptedBy = emptyMap(),
+                rejectedBy = mapOf("u3" to now),
+            ),
+        )
+        call.state.updateFromResponse(refreshed)
+
+        assertThat(call.state.acceptedBy.value).isEmpty()
+        assertThat(call.state.rejectedBy.value).containsExactly("u3")
+
+        // A null session clears both maps symmetrically.
+        call.state.updateFromResponse(refreshed.copy(session = null))
+
+        assertThat(call.state.acceptedBy.value).isEmpty()
+        assertThat(call.state.rejectedBy.value).isEmpty()
+    }
+
+    @Test
+    fun `delayed CallCreatedEvent with null session does not clear hydrated session`() = runTest {
+        val hydrated = session(
+            id = "session-1",
+            acceptedBy = mapOf("u1" to now),
+            rejectedBy = mapOf("u2" to now),
+        )
+        val call = callWithSession(hydrated)
+        val userResponse = client.user.toResponse()
+
+        val delayedCreated = CallCreatedEvent(
+            call = call.toResponse(userResponse).copy(createdAt = now, session = null),
+            callCid = call.cid,
+            createdAt = now,
+            members = emptyList(),
+            type = "call.created",
+        )
+        call.state.handleEvent(delayedCreated)
+
+        assertThat(call.state.session.value).isEqualTo(hydrated)
+        assertThat(call.state.acceptedBy.value).containsExactly("u1")
+        assertThat(call.state.rejectedBy.value).containsExactly("u2")
+    }
+
+    @Test
+    fun `CallAcceptedEvent and CallRejectedEvent apply server session snapshot symmetrically`() =
+        runTest {
+            val call = callWithSession(
+                session(
+                    id = "session-1",
+                    acceptedBy = mapOf("stale-user" to now),
+                    rejectedBy = mapOf("stale-reject" to now),
+                ),
+            )
+            val callee = testData.users["tommaso"]!!.toResponse()
+
+            val acceptSession = session(
+                id = "session-1",
+                acceptedBy = mapOf(callee.id to now),
+                rejectedBy = emptyMap(),
+            )
+            call.state.handleEvent(
+                CallAcceptedEvent(
+                    call = call.toResponse(client.user.toResponse()).copy(
+                        createdAt = now,
+                        session = acceptSession,
+                    ),
+                    callCid = call.cid,
+                    createdAt = now,
+                    user = callee,
+                    type = "call.accepted",
+                ),
+            )
+
+            assertThat(call.state.session.value).isEqualTo(acceptSession)
+            assertThat(call.state.acceptedBy.value).containsExactly(callee.id)
+            assertThat(call.state.rejectedBy.value).isEmpty()
+
+            val rejectSession = session(
+                id = "session-1",
+                acceptedBy = emptyMap(),
+                rejectedBy = mapOf(callee.id to now),
+            )
+            call.state.handleEvent(
+                CallRejectedEvent(
+                    call = call.toResponse(client.user.toResponse()).copy(
+                        createdAt = now,
+                        session = rejectSession,
+                    ),
+                    callCid = call.cid,
+                    createdAt = now,
+                    user = callee,
+                    type = "call.rejected",
+                ),
+            )
+
+            assertThat(call.state.session.value).isEqualTo(rejectSession)
+            assertThat(call.state.acceptedBy.value).isEmpty()
+            assertThat(call.state.rejectedBy.value).containsExactly(callee.id)
+        }
 }
