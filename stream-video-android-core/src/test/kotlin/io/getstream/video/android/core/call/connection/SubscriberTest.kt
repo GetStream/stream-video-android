@@ -37,6 +37,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +56,7 @@ import org.webrtc.SessionDescription
 import org.webrtc.VideoTrack
 import stream.video.sfu.models.PeerType
 import stream.video.sfu.models.TrackType
+import stream.video.sfu.models.VideoDimension
 import stream.video.sfu.signal.ICERestartRequest
 import stream.video.sfu.signal.UpdateSubscriptionsResponse
 import org.webrtc.AudioTrack as RtcAudioTrack
@@ -242,6 +244,50 @@ class SubscriberTest {
     //endregion
 
     //region Video subscriptions
+
+    @Test
+    fun `setVideoSubscriptions with useDefaults honors recorded viewport dimensions and visibility`() =
+        testScope.runTest {
+            val withViewport = mockParticipant("user-1", "session-1", videoEnabled = true)
+            val hiddenViewport = mockParticipant("user-2", "session-2", videoEnabled = true)
+            val unrecorded = mockParticipant("user-3", "session-3", videoEnabled = true)
+            val participants = listOf(withViewport, hiddenViewport, unrecorded)
+
+            val customDimension = VideoDimension(width = 320, height = 480)
+            subscriber.setTrackDimension(
+                viewportId = "vp-1",
+                sessionId = "session-1",
+                trackType = TrackType.TRACK_TYPE_VIDEO,
+                visible = true,
+                dimensions = customDimension,
+            )
+            subscriber.setTrackDimension(
+                viewportId = "vp-2",
+                sessionId = "session-2",
+                trackType = TrackType.TRACK_TYPE_VIDEO,
+                visible = false,
+                dimensions = VideoDimension(width = 320, height = 480),
+            )
+
+            subscriber.setVideoSubscriptions(
+                trackOverridesHandler = mockTrackOverridesHandler,
+                participants = participants,
+                remoteParticipants = participants,
+                useDefaults = true,
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) {
+                mockSignalServer.updateSubscriptions(
+                    match { request ->
+                        val bySession = request.tracks.associateBy { it.session_id }
+                        bySession["session-1"]?.dimension == customDimension &&
+                            !bySession.containsKey("session-2") &&
+                            bySession["session-3"]?.dimension == Subscriber.defaultVideoDimension
+                    },
+                )
+            }
+        }
 
     //endregion
 
