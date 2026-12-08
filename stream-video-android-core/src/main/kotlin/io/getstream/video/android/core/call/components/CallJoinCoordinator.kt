@@ -366,7 +366,10 @@ internal class CallJoinCoordinator(
                         return result
                     }
                     if (attemptsStarted < JoinRetryPolicy.MAX_ATTEMPTS) {
-                        val retryDelayMs = JoinRetryPolicy.retryDelayMs(attemptsStarted)
+                        val retryDelayMs = JoinRetryPolicy.retryDelayMs(
+                            result.value,
+                            attemptsStarted,
+                        )
                         val elapsedMs = clockMs() - joinStartMs
                         if (!JoinRetryPolicy.hasTimeForAnotherAttempt(
                                 elapsedMs,
@@ -413,15 +416,16 @@ internal class CallJoinCoordinator(
     /**
      * The code follows the last failed attempt. A last attempt that timed out is
      * [AnalyticsCallAbortReason.REQUEST_TIMEOUT], including when earlier attempts received a
-     * response. A last attempt that received a response, such as a 503, stays
-     * [AnalyticsCallAbortReason.RETRY_EXHAUSTED].
+     * response. A last attempt that was rate-limited (HTTP 429) is reported as `"429"`. Other
+     * exhausted responses, such as 503, stay [AnalyticsCallAbortReason.RETRY_EXHAUSTED].
      */
-    private fun exhaustedFailureCode(error: Error?): String =
-        if (error != null && JoinRetryPolicy.isClientTimeout(error)) {
+    private fun exhaustedFailureCode(error: Error?): String = when {
+        error != null && JoinRetryPolicy.isClientTimeout(error) ->
             AnalyticsCallAbortReason.REQUEST_TIMEOUT.name
-        } else {
-            AnalyticsCallAbortReason.RETRY_EXHAUSTED.name
-        }
+        error != null && JoinRetryPolicy.isRateLimited(error) ->
+            JoinRetryPolicy.failureCode(error)
+        else -> AnalyticsCallAbortReason.RETRY_EXHAUSTED.name
+    }
 
     /**
      * Records a join that used up its attempts or its deadline. A leave that already started

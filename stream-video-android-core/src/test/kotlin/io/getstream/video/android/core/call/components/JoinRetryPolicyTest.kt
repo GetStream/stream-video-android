@@ -21,6 +21,9 @@ import io.getstream.result.Error
 import io.getstream.video.android.core.analytics.reporting.model.AnalyticsCallAbortReason
 import io.getstream.video.android.core.utils.peekErrorBody
 import kotlinx.coroutines.CancellationException
+import okhttp3.Headers
+import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 import retrofit2.HttpException
@@ -34,13 +37,22 @@ import java.security.cert.CertificateException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.random.Random
+import okhttp3.Response as OkHttpResponse
 
 class JoinRetryPolicyTest {
 
     private fun throwable(cause: Throwable) = Error.ThrowableError("Safe call failed", cause)
 
-    private fun http(code: Int, body: String = "{}") =
-        throwable(HttpException(Response.error<Any>(code, body.toResponseBody())))
+    private fun http(code: Int, body: String = "{}", headers: Headers = Headers.headersOf()): Error.ThrowableError {
+        val raw = OkHttpResponse.Builder()
+            .code(code)
+            .message("HTTP $code")
+            .protocol(Protocol.HTTP_1_1)
+            .request(Request.Builder().url("https://video.stream-io-api.com/join").build())
+            .headers(headers)
+            .build()
+        return throwable(HttpException(Response.error<Any>(body.toResponseBody(), raw)))
+    }
 
     private val unrecoverableBody =
         """{"code":17,"message":"call has ended","StatusCode":403,"unrecoverable":true}"""
@@ -192,6 +204,31 @@ class JoinRetryPolicyTest {
             assertDelayIn(JoinRetryPolicy.retryDelayMs(3, random), 2_000L, 4_500L)
         }
         assertThat(JoinRetryPolicy.retryDelayMs(10, random)).isEqualTo(5_000L)
+    }
+
+    @Test
+    fun `retry-after delay is read from 429 responses in seconds`() {
+        val withRetryAfter = http(429, headers = Headers.headersOf("retry-after", "5"))
+        val withZero = http(429, headers = Headers.headersOf("Retry-After", "0"))
+        val withHttpDate =
+            http(429, headers = Headers.headersOf("Retry-After", "Wed, 18 Nov 2026 12:00:00 GMT"))
+        val withNegative = http(429, headers = Headers.headersOf("Retry-After", "-3"))
+        val withoutHeader = http(429)
+        val non429 = http(503, headers = Headers.headersOf("Retry-After", "5"))
+
+        assertThat(JoinRetryPolicy.isRateLimited(withRetryAfter)).isTrue()
+        assertThat(JoinRetryPolicy.isRateLimited(non429)).isFalse()
+        assertThat(JoinRetryPolicy.retryAfterDelayMs(withRetryAfter)).isEqualTo(5_000L)
+        assertThat(JoinRetryPolicy.retryAfterDelayMs(withZero)).isEqualTo(0L)
+        assertThat(JoinRetryPolicy.retryAfterDelayMs(withHttpDate)).isNull()
+        assertThat(JoinRetryPolicy.retryAfterDelayMs(withNegative)).isNull()
+        assertThat(JoinRetryPolicy.retryAfterDelayMs(withoutHeader)).isNull()
+        assertThat(JoinRetryPolicy.retryAfterDelayMs(non429)).isNull()
+
+        val random = Random(seed = 42)
+        assertThat(JoinRetryPolicy.retryDelayMs(withRetryAfter, 1, random)).isEqualTo(5_000L)
+        assertDelayIn(JoinRetryPolicy.retryDelayMs(withoutHeader, 1, random), 250L, 500L)
+        assertDelayIn(JoinRetryPolicy.retryDelayMs(non429, 1, random), 250L, 500L)
     }
 
     private fun assertDelayIn(delayMs: Long, min: Long, maxExclusive: Long) {

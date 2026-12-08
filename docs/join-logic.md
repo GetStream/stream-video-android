@@ -89,7 +89,7 @@ The UI stays `InProgress` while retries run.
 |--------|----------------|
 | Timeout (`InterruptedIOException` / `SocketTimeoutException`, including wrapped) | Retry |
 | Other `IOException`, including DNS | Retry, and drop idle coordinator connections so the next attempt opens a new one |
-| HTTP 408, 429, 5xx | Retry. 429 is retried on purpose, matching the JS and iOS SDKs. |
+| HTTP 408, 429, 5xx | Retry. 429 is retried on purpose, matching the JS and iOS SDKs. If a 429 includes a numeric `Retry-After` (seconds) that fits in the 30 s budget, the loop waits that long; if `Retry-After` exceeds the remaining budget, the join gives up immediately. |
 | `TimeoutCancellationException` before the 30 s deadline | Retry. A nested `withTimeout` is not the join deadline. |
 | Other 4xx | Fail immediately |
 | Certificate / `SSLPeerUnverifiedException` | Fail immediately |
@@ -141,7 +141,8 @@ Reported on `ClientEvent.retry_failure_code`. The field is a free string. `Analy
 | Permanent HTTP response | the status, e.g. `403`, `503` | 0-based index of that attempt |
 | Permanent, no status (DNS, terminal SFU) | `SERVER_ERROR` | 0-based index of that attempt |
 | Attempts used up, last attempt timed out | `REQUEST_TIMEOUT` | number of attempts started (3) |
-| Attempts used up, last attempt got a response | `RETRY_EXHAUSTED` | number of attempts started (3) |
+| Attempts used up or `Retry-After` exceeded budget, last attempt was 429 | `429` | number of attempts started |
+| Attempts used up, last attempt got another response | `RETRY_EXHAUSTED` | number of attempts started (3) |
 | 30 s deadline cancelled the attempt in flight | `REQUEST_TIMEOUT` | number of attempts started |
 
 The exhausted code follows the last attempt only. A join that ends on a timeout is `REQUEST_TIMEOUT` even when an earlier attempt received a 503. A last attempt that received a 503 is `RETRY_EXHAUSTED`.

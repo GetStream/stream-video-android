@@ -52,6 +52,8 @@ internal object JoinRetryPolicy {
 
     private const val HTTP_REQUEST_TIMEOUT = 408
     private const val HTTP_TOO_MANY_REQUESTS = 429
+    private const val RETRY_AFTER_HEADER = "Retry-After"
+    private const val MILLIS_PER_SECOND = 1_000L
     private const val MIN_RETRY_DELAY_MS = 250L
     private const val FIRST_RETRY_MAX_DELAY_MS = 500L
     private const val RETRY_DELAY_STEP_MS = 2_000L
@@ -152,6 +154,42 @@ internal object JoinRetryPolicy {
         val chain = cause.causeChain()
         return chain.none { it is HttpException } && chain.any { it is IOException }
     }
+
+    /** True when the coordinator refused the join with HTTP 429. */
+    fun isRateLimited(error: Error): Boolean = httpStatus(error) == HTTP_TOO_MANY_REQUESTS
+
+    /**
+     * Parses a non-negative integer `Retry-After` header (in seconds) from a 429 response into
+     * milliseconds, matching the JS SDK's `buildRequestMetadata`. Returns null when the error is
+     * not a 429 or the header is missing or not a number of seconds.
+     */
+    fun retryAfterDelayMs(error: Error): Long? {
+        if (!isRateLimited(error)) return null
+        val cause = when (error) {
+            is Error.ThrowableError -> error.cause
+            is Error.NetworkError -> error.cause
+            else -> null
+        } ?: return null
+        val header = cause.causeChain()
+            .firstNotNullOfOrNull { it as? HttpException }
+            ?.response()
+            ?.headers()
+            ?.get(RETRY_AFTER_HEADER)
+            ?.trim()
+            ?: return null
+        val seconds = header.toLongOrNull()?.takeIf { it >= 0L } ?: return null
+        return seconds.coerceAtMost(Long.MAX_VALUE / MILLIS_PER_SECOND) * MILLIS_PER_SECOND
+    }
+
+    /**
+     * Delay before the next attempt for [error]. Uses `Retry-After` when a 429 provides one;
+     * otherwise falls back to [retryDelayMs] randomized backoff.
+     */
+    fun retryDelayMs(
+        error: Error,
+        failedAttempts: Int,
+        random: Random = Random.Default,
+    ): Long = retryAfterDelayMs(error) ?: retryDelayMs(failedAttempts, random)
 
     /**
      * Delay before the next attempt once [failedAttempts] attempts have failed, randomized to

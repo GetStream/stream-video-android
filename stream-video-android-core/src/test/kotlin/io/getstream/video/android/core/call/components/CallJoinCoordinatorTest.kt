@@ -71,6 +71,9 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import okhttp3.Headers
+import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Before
@@ -83,6 +86,7 @@ import retrofit2.Response
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
 import kotlin.test.assertFailsWith
+import okhttp3.Response as OkHttpResponse
 
 /**
  * Tests the join orchestration in [CallJoinCoordinator]: the [join] retry loop, join-and-ring,
@@ -865,12 +869,90 @@ class CallJoinCoordinatorTest {
         ),
     )
 
-    private fun httpFailure(code: Int, body: String = "{}") = Failure(
-        Error.ThrowableError(
-            "Safe call failed with HTTP $code",
-            HttpException(Response.error<Any>(code, body.toResponseBody())),
-        ),
-    )
+    private fun httpFailure(
+        code: Int,
+        body: String = "{}",
+        headers: Headers = Headers.headersOf(),
+    ): Failure {
+        val raw = OkHttpResponse.Builder()
+            .code(code)
+            .message("HTTP $code")
+            .protocol(Protocol.HTTP_1_1)
+            .request(Request.Builder().url("https://video.stream-io-api.com/join").build())
+            .headers(headers)
+            .build()
+        return Failure(
+            Error.ThrowableError(
+                "Safe call failed with HTTP $code",
+                HttpException(Response.error<Any>(body.toResponseBody(), raw)),
+            ),
+        )
+    }
+
+    @Test
+    fun `a 429 with retry-after inside the budget waits that long and retries`() =
+        runTest(testDispatcher) {
+            val attemptTimes = mutableListOf<Long>()
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                attemptTimes += currentTime
+                if (attemptTimes.size == 1) {
+                    httpFailure(429, headers = Headers.headersOf("Retry-After", "5"))
+                } else {
+                    Success(mockJoinResponse)
+                }
+            }
+
+            val result = coordinator(joinTimeoutMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS).join()
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Success::class.java)
+            assertThat(attemptTimes).hasSize(2)
+            assertThat(attemptTimes[1] - attemptTimes[0]).isEqualTo(5_000L)
+        }
+
+    @Test
+    fun `a 429 with retry-after exceeding the budget fails immediately and reports 429`() =
+        runTest(testDispatcher) {
+            stubJoinCall(httpFailure(429, headers = Headers.headersOf("Retry-After", "60")))
+            val joinAnalytics = stubJoinAnalytics()
+
+            val result = coordinator(joinTimeoutMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS).join()
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            coVerify(exactly = 1) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            verify(exactly = 1) {
+                joinAnalytics.onJoinRequestRetryExhausted(1, "429", any())
+            }
+            assertThat(currentTime).isEqualTo(0L)
+        }
+
+    @Test
+    fun `repeated 429 responses without retry-after exhaust attempts and report 429`() =
+        runTest(testDispatcher) {
+            stubJoinCall(httpFailure(429))
+            val joinAnalytics = stubJoinAnalytics()
+
+            val result = coordinator(joinTimeoutMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS).join()
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            verify(exactly = 1) {
+                joinAnalytics.onJoinRequestRetryExhausted(
+                    JoinRetryPolicy.MAX_ATTEMPTS,
+                    "429",
+                    any(),
+                )
+            }
+        }
 
     @Test
     fun `concurrent joins issue a single coordinator join and share one session`() = runTest(
