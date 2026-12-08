@@ -33,8 +33,8 @@ import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Scaffold
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +51,7 @@ import io.getstream.video.android.compose.ui.components.call.controls.actions.Le
 import io.getstream.video.android.compose.ui.components.call.controls.actions.ToggleCameraAction
 import io.getstream.video.android.compose.ui.components.call.controls.actions.ToggleMicrophoneAction
 import io.getstream.video.android.compose.ui.components.video.VideoRenderer
+import io.getstream.video.android.compose.ui.components.video.config.videoRenderConfig
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.StreamVideo
@@ -70,13 +71,16 @@ fun LiveHost(
         DefaultCallConfigurations.getLivestreamCallServiceConfig(),
     )
 
-    // Step 2 - join a call, which type is `default` and id is `123`.
-    val call = client.call("livestream", callId)
+    // Step 2 - request permissions and join a call, which type is `livestream`.
+    val call = remember(callId) { client.call("livestream", callId) }
 
     LaunchCallPermissions(call = call) {
-        val result = call.join(create = true)
-        result.onError {
-            Toast.makeText(context, "uh oh $it", Toast.LENGTH_SHORT).show()
+        call.join(create = true).onError {
+            Toast.makeText(
+                context,
+                "Couldn't join the livestream: ${it.message}",
+                Toast.LENGTH_LONG,
+            ).show()
         }
     }
     LiveHostContent(navController, call)
@@ -87,14 +91,13 @@ private fun LiveHostContent(
     navController: NavController,
     call: Call,
 ) {
-    LaunchCallPermissions(call = call)
-
-    val connection by call.state.connection.collectAsState()
-    val totalParticipants by call.state.totalParticipants.collectAsState()
-    val backstage by call.state.backstage.collectAsState()
-    val localParticipant by call.state.localParticipant.collectAsState()
-    val video = localParticipant?.video?.collectAsState()?.value
-    val duration by call.state.duration.collectAsState()
+    val context = LocalContext.current
+    val connection by call.state.connection.collectAsStateWithLifecycle()
+    val totalParticipants by call.state.totalParticipants.collectAsStateWithLifecycle()
+    val backstage by call.state.backstage.collectAsStateWithLifecycle()
+    val localParticipant by call.state.localParticipant.collectAsStateWithLifecycle()
+    val video = localParticipant?.video?.collectAsStateWithLifecycle()?.value
+    val duration by call.state.duration.collectAsStateWithLifecycle()
     val isMicrophoneEnabled by call.microphone.isEnabled.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -103,7 +106,7 @@ private fun LiveHostContent(
             .fillMaxSize()
             .background(VideoTheme.colors.baseSheetPrimary)
             .padding(6.dp),
-        contentColor = VideoTheme.colors.baseSheetPrimary,
+        contentColor = VideoTheme.colors.basePrimary,
         backgroundColor = VideoTheme.colors.baseSheetPrimary,
         topBar = {
             if (connection == RealtimeConnection.Connected) {
@@ -145,17 +148,33 @@ private fun LiveHostContent(
             }
         },
         bottomBar = {
-            val isCameraEnabled by call.camera.isEnabled.collectAsState()
+            val isCameraEnabled by call.camera.isEnabled.collectAsStateWithLifecycle()
 
             Row {
                 Button(
                     colors = ButtonDefaults.buttonColors(
-                        contentColor = VideoTheme.colors.brandPrimary,
+                        contentColor = Color.White,
                         backgroundColor = VideoTheme.colors.brandPrimary,
                     ),
                     onClick = {
                         scope.launch {
-                            if (backstage) call.goLive() else call.stopLive()
+                            if (backstage) {
+                                call.goLive().onError {
+                                    Toast.makeText(
+                                        context,
+                                        "Couldn't start the broadcast: ${it.message}",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            } else {
+                                call.stopLive().onError {
+                                    Toast.makeText(
+                                        context,
+                                        "Couldn't stop the broadcast: ${it.message}",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            }
                         }
                     },
                 ) {
@@ -199,8 +218,10 @@ private fun LiveHostContent(
                 .clip(RoundedCornerShape(6.dp)),
             call = call,
             video = video,
-            videoFallbackContent = {
-                Text(text = "Video rendering failed")
+            videoRendererConfig = videoRenderConfig {
+                fallbackContent = {
+                    Text(text = "Video rendering failed")
+                }
             },
         )
     }
