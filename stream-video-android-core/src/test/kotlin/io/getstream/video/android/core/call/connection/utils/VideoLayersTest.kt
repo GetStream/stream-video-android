@@ -402,6 +402,33 @@ class VideoLayersTest {
     }
 
     @Test
+    fun `shouldApplyCaptureFrameRate applies the first measurement`() {
+        assertTrue(shouldApplyCaptureFrameRate(applied = null, measured = 8))
+        assertTrue(shouldApplyCaptureFrameRate(applied = null, measured = 30))
+    }
+
+    @Test
+    fun `shouldApplyCaptureFrameRate ignores a one fps flap`() {
+        assertFalse(shouldApplyCaptureFrameRate(applied = 8, measured = 9))
+        assertFalse(shouldApplyCaptureFrameRate(applied = 9, measured = 8))
+        assertFalse(shouldApplyCaptureFrameRate(applied = 8, measured = 8))
+    }
+
+    @Test
+    fun `shouldApplyCaptureFrameRate applies once the rate moves by the hysteresis band`() {
+        assertTrue(shouldApplyCaptureFrameRate(applied = 8, measured = 10))
+        assertTrue(shouldApplyCaptureFrameRate(applied = 10, measured = 8))
+        assertTrue(shouldApplyCaptureFrameRate(applied = 30, measured = 15))
+        assertTrue(shouldApplyCaptureFrameRate(applied = 15, measured = 30))
+    }
+
+    @Test
+    fun `shouldApplyCaptureFrameRate always applies a clear and ignores clearing nothing`() {
+        assertTrue(shouldApplyCaptureFrameRate(applied = 15, measured = null))
+        assertFalse(shouldApplyCaptureFrameRate(applied = null, measured = null))
+    }
+
+    @Test
     fun `computeTransceiverEncodings caps every simulcast layer to a 15 fps capture format`() {
         val format = CameraEnumerationAndroid.CaptureFormat(1280, 720, 15_000, 15_000)
 

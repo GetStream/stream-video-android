@@ -30,6 +30,7 @@ import io.getstream.video.android.core.call.connection.utils.findOptimalVideoLay
 import io.getstream.video.android.core.call.connection.utils.isAudioTrackType
 import io.getstream.video.android.core.call.connection.utils.isSvcCodec
 import io.getstream.video.android.core.call.connection.utils.resolveEncodingMaxFramerate
+import io.getstream.video.android.core.call.connection.utils.shouldApplyCaptureFrameRate
 import io.getstream.video.android.core.call.connection.utils.stringify
 import io.getstream.video.android.core.call.connection.utils.toRtcDegradationPreference
 import io.getstream.video.android.core.call.connection.utils.toVideoDimension
@@ -115,11 +116,15 @@ internal class Publisher(
     )
 
     /**
-     * The frame rate the camera is actually delivering, or null when unknown. Encodings are capped
-     * to it so WebRTC's CPU overuse detector budgets encode time against the real frame interval.
+     * The camera frame rate the encodings are currently capped to, or null when unknown. Encodings
+     * are capped to it so WebRTC's CPU overuse detector budgets encode time against the real frame
+     * interval. This is the last rate that passed [shouldApplyCaptureFrameRate], not the raw
+     * measurement, so a meter that flaps between neighbouring values does not churn the senders.
      */
     @Volatile
     private var captureFrameRate: Int? = null
+
+    private val captureFrameRateLock = Any()
 
     /** The latest positive `max_framerate` the SFU asked for per encoding; the cap never exceeds it. */
     private val sfuMaxFramerates = ConcurrentHashMap<EncodingKey, Int>()
@@ -563,11 +568,22 @@ internal class Publisher(
      * load, and steps the resolution down on phones that are coping. The change is applied to the
      * live senders without renegotiation, and lifted again when the camera speeds back up.
      *
+     * A new rate is only taken over when it moves at least
+     * [io.getstream.video.android.core.call.connection.utils.CAPTURE_FRAME_RATE_HYSTERESIS_FPS] away
+     * from the one already applied, so measurement jitter (8 / 9 fps) does not call
+     * `RtpSender.setParameters` on every window. A real drop or recovery always clears that bar.
+     *
      * @param fps The measured camera rate in whole fps, or null when it is not known (the encodings
-     * then return to the rate negotiated with the SFU).
+     * then return to the rate negotiated with the SFU, and the next measurement applies afresh).
      */
     internal fun updateCaptureFrameRate(fps: Int?) {
-        captureFrameRate = fps?.takeIf { it > 0 }
+        val measured = fps?.takeIf { it > 0 }
+        synchronized(captureFrameRateLock) {
+            if (!shouldApplyCaptureFrameRate(applied = captureFrameRate, measured = measured)) {
+                return
+            }
+            captureFrameRate = measured
+        }
         for ((publishOption, transceiver) in transceiverCache.items()) {
             applyCaptureFrameRate(publishOption, transceiver.sender)
         }

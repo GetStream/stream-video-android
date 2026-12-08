@@ -26,6 +26,7 @@ import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.VideoDimension
 import stream.video.sfu.models.VideoLayer
 import stream.video.sfu.models.VideoQuality
+import kotlin.math.abs
 import kotlin.math.max
 
 private val logger by StreamLog.taggedLogger("VideoLayers")
@@ -211,6 +212,30 @@ internal fun resolveEncodingMaxFramerate(ceiling: Int, captureFps: Int?): Int {
     if (captureFps == null || captureFps <= 0) return ceiling
     val limit = if (ceiling > 0) ceiling else DEFAULT_ENCODING_MAX_FRAMERATE
     return if (captureFps >= limit * CAPTURE_RATE_TOLERANCE) ceiling else captureFps
+}
+
+/**
+ * How far, in fps, a new camera rate must be from the one already applied before the encodings are
+ * touched again.
+ *
+ * The meter rounds every 5 s window to whole fps, so a camera sitting at 8.5 fps flips between 8
+ * and 9 forever. A fixed dead band costs one comparison, keeps no extra timers or per-window
+ * history, and cannot delay a real change: a drop such as 30 to 15, or the recovery back, is far
+ * wider than the band and lands in the very next window.
+ */
+internal const val CAPTURE_FRAME_RATE_HYSTERESIS_FPS = 2
+
+/**
+ * Whether a [measured] camera rate should replace the [applied] one.
+ *
+ * Always true for the first measurement ([applied] is null) and when the rate is cleared
+ * ([measured] is null), so a camera restart starts from scratch. Otherwise the rate must differ by
+ * at least [CAPTURE_FRAME_RATE_HYSTERESIS_FPS]. Comparing against the applied rate, not the last
+ * measurement, means slow drift still accumulates until it crosses the band.
+ */
+internal fun shouldApplyCaptureFrameRate(applied: Int?, measured: Int?): Boolean {
+    if (applied == null || measured == null) return applied != measured
+    return abs(measured - applied) >= CAPTURE_FRAME_RATE_HYSTERESIS_FPS
 }
 
 internal fun computeTransceiverEncodings(

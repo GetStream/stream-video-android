@@ -16,6 +16,7 @@
 
 package io.getstream.video.android.core.call.video
 
+import io.getstream.video.android.core.call.connection.utils.shouldApplyCaptureFrameRate
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -118,5 +119,76 @@ class CaptureFrameRateMeterTest {
         }
 
         assertEquals(listOf<Int?>(15), reported)
+    }
+
+    private var windowStartNanos = -1L
+
+    /**
+     * Feeds frames every [intervalMillis] until the meter completes one more window, mirroring the
+     * meter's own window bookkeeping so every call yields exactly one measurement.
+     */
+    private fun CaptureFrameRateMeter.captureOneWindow(intervalMillis: Long) {
+        while (true) {
+            val frameTime = nowNanos
+            onFrameCaptured(frame)
+            nowNanos += intervalMillis * 1_000_000L
+            if (windowStartNanos < 0) {
+                windowStartNanos = frameTime
+            } else if (frameTime - windowStartNanos >= 5_000L * 1_000_000L) {
+                windowStartNanos = frameTime
+                return
+            }
+        }
+    }
+
+    @Test
+    fun `a camera sitting between two whole rates flaps in the meter but not in the applied rate`() {
+        var applied: Int? = null
+        var appliedChanges = 0
+        val gated = CaptureFrameRateMeter(
+            delegate = delegate,
+            onFrameRate = { measured ->
+                reported.add(measured)
+                if (shouldApplyCaptureFrameRate(applied, measured)) {
+                    applied = measured
+                    appliedChanges++
+                }
+            },
+            windowMillis = 5_000L,
+            nanoTime = { nowNanos },
+        )
+
+        // Windows alternate between ~8 fps (125 ms) and ~9 fps (111 ms) frames.
+        repeat(4) {
+            gated.captureOneWindow(intervalMillis = 125)
+            gated.captureOneWindow(intervalMillis = 111)
+        }
+
+        assertEquals(8, reported.size)
+        assertEquals(setOf(8, 9), reported.filterNotNull().toSet())
+        assertEquals(1, appliedChanges)
+    }
+
+    @Test
+    fun `a 30 to 15 fps drop is applied within two windows`() {
+        var applied: Int? = null
+        val gated = CaptureFrameRateMeter(
+            delegate = delegate,
+            onFrameRate = { measured ->
+                reported.add(measured)
+                if (shouldApplyCaptureFrameRate(applied, measured)) applied = measured
+            },
+            windowMillis = 5_000L,
+            nanoTime = { nowNanos },
+        )
+
+        gated.captureOneWindow(intervalMillis = 33)
+        assertEquals(30, applied)
+
+        // The window that completes after the camera slows down is already (mostly) 15 fps, and
+        // the following one is fully so; either way the cap is down after two windows (~10 s).
+        gated.captureOneWindow(intervalMillis = 67)
+        gated.captureOneWindow(intervalMillis = 67)
+        assertEquals(15, applied)
     }
 }
