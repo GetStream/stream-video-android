@@ -42,8 +42,7 @@ internal object JoinRetryPolicy {
 
     /**
      * Time allowed for one join, including its retries. The attempt in flight is cancelled when
-     * this elapses. Same duration as the iOS join deadline, and like that one it is not
-     * configurable.
+     * this elapses. Not configurable.
      */
     const val MAX_JOIN_DURATION_MS = 30_000L
 
@@ -91,12 +90,11 @@ internal object JoinRetryPolicy {
 
     /**
      * True when the next attempt can start after [delayMs], [elapsedMs] into a join whose
-     * deadline is [budgetMs]. A non-positive budget is no deadline. The attempt itself runs
-     * until that deadline and is cancelled then, so it does not have to fit a full request
-     * timeout.
+     * deadline is [budgetMs]. The attempt itself runs until that deadline and is cancelled then,
+     * so it does not have to fit a full request timeout.
      */
     fun hasTimeForAnotherAttempt(elapsedMs: Long, delayMs: Long, budgetMs: Long): Boolean =
-        budgetMs <= 0L || elapsedMs + delayMs < budgetMs
+        delayMs < budgetMs - elapsedMs
 
     /**
      * True when [error] came from the transport rather than from a server response. The

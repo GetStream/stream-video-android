@@ -122,4 +122,5 @@ enum class BackendCause(
     CALL_ENDED_SFU_EVENT("CallEndedSfuEvent"),
     CALL_SESSION_ENDED_EVENT("CallSessionEndedEvent"),
     RING_FAILED("Ring failed"),
+    JOIN_UNRECOVERABLE("Join refused as unrecoverable"),
 }

@@ -51,8 +51,10 @@ import io.getstream.video.android.core.utils.StreamRefCountedSingleFlightProcess
 import io.getstream.video.android.core.utils.safeCall
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -97,8 +99,6 @@ internal class CallJoinCoordinator(
         { _, _ -> null },
     // Monotonic milliseconds, for the join time budget.
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
-    // JoinRetryPolicy.MAX_JOIN_DURATION_MS in production. Tests that hold a join open pass 0.
-    private val joinTimeoutMs: Long = JoinRetryPolicy.MAX_JOIN_DURATION_MS,
 ) {
     private companion object {
         const val JOIN_FLIGHT_KEY = "join"
@@ -301,7 +301,7 @@ internal class CallJoinCoordinator(
         // leave every retry - and therefore the attempt that actually succeeds - unattributed.
         // Retries are the flaky-network case, which is exactly the population this measures.
         val joinSource = consumeJoinSource()
-        val budgetMs = joinTimeoutMs
+        val budgetMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS
         val joinStartMs = clockMs()
         var attemptsStarted = 0
 
@@ -387,7 +387,7 @@ internal class CallJoinCoordinator(
         }
 
         return try {
-            if (budgetMs > 0L) withTimeout(budgetMs) { runAttempts() } else runAttempts()
+            withTimeout(budgetMs) { runAttempts() }
         } catch (e: TimeoutCancellationException) {
             // The deadline cancelled the attempt in flight. joinInternal already discarded a
             // session it had installed; this records the failure.
@@ -584,8 +584,11 @@ internal class CallJoinCoordinator(
                 logger.w {
                     "[joinInternal] Join cancelled after session install — discarding session"
                 }
+                reconnector.cancelActiveReconnect()
                 discardFailedSession(localSession)
-                if (state._connection.value is RealtimeConnection.Joined) {
+                if (state._connection.value is RealtimeConnection.Joined ||
+                    state._connection.value is RealtimeConnection.Reconnecting
+                ) {
                     state._connection.value = RealtimeConnection.Disconnected
                 }
             }
@@ -788,6 +791,7 @@ internal class CallJoinCoordinator(
         when (sfuConnectionResult) {
             is SfuConnectionResult.Success -> Unit
             is SfuConnectionResult.Failure -> {
+                var rejoinJob: Job? = null
                 when (sfuConnectionResult.cause) {
                     SfuConnectFailureCause.SocketStateObservationTimeout -> {
                         // REJOIN (not FAST) on purpose: a connect timeout means the initial
@@ -799,7 +803,7 @@ internal class CallJoinCoordinator(
                         logger.w {
                             "[_join] SFU socket state observation timed out with no recovery started — triggering REJOIN"
                         }
-                        scope.launch {
+                        rejoinJob = scope.launch {
                             reconnector.reconnect(
                                 WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
                                 "join-recoverable-connect-failure",
@@ -827,7 +831,16 @@ internal class CallJoinCoordinator(
 
                 // A terminal failure already returned above, so only recoverable causes
                 // reach this point and the recovery outcome is the only condition left.
-                if (!didReconnectSucceed()) {
+                val recovered = try {
+                    didReconnectSucceed()
+                } catch (ce: CancellationException) {
+                    withContext(NonCancellable) {
+                        rejoinJob?.cancelAndJoin()
+                        reconnector.cancelActiveReconnect()
+                    }
+                    throw ce
+                }
+                if (!recovered) {
                     logger.e { "[_join] Could not recover. Error : $sfuConnectionResult" }
                     sendJoinErrorAnalytics(sfuConnectionResult)
                     discardFailedSession(localSession)

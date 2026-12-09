@@ -68,6 +68,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
@@ -217,7 +218,6 @@ class CallJoinCoordinatorTest {
             HlsPlayer,
             JoinCallResponse,
         ) -> HlsStatsReporter? = { _, _ -> null },
-        joinTimeoutMs: Long = 0L,
     ) = CallJoinCoordinator(
         clientImpl = clientImpl,
         state = state,
@@ -238,7 +238,6 @@ class CallJoinCoordinatorTest {
         hlsPlayerFactory = { createHlsPlayer },
         createHlsStatsReporter = createHlsStatsReporter,
         clockMs = { testDispatcher.scheduler.currentTime },
-        joinTimeoutMs = joinTimeoutMs,
     )
 
     /** Replaces the mocked session manager and lifecycle with real ones sharing the test scope. */
@@ -692,7 +691,7 @@ class CallJoinCoordinatorTest {
         }
         val joinAnalytics = stubJoinAnalytics()
 
-        val result = coordinator(joinTimeoutMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS).join()
+        val result = coordinator().join()
         advanceUntilIdle()
 
         assertThat(result).isInstanceOf(Failure::class.java)
@@ -712,10 +711,44 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `join deadline cancels recovery rejoin so it cannot install a session after failure`() =
+        runTest(testDispatcher) {
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Failure(
+                Exception("sfu timeout"),
+                cause = SfuConnectFailureCause.SocketStateObservationTimeout,
+            )
+            var rejoinCancelled = false
+            var rejoinInstalledAfterDeadline = false
+            val replacementSession = mockk<RtcSession>(relaxed = true)
+            coEvery { reconnector.reconnect(any(), any()) } coAnswers {
+                try {
+                    delay(JoinRetryPolicy.MAX_JOIN_DURATION_MS + 10_000L)
+                    rejoinInstalledAfterDeadline = true
+                    sessionManager.setActiveSession(replacementSession)
+                    connectionFlow.value = RealtimeConnection.Connected
+                } catch (ce: CancellationException) {
+                    rejoinCancelled = true
+                    throw ce
+                }
+            }
+
+            val result = coordinator().join()
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            assertThat(rejoinCancelled).isTrue()
+            assertThat(rejoinInstalledAfterDeadline).isFalse()
+            assertThat(sessionFlow.value).isNull()
+            assertThat(connectionFlow.value).isInstanceOf(RealtimeConnection.Failed::class.java)
+            coVerify(atLeast = 1) { reconnector.cancelActiveReconnect() }
+        }
+
+    @Test
     fun `fast failures get every attempt inside the time budget`() = runTest(testDispatcher) {
         stubJoinCall(httpFailure(503))
 
-        coordinator(joinTimeoutMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS).join()
+        coordinator().join()
         advanceUntilIdle()
 
         coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
@@ -807,7 +840,7 @@ class CallJoinCoordinatorTest {
         val joins = (1..5).map {
             async { coordinator.join() }
         }
-        advanceUntilIdle()
+        runCurrent()
         connectGate.complete(Unit)
         val results = joins.awaitAll()
         advanceUntilIdle()
@@ -839,9 +872,9 @@ class CallJoinCoordinatorTest {
         // The interceptor-carrying caller goes first, then a bare join() like the auto-join in
         // CallState — which used to overwrite the interceptor with null.
         val first = async { coordinator.join(callJoinInterceptor = interceptor) }
-        advanceUntilIdle()
+        runCurrent()
         val second = async { coordinator.join() }
-        advanceUntilIdle()
+        runCurrent()
         connectGate.complete(Unit)
         val results = listOf(first, second).awaitAll()
         advanceUntilIdle()
@@ -870,13 +903,13 @@ class CallJoinCoordinatorTest {
         val secondInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
 
         val first = async { coordinator.join(callJoinInterceptor = firstInterceptor) }
-        advanceUntilIdle()
+        runCurrent()
         first.cancel()
-        advanceUntilIdle()
+        runCurrent()
         assertFailsWith<CancellationException> { first.await() }
 
         val second = async { coordinator.join(callJoinInterceptor = secondInterceptor) }
-        advanceUntilIdle()
+        runCurrent()
         verify { state.callJoinInterceptor = secondInterceptor }
 
         connectGate.complete(Unit)
@@ -898,9 +931,9 @@ class CallJoinCoordinatorTest {
         val secondInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
 
         val first = async { coordinator.join(callJoinInterceptor = firstInterceptor) }
-        advanceUntilIdle()
+        runCurrent()
         val second = async { coordinator.join(callJoinInterceptor = secondInterceptor) }
-        advanceUntilIdle()
+        runCurrent()
 
         verify { state.callJoinInterceptor = firstInterceptor }
 
@@ -922,7 +955,7 @@ class CallJoinCoordinatorTest {
         val coordinator = coordinator()
 
         val join = async { coordinator.join(callJoinInterceptor = interceptor) }
-        advanceUntilIdle()
+        runCurrent()
 
         verify(exactly = 1) { state.callJoinInterceptor = interceptor }
         coVerify(exactly = 0) {
@@ -969,12 +1002,12 @@ class CallJoinCoordinatorTest {
 
         // Two different caller jobs (e.g. Activity A and Activity B / CallState auto-join).
         val first = async { coordinator.join() }
-        advanceUntilIdle()
+        runCurrent()
         val second = async { coordinator.join() }
-        advanceUntilIdle()
+        runCurrent()
 
         first.cancel()
-        advanceUntilIdle()
+        runCurrent()
         assertFailsWith<CancellationException> { first.await() }
 
         // Shared call-scoped join must still be alive for the second waiter.
@@ -1002,13 +1035,13 @@ class CallJoinCoordinatorTest {
         val coordinator = coordinator()
 
         val first = async { coordinator.join() }
-        advanceUntilIdle()
+        runCurrent()
         val second = async { coordinator.join() }
-        advanceUntilIdle()
+        runCurrent()
 
         first.cancel()
         second.cancel()
-        advanceUntilIdle()
+        runCurrent()
         assertFailsWith<CancellationException> { first.await() }
         assertFailsWith<CancellationException> { second.await() }
 
@@ -1044,9 +1077,9 @@ class CallJoinCoordinatorTest {
         val coordinator = coordinator()
 
         val join = async { coordinator.join() }
-        advanceUntilIdle()
+        runCurrent()
         join.cancel()
-        advanceUntilIdle()
+        runCurrent()
         assertFailsWith<CancellationException> { join.await() }
 
         joinRequestGate.complete(Unit)
@@ -1069,12 +1102,12 @@ class CallJoinCoordinatorTest {
         val coordinator = coordinator()
 
         val join = async { coordinator.join() }
-        advanceUntilIdle()
+        runCurrent()
         assertThat(sessionFlow.value).isSameInstanceAs(mockSession)
         assertThat(connectionFlow.value).isInstanceOf(RealtimeConnection.Joined::class.java)
 
         join.cancel()
-        advanceUntilIdle()
+        runCurrent()
         assertFailsWith<CancellationException> { join.await() }
 
         connectGate.complete(Unit)
@@ -1768,7 +1801,7 @@ class CallJoinCoordinatorTest {
         every { clientImpl.guestUserJob } returns testScope.async { guestGate.await() }
 
         val join = async { coordinator().join(enableHlsPlayback = true) }
-        advanceUntilIdle()
+        runCurrent()
         lifecycle.leave("user")
         guestGate.complete(Unit)
         advanceUntilIdle()
