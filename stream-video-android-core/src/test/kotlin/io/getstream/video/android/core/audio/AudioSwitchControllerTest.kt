@@ -214,4 +214,23 @@ class AudioSwitchControllerTest {
         // Once from the explicit request, and not again for the session that followed it.
         verify(exactly = 1) { audioManager.mode = AudioManager.MODE_NORMAL }
     }
+
+    @Test
+    fun `stop without releasing active routing still stops AudioSwitch when not activated`() {
+        controller.start()
+
+        controller.stop(releaseActiveAudioRouting = false)
+
+        verify(exactly = 1) { audioSwitch.stop() }
+    }
+
+    @Test
+    fun `stop without releasing active routing skips AudioSwitch stop when already activated`() {
+        controller.start()
+        controller.selectDevice(mockk<AudioDevice>())
+
+        controller.stop(releaseActiveAudioRouting = false)
+
+        verify(exactly = 0) { audioSwitch.stop() }
+    }
 }
