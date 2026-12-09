@@ -37,6 +37,8 @@ class CallPage {
         val connectionQualityIndicator = By.res("Stream_ParticipantNetworkQualityIndicator")
         val callInfoView = By.res("Stream_CallInfoView") // duration, recording, reconnecting
         val recordingIcon = By.res("Stream_RecordingIcon")
+        val screenShareEnabledToggle = By.res("Stream_ScreenShareToggle_Enabled_true")
+        val screenShareDisabledToggle = By.res("Stream_ScreenShareToggle_Enabled_false")
         val videoView = By.res("Stream_VideoView")
         val videoViewWithMediaTrack = By.res("Stream_VideoViewWithMediaTrack")
         val raisedHand = By.res("TODO") // https://linear.app/stream/issue/AND-562
@@ -58,6 +60,16 @@ class CallPage {
             val dynamic = By.text("Dynamic")
             val spotlight = By.text("Spotlight")
             val grid = By.text("Grid")
+        }
+    }
+
+    class ScreenShareConsent {
+        companion object {
+            val shareEntireScreen = By.text("Share entire screen")
+            val shareOneApp = By.text("Share one app")
+            val shareScreen = By.text("Share screen")
+            val startNow = By.text("Start now")
+            val next = By.text("Next")
         }
     }
 
