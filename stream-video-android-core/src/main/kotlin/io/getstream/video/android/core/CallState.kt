@@ -1437,6 +1437,20 @@ public class CallState(
         }
     }
 
+    /**
+     * A ring that already timed out must stay [RingingState.TimeoutNoAnswer] when a later
+     * event, such as the call ending, recomputes this state without a reject reason.
+     */
+    private fun timeoutOrRejected(rejectReason: RejectReason?): RingingState {
+        return if (rejectReason?.alias == REJECT_REASON_TIMEOUT ||
+            _ringingState.value == RingingState.TimeoutNoAnswer
+        ) {
+            RingingState.TimeoutNoAnswer
+        } else {
+            RingingState.RejectedByAll
+        }
+    }
+
     internal fun updateRingingState(rejectReason: RejectReason? = null) {
         when (ringingState.value) {
             RingingState.TimeoutNoAnswer, RingingState.RejectedByAll -> {
@@ -1484,7 +1498,9 @@ public class CallState(
             RingingState.Active
         } else if (hasRingingCall && isCallEnded) {
             cancelTimeout()
-            RingingState.RejectedByAll
+            // A timeout reject leaves the call, and the ended event arrives with no reason.
+            // Keep TimeoutNoAnswer so that follow-up does not look like everyone declined.
+            timeoutOrRejected(rejectReason)
         } else if (isRejectedByMe) {
             call.leave(
                 CallLeaveReason.UserAction(
@@ -1493,18 +1509,15 @@ public class CallState(
                 ),
             ) // User rejected the call
             cancelTimeout()
-            RingingState.RejectedByAll
+            // The local auto-drop rejects as this user with reason "timeout". That used to
+            // take this branch and report RejectedByAll before the timeout reason was read.
+            timeoutOrRejected(rejectReason)
         } else if ((rejectedBy.isNotEmpty() && rejectedBy.size >= outgoingMembersCount) ||
             (rejectedBy.contains(createdBy?.id) && hasRingingCall)
         ) {
             call.leave(CallLeaveReason.SdkDriven(cause = SdkCause.REJECTED_BY_ALL))
             cancelTimeout()
-
-            if (rejectReason?.alias == REJECT_REASON_TIMEOUT) {
-                RingingState.TimeoutNoAnswer
-            } else {
-                RingingState.RejectedByAll
-            }
+            timeoutOrRejected(rejectReason)
         } else if (hasRingingCall && createdBy?.id != client.userId) {
             // Member list is not empty, it's not rejected - it's an incoming call
             // If it's already accepted by me then we are in an Active call

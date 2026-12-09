@@ -1,0 +1,152 @@
+/*
+ * Copyright (c) 2014-2026 Stream.io Inc. All rights reserved.
+ *
+ * Licensed under the Stream License;
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://github.com/GetStream/stream-video-android/blob/main/LICENSE
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.getstream.video.android.core
+
+import io.getstream.android.video.generated.models.CallEndedEvent
+import io.getstream.android.video.generated.models.CallRejectedEvent
+import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.video.android.core.base.TestBase
+import io.getstream.video.android.core.base.toResponse
+import io.getstream.video.android.core.utils.toResponse
+import io.getstream.video.android.model.User
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * A ring that times out rejects as the local user with reason "timeout". That reject used to be
+ * classified as [RingingState.RejectedByAll] because the self-reject branch ran before the timeout
+ * reason was read, and the following call-ended event kept that classification.
+ */
+@RunWith(RobolectricTestRunner::class)
+internal class RingingStateTimeoutTest : TestBase() {
+
+    private val uncaughtExceptions = CopyOnWriteArrayList<Throwable>()
+    private val scope = CoroutineScope(
+        SupervisorJob() +
+            dispatcherRule.testDispatcher +
+            CoroutineExceptionHandler { _, e -> uncaughtExceptions += e },
+    )
+
+    private val caller = User(id = "caller", createdAt = nowUtc, updatedAt = nowUtc)
+    private val callee = User(id = "callee", createdAt = nowUtc, updatedAt = nowUtc)
+
+    private val activeCall = MutableStateFlow<Call?>(null)
+    private val ringingCall = MutableStateFlow<Call?>(null)
+
+    private val clientState = mockk<ClientState>(relaxed = true) {
+        every { activeCall } returns this@RingingStateTimeoutTest.activeCall
+        every { ringingCall } returns this@RingingStateTimeoutTest.ringingCall
+    }
+
+    @After
+    fun tearDownScope() {
+        scope.cancel()
+        assertTrue(
+            uncaughtExceptions.isEmpty(),
+            "CallState coroutines threw: $uncaughtExceptions",
+        )
+    }
+
+    @Test
+    fun `an outgoing timeout reject stays TimeoutNoAnswer after the call ends`() {
+        val callState = ringingCall(localUser = caller, createdBy = caller)
+        assertTrue(callState.ringingState.value is RingingState.Outgoing)
+
+        callState.handleEvent(rejectedBy(caller, reason = "timeout", createdBy = caller))
+
+        assertEquals(RingingState.TimeoutNoAnswer, callState.ringingState.value)
+
+        callState.handleEvent(ended(createdBy = caller))
+        callState.updateRingingState()
+
+        assertEquals(RingingState.TimeoutNoAnswer, callState.ringingState.value)
+    }
+
+    @Test
+    fun `an incoming timeout reject stays TimeoutNoAnswer after the call ends`() {
+        val callState = ringingCall(localUser = callee, createdBy = caller)
+        assertTrue(callState.ringingState.value is RingingState.Incoming)
+
+        callState.handleEvent(rejectedBy(callee, reason = "timeout", createdBy = caller))
+
+        assertEquals(RingingState.TimeoutNoAnswer, callState.ringingState.value)
+
+        callState.handleEvent(ended(createdBy = caller))
+
+        assertEquals(RingingState.TimeoutNoAnswer, callState.ringingState.value)
+    }
+
+    @Test
+    fun `a decline by the local user is RejectedByAll`() {
+        val callState = ringingCall(localUser = callee, createdBy = caller)
+
+        callState.handleEvent(rejectedBy(callee, reason = "decline", createdBy = caller))
+
+        assertEquals(RingingState.RejectedByAll, callState.ringingState.value)
+    }
+
+    private fun ringingCall(localUser: User, createdBy: User): CallState {
+        val client = mockk<StreamVideoClient>(relaxed = true) {
+            every { userId } returns localUser.id
+            every { state } returns clientState
+        }
+        val call = mockk<Call>(relaxed = true) {
+            every { type } returns "default"
+            every { id } returns "ring-timeout"
+            every { cid } returns "default:ring-timeout"
+            every { events } returns MutableSharedFlow<VideoEvent>()
+        }
+        val callState = CallState(client, call, localUser, scope)
+        callState.updateFromResponse(call.toResponse(createdBy.toResponse()))
+        ringingCall.value = call
+        callState.updateRingingState()
+        return callState
+    }
+
+    private fun rejectedBy(user: User, reason: String, createdBy: User): CallRejectedEvent {
+        return CallRejectedEvent(
+            callCid = "default:ring-timeout",
+            createdAt = nowUtc,
+            call = mockk<Call>(relaxed = true).toResponse(createdBy.toResponse()),
+            user = user.toResponse(),
+            type = "call.rejected",
+            reason = reason,
+        )
+    }
+
+    private fun ended(createdBy: User): CallEndedEvent {
+        return CallEndedEvent(
+            callCid = "default:ring-timeout",
+            createdAt = nowUtc,
+            call = mockk<Call>(relaxed = true).toResponse(createdBy.toResponse()),
+            type = "call.ended",
+        )
+    }
+}
