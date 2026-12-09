@@ -347,7 +347,6 @@ internal open class SfuSocket(
             VideoErrorCode.INVALID_TOKEN.code,
             VideoErrorCode.API_KEY_NOT_FOUND.code,
             VideoErrorCode.VALIDATION_ERROR.code,
-            VideoErrorCode.SOCKET_CLOSED.code,
             -> {
                 logger.d {
                     "One unrecoverable error happened. Error: $error. Error code: ${error.serverErrorCode}"

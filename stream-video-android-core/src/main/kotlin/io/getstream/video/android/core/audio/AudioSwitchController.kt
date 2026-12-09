@@ -59,7 +59,26 @@ internal class AudioSwitchController(
     }
 
     override fun stop() {
-        audioSwitch?.stop()
+        stop(releaseActiveAudioRouting = true)
+    }
+
+    /**
+     * Stops device tracking and cleans up this controller.
+     *
+     * When [releaseActiveAudioRouting] is `false` (a non-owning call tearing down while another
+     * call owns process-wide audio routing), [AudioSwitch.stop] is still invoked if this instance
+     * was only started and never activated (so its receivers/listeners are unregistered without
+     * touching audio mode or focus), and skipped if it was activated so `AudioSwitch.deactivate()`
+     * cannot reset the active call's audio mode or focus.
+     */
+    fun stop(releaseActiveAudioRouting: Boolean) {
+        if (releaseActiveAudioRouting || !isActivated) {
+            audioSwitch?.stop()
+        } else {
+            logger.w {
+                "[stop] Skipping AudioSwitch.stop() for activated non-owning call to preserve active call audio routing"
+            }
+        }
         audioSwitch = null
         isActivated = false
         // AudioSwitch restores the mode it saved before activating, so a request from this session

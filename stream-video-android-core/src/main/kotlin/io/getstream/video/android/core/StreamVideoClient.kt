@@ -129,6 +129,7 @@ import io.getstream.video.android.core.user.StreamUserRepositoryImpl
 import io.getstream.video.android.core.user.WritableUserRepository
 import io.getstream.video.android.core.utils.LatencyResult
 import io.getstream.video.android.core.utils.getLatencyMeasurementsOKHttp
+import io.getstream.video.android.core.utils.peekErrorBody
 import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.safeSuspendingCall
 import io.getstream.video.android.core.utils.safeSuspendingCallWithResult
@@ -391,10 +392,8 @@ internal class StreamVideoClient internal constructor(
     }
 
     private fun parseError(e: HttpException): Failure {
-        val errorBytes = e.response()?.errorBody()?.bytes()
-        val error = errorBytes?.let {
+        val error = e.peekErrorBody()?.let { errorBody ->
             try {
-                val errorBody = String(it, Charsets.UTF_8)
                 val format = Json {
                     prettyPrint = true
                     ignoreUnknownKeys = true
