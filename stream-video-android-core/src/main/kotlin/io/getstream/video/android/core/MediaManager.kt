@@ -318,22 +318,75 @@ class ScreenShareManager(
     private var screenAudioRecord: AudioRecord? = null
     private val inputSampleRate = 48000 // Standard WebRTC sample rate
 
+    /** Bumped on every enable/disable so a late service callback cannot start a cancelled share. */
+    private var shareAttempt = 0
+    private var boundShareAttempt = 0
+    private var screenShareServiceBound = false
+    private var shareRequestedByUser = true
+
     // ByteBuffer for reading screen audio on demand
     private var screenAudioBuffer: ByteBuffer? = null
 
     /**
-     * The [ServiceConnection.onServiceConnected] is called when our [StreamScreenShareService]
-     * has started. At this point we can start screen-sharing. Starting the screen-sharing without
-     * waiting for the Service to start would throw an exception (
+     * Binding only means the service process is up. Capture starts from
+     * [StreamScreenShareService.LocalBinder.setForegroundListener], which fires after
+     * [android.app.Service.startForeground] has returned with the media-projection type.
      */
     private val connection: ServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
-            if (isScreenSharing) {
-                logger.w { "We are already screen-sharing - ignoring call to start another screenshare" }
-                return
+            val attempt = boundShareAttempt
+            val localBinder = service as StreamScreenShareService.LocalBinder
+            localBinder.setForegroundListener { started ->
+                if (attempt != shareAttempt) {
+                    return@setForegroundListener
+                }
+                if (started) {
+                    onMediaProjectionForegroundReady(attempt)
+                } else {
+                    onMediaProjectionForegroundFailed(attempt)
+                }
             }
+        }
 
-            // Create the ScreenCapturerAndroid from webrtc-android
+        override fun onServiceDisconnected(name: ComponentName) {
+            screenShareServiceBound = false
+        }
+    }
+
+    fun enable(mediaProjectionPermissionResultData: Intent, fromUser: Boolean = true, includeAudio: Boolean = false) {
+        shareRequestedByUser = fromUser
+        _audioEnabled.value = includeAudio
+        setup()
+        startScreenShare(mediaProjectionPermissionResultData)
+    }
+
+    fun disable(fromUser: Boolean = true) {
+        shareAttempt++
+        if (fromUser) {
+            _status.value = DeviceStatus.Disabled
+        }
+        _audioEnabled.value = false
+
+        val wasSharing = isScreenSharing
+        isScreenSharing = false
+        if (wasSharing) {
+            mediaManager.screenShareTrack.setEnabled(false)
+            runCatching { screenCapturerAndroid.stopCapture() }
+            stopScreenAudioCapture()
+        }
+        stopScreenShareService()
+    }
+
+    /**
+     * Called only after the media-projection foreground service is running.
+     * The track and enabled status are published after [ScreenCapturerAndroid.startCapture] returns.
+     */
+    private fun onMediaProjectionForegroundReady(attempt: Int) {
+        if (isScreenSharing || attempt != shareAttempt) {
+            return
+        }
+
+        try {
             screenCapturerAndroid =
                 ScreenCapturerAndroid(
                     mediaProjectionPermissionResultData,
@@ -345,60 +398,68 @@ class ScreenShareManager(
                         }
                     },
                 )
-
-            // initialize it
             screenCapturerAndroid.initialize(
                 surfaceTextureHelper,
                 mediaManager.context,
                 mediaManager.screenShareVideoSource.capturerObserver,
             )
-
-            // start
             screenCapturerAndroid.startCapture(
                 screenShareResolution.width,
                 screenShareResolution.height,
                 0,
             )
-
-            // Get MediaProjection from ScreenCapturerAndroid
+            // disable() can run from the projection callback before startCapture returns.
+            if (attempt != shareAttempt) {
+                return
+            }
             mediaProjection = screenCapturerAndroid.mediaProjection
-
-            // Start screen audio capture only if audio is enabled
             if (_audioEnabled.value) {
                 startScreenAudioCapture()
             }
-
             isScreenSharing = true
+            mediaManager.screenShareTrack.setEnabled(true)
+            if (shareRequestedByUser) {
+                _status.value = DeviceStatus.Enabled
+            }
+        } catch (t: Exception) {
+            logger.e(t) { "Failed to start screen capture" }
+            if (attempt != shareAttempt) {
+                return
+            }
+            isScreenSharing = false
+            mediaProjection = null
+            if (::screenCapturerAndroid.isInitialized) {
+                runCatching { screenCapturerAndroid.stopCapture() }
+            }
+            _audioEnabled.value = false
+            runCatching { mediaManager.screenShareTrack.setEnabled(false) }
+            if (shareRequestedByUser) {
+                _status.value = DeviceStatus.Disabled
+            }
+            stopScreenShareService()
         }
-
-        override fun onServiceDisconnected(name: ComponentName) {}
     }
 
-    fun enable(mediaProjectionPermissionResultData: Intent, fromUser: Boolean = true, includeAudio: Boolean = false) {
-        mediaManager.screenShareTrack.setEnabled(true)
-        if (fromUser) {
-            _status.value = DeviceStatus.Enabled
+    private fun onMediaProjectionForegroundFailed(attempt: Int) {
+        if (attempt != shareAttempt) {
+            return
         }
-        _audioEnabled.value = includeAudio
-        setup()
-        startScreenShare(mediaProjectionPermissionResultData)
-    }
-
-    fun disable(fromUser: Boolean = true) {
-        if (fromUser) {
+        logger.e { "Screen share foreground service did not start" }
+        _audioEnabled.value = false
+        if (shareRequestedByUser) {
             _status.value = DeviceStatus.Disabled
         }
-        _audioEnabled.value = false
+        stopScreenShareService()
+    }
 
-        if (isScreenSharing) {
-            mediaManager.screenShareTrack.setEnabled(false)
-            screenCapturerAndroid.stopCapture()
-            stopScreenAudioCapture()
-            mediaManager.context.stopService(
-                Intent(mediaManager.context, StreamScreenShareService::class.java),
-            )
-            isScreenSharing = false
+    private fun stopScreenShareService() {
+        if (screenShareServiceBound) {
+            runCatching { mediaManager.context.unbindService(connection) }
+            screenShareServiceBound = false
         }
+        mediaManager.context.stopService(
+            Intent(mediaManager.context, StreamScreenShareService::class.java),
+        )
     }
 
     /**
@@ -507,22 +568,47 @@ class ScreenShareManager(
     }
 
     private fun startScreenShare(mediaProjectionPermissionResultData: Intent) {
+        // Invalidate an in-flight start before stopping its service, so its callback cannot publish.
+        val attempt = ++shareAttempt
+        boundShareAttempt = attempt
+        stopScreenShareService()
         mediaManager.scope.launch {
+            if (attempt != shareAttempt) {
+                return@launch
+            }
             this@ScreenShareManager.mediaProjectionPermissionResultData =
                 mediaProjectionPermissionResultData
 
-            // Screen sharing requires a foreground service with foregroundServiceType "mediaProjection" to be started first.
-            // We can wait for the service to be ready by binding to it and then starting the
-            // media projection in onServiceConnected.
+            // Capture waits until the service reports that startForeground has returned.
             val intent = StreamScreenShareService.createIntent(
                 mediaManager.context,
                 mediaManager.call.cid,
             )
-            ContextCompat.startForegroundService(
-                mediaManager.context,
-                StreamScreenShareService.createIntent(mediaManager.context, mediaManager.call.cid),
+            ContextCompat.startForegroundService(mediaManager.context, intent)
+            if (attempt != shareAttempt) {
+                if (boundShareAttempt == attempt) {
+                    stopScreenShareService()
+                }
+                return@launch
+            }
+            val bound = mediaManager.context.bindService(
+                intent,
+                connection,
+                Context.BIND_AUTO_CREATE,
             )
-            mediaManager.context.bindService(intent, connection, 0)
+            if (attempt != shareAttempt) {
+                if (bound) {
+                    screenShareServiceBound = true
+                    stopScreenShareService()
+                } else if (boundShareAttempt == attempt) {
+                    mediaManager.context.stopService(intent)
+                }
+                return@launch
+            }
+            screenShareServiceBound = bound
+            if (!bound) {
+                onMediaProjectionForegroundFailed(attempt)
+            }
         }
     }
 
