@@ -12,7 +12,7 @@ These are not the same timeout, and one must not be set from the other.
 
 | Clock | Default | What it bounds |
 |-------|---------|----------------|
-| `connectionTimeoutInMs` | 5 s, `StreamVideoBuilder` | One HTTP call: coordinator connect, write, read, and call timeout. The SFU WebSocket upgrade and the wait for the SFU join response use the same value. |
+| `connectionTimeoutInMs` | 10 s, `StreamVideoBuilder` | One HTTP call: coordinator connect, write, read, and call timeout. The SFU WebSocket upgrade and the wait for the SFU join response use the same value. |
 | `MAX_JOIN_DURATION_MS` | 30 s, internal | The whole join, retries included. The attempt in flight is cancelled when it elapses. Not a builder setting. Same duration as the iOS join deadline. |
 | `leaveAfterDisconnectSeconds` | 30 s, `StreamVideoBuilder` | How long a call that has already connected may stay down before the client leaves. `0` means no limit. It does not start during the initial join. |
 
@@ -157,7 +157,7 @@ The event is sent only while the coordinator-join analytics stage is still in pr
 |----------|-------|-------|---------|
 | `MAX_ATTEMPTS` | 3 | `JoinRetryPolicy` | Attempts per join |
 | `MAX_JOIN_DURATION_MS` | 30 s | `JoinRetryPolicy` | Budget for the whole join, internal |
-| `connectionTimeoutInMs` | 5 s | `StreamVideoBuilder` | One coordinator or SFU request |
+| `connectionTimeoutInMs` | 10 s | `StreamVideoBuilder` | One coordinator or SFU request |
 | `LOCATION_HINT_TIMEOUT_MS` | 2 s | client | One location-lookup try |
 | Location tries | 3 | `selectLocation` | Then fall back to `missing-location` |
 | `MISSING_LOCATION` | `missing-location` | client | Hint sent when lookup fails |
