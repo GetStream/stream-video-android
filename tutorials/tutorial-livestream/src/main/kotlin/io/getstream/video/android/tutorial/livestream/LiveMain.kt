@@ -71,7 +71,7 @@ fun LiveMain(
                     .width(300.dp)
                     .height(64.dp),
                 colors = ButtonDefaults.buttonColors(
-                    contentColor = VideoTheme.colors.brandPrimary,
+                    contentColor = VideoTheme.colors.basePrimary,
                     backgroundColor = VideoTheme.colors.brandPrimary,
                 ),
                 onClick = {
@@ -88,7 +88,7 @@ fun LiveMain(
                     .width(300.dp)
                     .height(64.dp),
                 colors = ButtonDefaults.buttonColors(
-                    contentColor = VideoTheme.colors.brandPrimary,
+                    contentColor = VideoTheme.colors.basePrimary,
                     backgroundColor = VideoTheme.colors.brandPrimary,
                 ),
                 onClick = {
