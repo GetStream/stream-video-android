@@ -41,7 +41,10 @@ android {
 
         // A missing key becomes an empty string; the app then falls back to its defaults.
         for (key in listOf("STREAM_API_KEY", "STREAM_USER_TOKEN", "STREAM_USER_ID")) {
-            buildConfigField("String", key, "\"${localProperties.get().getProperty(key, "")}\"")
+            val value = localProperties.get().getProperty(key, "")
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+            buildConfigField("String", key, "\"$value\"")
         }
     }
 

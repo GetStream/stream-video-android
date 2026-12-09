@@ -18,6 +18,7 @@ package io.getstream.video.android.tutorial.video
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -68,6 +69,10 @@ class MainActivity : ComponentActivity() {
             var joinError by remember { mutableStateOf<String?>(null) }
             LaunchCallPermissions(call = call) {
                 call.join(create = true).onError { joinError = it.message }
+            }
+            BackHandler {
+                call.leave()
+                finish()
             }
 
             // step4 - apply VideoTheme

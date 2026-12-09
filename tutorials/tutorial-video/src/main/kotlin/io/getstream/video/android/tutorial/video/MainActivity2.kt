@@ -88,6 +88,10 @@ class MainActivity2 : ComponentActivity() {
                         CallContent(
                             modifier = Modifier.fillMaxSize(),
                             call = call,
+                            onBackPressed = {
+                                call.leave()
+                                finish()
+                            },
                             onCallAction = { callAction ->
                                 // The default handler ignores LeaveCall, so leave the call here and
                                 // let it handle camera, microphone, speaker and flip actions.

@@ -93,6 +93,10 @@ class MainActivity : ComponentActivity() {
                                 call.leave()
                                 finish()
                             },
+                            onBackPressed = {
+                                call.leave()
+                                finish()
+                            },
                         )
                     } else {
                         CircularProgressIndicator(

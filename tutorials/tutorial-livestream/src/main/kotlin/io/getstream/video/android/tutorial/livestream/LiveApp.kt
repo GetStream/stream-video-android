@@ -17,6 +17,7 @@
 package io.getstream.video.android.tutorial.livestream
 
 import android.app.Application
+import android.util.Log
 import io.getstream.log.Priority
 import io.getstream.video.android.core.GEO
 import io.getstream.video.android.core.StreamVideo
@@ -31,15 +32,31 @@ import io.getstream.video.android.model.User
  * All tutorial credentials in one place.
  *
  * Add `STREAM_API_KEY`, `STREAM_USER_TOKEN` and `STREAM_USER_ID` to the gitignored root
- * `local.properties` to use your own app. Without them, the tutorial uses Stream's shared demo
- * app, which accepts development tokens. Never commit a real user token.
+ * `local.properties` to use your own app. All three keys are required for local overrides
+ * (`getstream env` only writes `STREAM_API_KEY`); if only a subset is set, a warning is logged
+ * and the tutorial falls back to Stream's shared demo app, which accepts development tokens.
+ * Never commit a real user token.
  */
 object TutorialCredentials {
-    private val useLocal = listOf(
+    private const val TAG = "TutorialCredentials"
+
+    private val localValues = listOf(
         BuildConfig.STREAM_API_KEY,
         BuildConfig.STREAM_USER_TOKEN,
         BuildConfig.STREAM_USER_ID,
-    ).all { it.isNotBlank() }
+    )
+    private val useLocal = localValues.all { it.isNotBlank() }
+
+    init {
+        if (!useLocal && localValues.any { it.isNotBlank() }) {
+            Log.w(
+                TAG,
+                "Partial Stream credentials found in local.properties (`getstream env` only writes " +
+                    "STREAM_API_KEY). Add STREAM_API_KEY, STREAM_USER_TOKEN and STREAM_USER_ID to " +
+                    "use your own app; falling back to Stream's shared demo app.",
+            )
+        }
+    }
 
     val apiKey = if (useLocal) BuildConfig.STREAM_API_KEY else "k436tyde94hj" // demo API key
     val userId = if (useLocal) BuildConfig.STREAM_USER_ID else "Darth_Krayt"
@@ -74,7 +91,7 @@ class LiveApp : Application() {
                 token = TutorialCredentials.userToken,
                 callServiceConfigRegistry = callServiceConfigRegistry,
                 loggingLevel = LoggingLevel(
-                    priority = if (BuildConfig.DEBUG) Priority.VERBOSE else Priority.ERROR,
+                    priority = if (BuildConfig.DEBUG) Priority.DEBUG else Priority.ERROR,
                 ),
                 notificationConfig = NotificationConfig(
                     notificationHandler = LiveStreamNotificationHandler(this),

@@ -17,6 +17,7 @@
 package io.getstream.video.android.tutorial.audio
 
 import android.app.Application
+import android.util.Log
 import io.getstream.log.Priority
 import io.getstream.video.android.core.GEO
 import io.getstream.video.android.core.StreamVideo
@@ -30,14 +31,30 @@ import io.getstream.video.android.model.User
  * Add `STREAM_API_KEY`, `STREAM_USER_TOKEN` and `STREAM_USER_ID` to the gitignored root
  * `local.properties`, or replace the placeholders below following the instructions at
  * https://getstream.io/video/docs/android/playground/demo-credentials/.
+ * All three keys are required for local overrides (`getstream env` only writes `STREAM_API_KEY`);
+ * if only a subset is set, a warning is logged and placeholder values are used.
  * Never commit a real user token.
  */
 object TutorialCredentials {
-    private val useLocal = listOf(
+    private const val TAG = "TutorialCredentials"
+
+    private val localValues = listOf(
         BuildConfig.STREAM_API_KEY,
         BuildConfig.STREAM_USER_TOKEN,
         BuildConfig.STREAM_USER_ID,
-    ).all { it.isNotBlank() }
+    )
+    private val useLocal = localValues.all { it.isNotBlank() }
+
+    init {
+        if (!useLocal && localValues.any { it.isNotBlank() }) {
+            Log.w(
+                TAG,
+                "Partial Stream credentials found in local.properties (`getstream env` only writes " +
+                    "STREAM_API_KEY). Add STREAM_API_KEY, STREAM_USER_TOKEN and STREAM_USER_ID to " +
+                    "use local overrides; falling back to placeholder values.",
+            )
+        }
+    }
 
     val apiKey = if (useLocal) BuildConfig.STREAM_API_KEY else "REPLACE_WITH_API_KEY"
     val userToken = if (useLocal) BuildConfig.STREAM_USER_TOKEN else "REPLACE_WITH_TOKEN"
