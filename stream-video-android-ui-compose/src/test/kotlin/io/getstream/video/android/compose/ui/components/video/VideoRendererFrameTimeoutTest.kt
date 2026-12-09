@@ -29,7 +29,6 @@ import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import io.getstream.video.android.compose.theme.VideoTheme
-import io.getstream.video.android.compose.ui.components.video.config.VideoRendererConfig
 import io.getstream.video.android.compose.ui.components.video.config.videoRenderConfig
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
@@ -40,7 +39,6 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,6 +73,7 @@ internal class VideoRendererFrameTimeoutTest {
     private val callState: CallState = mockk(relaxed = true) {
         every { participantVideoEnabledOverrides } returns MutableStateFlow(emptyMap())
         every { participants } returns MutableStateFlow(listOf(participant))
+        every { getParticipantBySessionId(SESSION_ID) } returns participant
         every { me } returns MutableStateFlow(null)
     }
     private val frameCallbacks = mutableListOf<() -> Unit>()
@@ -208,26 +207,22 @@ internal class VideoRendererFrameTimeoutTest {
     }
 
     @Test
-    fun `the grace period is configurable`() {
-        config = videoRenderConfig { firstFrameTimeoutMillis = 500 }
+    fun `an unmuted video entry without a bound track keeps the loading indicator until a track binds`() {
+        video = videoMedia(track = null)
         show()
 
-        composeRule.advanceBy(300)
-        composeRule.assertAbsent(NO_FRAME)
-        composeRule.advanceBy(400)
-
-        composeRule.onNodeWithTag(NO_FRAME).assertIsDisplayed()
-    }
-
-    @Test
-    fun `a non positive grace period keeps the loading indicator`() {
-        config = videoRenderConfig { firstFrameTimeoutMillis = 0 }
-        show()
-
-        composeRule.advanceBy(TIMEOUT_MS * 10)
+        composeRule.advanceBy(TIMEOUT_MS * 2)
 
         composeRule.onNodeWithTag(SPINNER).assertIsDisplayed()
         composeRule.assertAbsent(NO_FRAME)
+
+        composeRule.runOnIdle { video = videoMedia(streamId = "stream-1") }
+        composeRule.advanceBy(TIMEOUT_MS - MARGIN_MS)
+        composeRule.onNodeWithTag(SPINNER).assertIsDisplayed()
+        composeRule.assertAbsent(NO_FRAME)
+
+        composeRule.advanceBy(2 * MARGIN_MS)
+        composeRule.onNodeWithTag(NO_FRAME).assertIsDisplayed()
     }
 
     @Test
@@ -242,11 +237,6 @@ internal class VideoRendererFrameTimeoutTest {
         composeRule.onNodeWithTag(CUSTOM).assertIsDisplayed()
         composeRule.assertAbsent(SPINNER)
         composeRule.assertAbsent(NO_FRAME)
-    }
-
-    @Test
-    fun `the default configuration waits a few seconds`() {
-        assertTrue(VideoRendererConfig().firstFrameTimeoutMillis in 3_000L..5_000L)
     }
 
     private fun show() {
@@ -273,9 +263,10 @@ internal class VideoRendererFrameTimeoutTest {
         streamId: String = "stream-1",
         enabled: Boolean = true,
         paused: Boolean = false,
+        track: VideoTrack? = VideoTrack(streamId, mockk(relaxed = true)),
     ) = ParticipantState.Video(
         sessionId = SESSION_ID,
-        track = VideoTrack(streamId, mockk(relaxed = true)),
+        track = track,
         enabled = enabled,
         paused = paused,
     )

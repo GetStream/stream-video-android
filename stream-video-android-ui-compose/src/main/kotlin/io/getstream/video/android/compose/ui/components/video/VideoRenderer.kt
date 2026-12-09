@@ -104,24 +104,24 @@ public fun VideoRenderer(
 
         // Tracks whether the bound track delivered its first frame. The tracker lives exactly as long as
         // the renderer view below, so it starts over whenever the track is rebound, paused or disabled.
+        val hasBoundTrack = video?.track != null
         val firstFrameTracker = remember(
             video?.sessionId,
             video?.type,
             video?.track?.streamId,
             isRenderingVideo,
         ) { FirstFrameTracker() }
-        val noFrameTimeoutMillis = videoRendererConfig.firstFrameTimeoutMillis
         var isFirstFrameTimedOut by remember(firstFrameTracker) { mutableStateOf(false) }
         val isFirstFrameRendered = firstFrameTracker.isRendered
         LaunchedEffect(
             firstFrameTracker,
             isRenderingVideo,
+            hasBoundTrack,
             isFirstFrameRendered,
-            noFrameTimeoutMillis,
         ) {
             isFirstFrameTimedOut = false
-            if (isRenderingVideo && !isFirstFrameRendered && noFrameTimeoutMillis > 0) {
-                delay(noFrameTimeoutMillis)
+            if (isRenderingVideo && hasBoundTrack && !isFirstFrameRendered) {
+                delay(FIRST_FRAME_TIMEOUT_MILLIS)
                 isFirstFrameTimedOut = true
             }
         }
@@ -324,6 +324,8 @@ private class FirstFrameTracker {
  * [VideoRendererConfig.firstFrameTimeoutMillis], or `null` otherwise. Read by
  * [DefaultMediaTrackFallbackContent] to switch from the loading indicator to the participant avatar.
  */
+private const val FIRST_FRAME_TIMEOUT_MILLIS = 4_000L
+
 private val LocalVideoNoFrameSessionId = compositionLocalOf<String?> { null }
 
 @Composable
@@ -348,8 +350,9 @@ private fun NoFrameFallbackContent(
     call: Call,
     sessionId: String,
 ) {
-    val participants by call.state.participants.collectAsStateWithLifecycle()
-    val participant = participants.firstOrNull { it.sessionId == sessionId }
+    val participant = remember(call, sessionId) {
+        call.state.getParticipantBySessionId(sessionId)
+    }
     Box(
         modifier = modifier
             .fillMaxSize()

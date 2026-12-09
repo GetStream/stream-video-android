@@ -45,12 +45,6 @@ private val defaultVideoComponentModifier: BoxScope.() -> Modifier =
 private val defaultUpdateVisibility = true
 
 /**
- * How long a bound, unmuted video track may go without delivering a first frame before the default
- * loading indicator is replaced by the participant avatar. See [VideoRendererConfig.firstFrameTimeoutMillis].
- */
-private const val DEFAULT_FIRST_FRAME_TIMEOUT_MILLIS = 4_000L
-
-/**
  * The [VideoRenderer] consists of two components one [Box] that acts as a container and another [AndroidView] that holds the actual [TextureView] for rendering the video.
  * Only modify these modifiers if you want to change the default behavior of the [VideoRenderer] and understand exactly the effect they have on the layout.
  */
@@ -92,16 +86,6 @@ public inline fun videoComponentModifiers(
     )
 }
 
-/**
- * Configuration of the [io.getstream.video.android.compose.ui.components.video.VideoRenderer].
- *
- * @param fallbackContent Content rendered behind the video. The default one ([videoRenderConfig]) is a loading indicator.
- * @param firstFrameTimeoutMillis How long a bound, unmuted video track may go without rendering a first frame before
- * the **default** loading indicator is replaced by the participant avatar, for example when the remote side
- * publishes a track that never sends frames. The loading indicator is shown again if the track is
- * rebound and the avatar is hidden as soon as a frame is rendered. A value `<= 0` keeps the loading indicator
- * indefinitely. A custom [fallbackContent] is never replaced.
- */
 @OptIn(StreamVideoUiDelicateApi::class)
 @Immutable
 public data class VideoRendererConfig(
@@ -111,57 +95,7 @@ public data class VideoRendererConfig(
     val updateVisibility: Boolean = defaultUpdateVisibility,
     val fallbackContent: @Composable (Call) -> Unit = {},
     val badNetworkContent: @Composable (Call) -> Unit = {},
-    val firstFrameTimeoutMillis: Long = DEFAULT_FIRST_FRAME_TIMEOUT_MILLIS,
-) {
-
-    /**
-     * Keeps the constructor from before [firstFrameTimeoutMillis] was added binary compatible.
-     */
-    @Deprecated(
-        message = "Kept for binary compatibility.",
-        level = DeprecationLevel.HIDDEN,
-    )
-    public constructor(
-        mirrorStream: Boolean,
-        modifiers: VideoRendererModifiersConfig,
-        scalingType: VideoScalingType,
-        updateVisibility: Boolean,
-        fallbackContent: @Composable (Call) -> Unit,
-        badNetworkContent: @Composable (Call) -> Unit,
-    ) : this(
-        mirrorStream = mirrorStream,
-        modifiers = modifiers,
-        scalingType = scalingType,
-        updateVisibility = updateVisibility,
-        fallbackContent = fallbackContent,
-        badNetworkContent = badNetworkContent,
-        firstFrameTimeoutMillis = DEFAULT_FIRST_FRAME_TIMEOUT_MILLIS,
-    )
-
-    /**
-     * Keeps `copy` from before [firstFrameTimeoutMillis] was added binary compatible.
-     */
-    @Deprecated(
-        message = "Kept for binary compatibility.",
-        level = DeprecationLevel.HIDDEN,
-    )
-    public fun copy(
-        mirrorStream: Boolean,
-        modifiers: VideoRendererModifiersConfig,
-        scalingType: VideoScalingType,
-        updateVisibility: Boolean,
-        fallbackContent: @Composable (Call) -> Unit,
-        badNetworkContent: @Composable (Call) -> Unit,
-    ): VideoRendererConfig = copy(
-        mirrorStream = mirrorStream,
-        modifiers = modifiers,
-        scalingType = scalingType,
-        updateVisibility = updateVisibility,
-        fallbackContent = fallbackContent,
-        badNetworkContent = badNetworkContent,
-        firstFrameTimeoutMillis = firstFrameTimeoutMillis,
-    )
-}
+)
 
 @OptIn(StreamVideoUiDelicateApi::class)
 @Immutable
@@ -177,57 +111,7 @@ public data class VideoRendererConfigCreationScope(
         )
     },
     public var badNetworkContent: @Composable (Call) -> Unit = {},
-    public var firstFrameTimeoutMillis: Long = DEFAULT_FIRST_FRAME_TIMEOUT_MILLIS,
-) {
-
-    /**
-     * Keeps the constructor from before [firstFrameTimeoutMillis] was added binary compatible.
-     */
-    @Deprecated(
-        message = "Kept for binary compatibility.",
-        level = DeprecationLevel.HIDDEN,
-    )
-    public constructor(
-        mirrorStream: Boolean,
-        modifiers: VideoRendererModifiersConfig,
-        videoScalingType: VideoScalingType,
-        updateVisibility: Boolean,
-        fallbackContent: @Composable (Call) -> Unit,
-        badNetworkContent: @Composable (Call) -> Unit,
-    ) : this(
-        mirrorStream = mirrorStream,
-        modifiers = modifiers,
-        videoScalingType = videoScalingType,
-        updateVisibility = updateVisibility,
-        fallbackContent = fallbackContent,
-        badNetworkContent = badNetworkContent,
-        firstFrameTimeoutMillis = DEFAULT_FIRST_FRAME_TIMEOUT_MILLIS,
-    )
-
-    /**
-     * Keeps `copy` from before [firstFrameTimeoutMillis] was added binary compatible.
-     */
-    @Deprecated(
-        message = "Kept for binary compatibility.",
-        level = DeprecationLevel.HIDDEN,
-    )
-    public fun copy(
-        mirrorStream: Boolean,
-        modifiers: VideoRendererModifiersConfig,
-        videoScalingType: VideoScalingType,
-        updateVisibility: Boolean,
-        fallbackContent: @Composable (Call) -> Unit,
-        badNetworkContent: @Composable (Call) -> Unit,
-    ): VideoRendererConfigCreationScope = copy(
-        mirrorStream = mirrorStream,
-        modifiers = modifiers,
-        videoScalingType = videoScalingType,
-        updateVisibility = updateVisibility,
-        fallbackContent = fallbackContent,
-        badNetworkContent = badNetworkContent,
-        firstFrameTimeoutMillis = firstFrameTimeoutMillis,
-    )
-}
+)
 
 /**
  * A builder method for a video renderer config.
@@ -245,6 +129,5 @@ public inline fun videoRenderConfig(
         updateVisibility = scope.updateVisibility,
         fallbackContent = scope.fallbackContent,
         badNetworkContent = scope.badNetworkContent,
-        firstFrameTimeoutMillis = scope.firstFrameTimeoutMillis,
     )
 }
