@@ -60,13 +60,17 @@ This repository hosts Stream’s Kotlin-based Video SDK for Android. It delivers
 
 ## Comments & documentation
 - Use KDoc (`/** ... */`) for public APIs and complex subsystems; link to Stream docs when relevant.
+- Keep cross-platform SDK references (iOS, `stream-video-swift`, JS, `stream-video-js`, Flutter, React Native) and their symbol names out of KDoc and code comments; describe Android behaviour directly.
 - Group large files with `// region` judiciously; keep commentary purposeful (no "set value" noise).
 - Update `development.md` or tutorials whenever workflow changes impact contributors.
 
 ## Commit & Pull Request Guidelines
 - Commits: concise, imperative, optionally scoped (`feat(core): add call recording API`). Squash noisy WIP locally.
+- PR titles: write plain prose in sentence case — release notes are generated directly from PR titles. Do not include conventional-commit prefixes (`fix(core):`, `test:`), ticket IDs (`(AND-1234)`), or cross-platform mentions ("with iOS").
+- Public-repo privacy: never include customer names or customer-specific device names in PR titles, PR bodies, PR comments, commit messages, docs, or code. Keep customer attribution in Linear and write `(customer-escalated)` when context is needed.
+- Linear links: always strip the URL slug (`https://linear.app/stream/issue/AND-1234`, never `.../AND-1234/slug`) so customer names and defect summaries do not leak into this public repository.
 - Before PR: `./gradlew check`, relevant instrumentation tests, `spotlessApply`. Attach emulator logs or recordings for UI changes.
-- PR description: summary, validation checklist, linked issues/specs, screenshots for UI updates, release notes when needed.
+- PR description: fill `### Goal`, `### Implementation`, and `### Testing`, link issues, and attach screenshots for UI updates.
 - Ensure GitHub Actions stays green; address flaky tests rather than retrying blindly.
 
 ## Security & configuration tips
@@ -90,3 +94,4 @@ This repository hosts Stream’s Kotlin-based Video SDK for Android. It delivers
 - [ ] Coordinate with the release owner before modifying versioning metadata.
 - [ ] Document new APIs and significant changes in `README.md` or module-specific docs.
 - [ ] Sanitise logs to avoid leaking sensitive information.
+- [ ] Keep PR titles in plain prose, omit Linear URL slugs, keep customer/device names out of public text, and keep cross-platform SDK references out of KDoc/comments.
