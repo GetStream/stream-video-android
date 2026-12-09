@@ -20,6 +20,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.media.AudioRecord
 import com.google.common.truth.Truth.assertThat
 import io.getstream.video.android.core.DeviceStatus
 import io.getstream.video.android.core.MediaManagerImpl
@@ -82,6 +83,101 @@ class ScreenShareManagerTest {
         verify(exactly = 0) { capturer.startCapture(any(), any(), any()) }
     }
 
+    @Test
+    fun `a failed publish stops screen audio and a later share still publishes`() {
+        val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
+        val record = mockk<AudioRecord>(relaxed = true)
+        val fixture = fixture(capturer)
+        var publishes = 0
+        every { fixture.track.setEnabled(true) } answers {
+            publishes++
+            if (publishes == 1) {
+                // Recording is already running when publishing the track throws.
+                setField(fixture.manager, "screenAudioRecord", record)
+                throw IllegalStateException("publish failed")
+            }
+            true
+        }
+
+        fixture.manager.enable(Intent(), includeAudio = true)
+
+        verify(exactly = 1) { record.stop() }
+        verify(exactly = 1) { record.release() }
+        assertThat(field(fixture.manager, "screenAudioRecord")).isNull()
+        assertThat(fixture.status.value).isEqualTo(DeviceStatus.Disabled)
+
+        fixture.manager.enable(Intent())
+
+        assertThat(publishes).isEqualTo(2)
+        assertThat(fixture.status.value).isEqualTo(DeviceStatus.Enabled)
+        verify(exactly = 1) { record.stop() }
+    }
+
+    @Test
+    fun `a superseded start does not unbind a newer share and a later share still publishes`() {
+        val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
+        val fixture = fixture(capturer)
+        var binds = 0
+        every { fixture.context.bindService(any(), any(), any<Int>()) } answers {
+            binds++
+            if (binds == 1) {
+                setField(fixture.manager, "shareAttempt", 2)
+                setField(fixture.manager, "boundShareAttempt", 2)
+                true
+            } else {
+                secondArg<ServiceConnection>().onServiceConnected(
+                    ComponentName("app", "svc"),
+                    fixture.binder,
+                )
+                true
+            }
+        }
+
+        fixture.manager.enable(Intent())
+
+        verify(exactly = 1) { fixture.context.stopService(any()) }
+        verify(exactly = 0) { fixture.context.unbindService(any()) }
+        verify(exactly = 0) { capturer.startCapture(any(), any(), any()) }
+
+        fixture.manager.enable(Intent())
+
+        verify(exactly = 2) { fixture.context.stopService(any()) }
+        verify(exactly = 0) { fixture.context.unbindService(any()) }
+        verify(exactly = 1) { fixture.track.setEnabled(true) }
+        assertThat(fixture.status.value).isEqualTo(DeviceStatus.Enabled)
+    }
+
+    @Test
+    fun `disable during bind still unbinds and a later share publishes`() {
+        val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
+        val fixture = fixture(capturer)
+        var binds = 0
+        every { fixture.context.bindService(any(), any(), any<Int>()) } answers {
+            binds++
+            if (binds == 1) {
+                fixture.manager.disable()
+                true
+            } else {
+                secondArg<ServiceConnection>().onServiceConnected(
+                    ComponentName("app", "svc"),
+                    fixture.binder,
+                )
+                true
+            }
+        }
+
+        fixture.manager.enable(Intent())
+
+        verify(exactly = 1) { fixture.context.unbindService(any()) }
+        assertThat(fixture.status.value).isEqualTo(DeviceStatus.Disabled)
+        verify(exactly = 0) { capturer.startCapture(any(), any(), any()) }
+
+        fixture.manager.enable(Intent())
+
+        verify(exactly = 1) { fixture.track.setEnabled(true) }
+        assertThat(fixture.status.value).isEqualTo(DeviceStatus.Enabled)
+    }
+
     private fun fixture(capturer: ScreenCapturerAndroid): Fixture {
         val context = mockk<Context>(relaxed = true)
         val mediaManager = mockk<MediaManagerImpl>(relaxed = true)
@@ -112,7 +208,13 @@ class ScreenShareManagerTest {
         setField(manager, "surfaceTextureHelper", mockk<SurfaceTextureHelper>(relaxed = true))
         manager.screenCapturerFactory = { _, _ -> capturer }
         val status = statusOf(manager)
-        return Fixture(manager, context, track, status)
+        return Fixture(manager, context, track, status, binder)
+    }
+
+    private fun field(target: Any, name: String): Any? {
+        val declared = target.javaClass.getDeclaredField(name)
+        declared.isAccessible = true
+        return declared.get(target)
     }
 
     private fun statusOf(manager: ScreenShareManager): MutableStateFlow<DeviceStatus> {
@@ -133,5 +235,6 @@ class ScreenShareManagerTest {
         val context: Context,
         val track: VideoTrack,
         val status: MutableStateFlow<DeviceStatus>,
+        val binder: StreamScreenShareService.LocalBinder,
     )
 }

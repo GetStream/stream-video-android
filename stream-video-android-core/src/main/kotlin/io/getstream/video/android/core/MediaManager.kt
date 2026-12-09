@@ -96,6 +96,7 @@ import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resumeWithException
+import kotlin.jvm.Volatile
 import kotlin.time.Duration.Companion.seconds
 
 sealed class DeviceStatus {
@@ -318,7 +319,11 @@ class ScreenShareManager(
     private var screenAudioRecord: AudioRecord? = null
     private val inputSampleRate = 48000 // Standard WebRTC sample rate
 
-    /** Bumped on every enable/disable so a late service callback cannot start a cancelled share. */
+    /**
+     * Bumped on every enable/disable so a late service callback cannot start a cancelled share.
+     * The start coroutine and the caller thread both write this.
+     */
+    @Volatile
     private var shareAttempt = 0
 
     /** Replaced in tests so a cancelled start can be observed without a real capture. */
@@ -329,7 +334,13 @@ class ScreenShareManager(
         { permissionData, callback ->
             ScreenCapturerAndroid(permissionData, callback)
         }
+
+    /** The attempt that owns the in-flight bind. The service connection is shared. */
+    @Volatile
     private var boundShareAttempt = 0
+
+    /** Written from the start coroutine and read from [disable] on the caller thread. */
+    @Volatile
     private var screenShareServiceBound = false
     private var shareRequestedByUser = true
 
@@ -442,8 +453,17 @@ class ScreenShareManager(
             }
         } catch (t: Exception) {
             logger.e(t) { "Failed to start screen capture" }
+            val startedAudio = screenAudioRecord
             if (::screenCapturerAndroid.isInitialized) {
                 runCatching { screenCapturerAndroid.stopCapture() }
+            }
+            // Recording can be running before setEnabled throws. disable() does not
+            // stop it while isScreenSharing is still false, and stopCapture can
+            // re-enter disable() and bump the attempt. Release the record this
+            // attempt started unless a newer attempt has already replaced it.
+            val audioStillOurs = screenAudioRecord === startedAudio && startedAudio != null
+            if (attempt == shareAttempt || audioStillOurs) {
+                runCatching { stopScreenAudioCapture() }
             }
             // A newer attempt owns the service and the published status.
             if (attempt != shareAttempt) {
@@ -616,16 +636,22 @@ class ScreenShareManager(
                 connection,
                 Context.BIND_AUTO_CREATE,
             )
+            // This connection is shared. A superseded start must not unbind a newer
+            // attempt's service. Publish the flag while this attempt still owns the
+            // bind, so disable() cannot observe it as unbound and skip unbindService.
+            if (boundShareAttempt == attempt) {
+                screenShareServiceBound = bound
+            }
             if (attempt != shareAttempt) {
-                if (bound) {
-                    screenShareServiceBound = true
-                    stopScreenShareService()
-                } else if (boundShareAttempt == attempt) {
-                    mediaManager.context.stopService(intent)
+                if (boundShareAttempt == attempt) {
+                    if (bound) {
+                        stopScreenShareService()
+                    } else {
+                        mediaManager.context.stopService(intent)
+                    }
                 }
                 return@launch
             }
-            screenShareServiceBound = bound
             if (!bound) {
                 onMediaProjectionForegroundFailed(attempt)
             }
