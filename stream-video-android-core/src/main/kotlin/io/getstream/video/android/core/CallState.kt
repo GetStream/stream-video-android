@@ -1296,7 +1296,15 @@ public class CallState(
                 if (!isJoinAndRingInProgress.get()) {
                     updateRingingState()
                 } else {
-                    _ringingState.value = RingingState.Outgoing(acceptedByCallee = true)
+                    // The auto-drop timer may have committed TimeoutNoAnswer while this join
+                    // response was in flight. That state is terminal.
+                    val current = _ringingState.value
+                    if (current != RingingState.TimeoutNoAnswer) {
+                        _ringingState.compareAndSet(
+                            current,
+                            RingingState.Outgoing(acceptedByCallee = true),
+                        )
+                    }
                 }
                 pinManager.setServerPins(
                     event.callState.pins.map {
@@ -1638,6 +1646,16 @@ public class CallState(
             }
         }
 
+        // The auto-drop timer publishes TimeoutNoAnswer on another thread and can win while
+        // this recompute is still using the outgoing or incoming state it started with.
+        // That timeout is terminal: do not replace it or arm another timer.
+        if (_ringingState.value == RingingState.TimeoutNoAnswer &&
+            state != RingingState.TimeoutNoAnswer
+        ) {
+            activeStateGate.cleanup()
+            return
+        }
+
         if (_ringingState.value != state) {
             ringingLogger.d { "Updating ringing state ${_ringingState.value} -> $state" }
 
@@ -1670,16 +1688,40 @@ public class CallState(
                     callJoinInterceptorProvider?.invoke() ?: callJoinInterceptor
                 },
             ) {
-                _ringingState.value = state
+                // Same race as the synchronous publish above: the timer can commit during
+                // the wait for the publisher connection. Any other lost race still becomes Active.
+                val current = _ringingState.value
+                val timedOut = current == RingingState.TimeoutNoAnswer ||
+                    (
+                        !_ringingState.compareAndSet(current, state) &&
+                            _ringingState.value == RingingState.TimeoutNoAnswer
+                        )
+                if (timedOut) {
+                    activeStateGate.cleanup()
+                    return@awaitAndTransition
+                }
+                if (_ringingState.value != state) {
+                    _ringingState.value = state
+                }
                 activeStateGate.cleanup()
                 callJoinInterceptor = null
                 callJoinInterceptorProvider = null
             }
         } else {
-            if (state is RingingState.Outgoing || state is RingingState.Incoming) {
-                selfRejectAlias = null
+            val current = _ringingState.value
+            val timedOut =
+                current == RingingState.TimeoutNoAnswer && state != RingingState.TimeoutNoAnswer
+            if (!timedOut) {
+                if (state is RingingState.Outgoing || state is RingingState.Incoming) {
+                    selfRejectAlias = null
+                }
+                val published = _ringingState.compareAndSet(current, state)
+                // A timeout that won the race stays. Anything else is still published, which
+                // is what this recompute decided before the timer existed as a writer.
+                if (!published && _ringingState.value != RingingState.TimeoutNoAnswer) {
+                    _ringingState.value = state
+                }
             }
-            _ringingState.value = state
             activeStateGate.cleanup()
         }
         previousRingingStates.add(state)
@@ -1860,11 +1902,11 @@ public class CallState(
             if (autoCancelTimeout != null && autoCancelTimeout > 0) {
                 delay(autoCancelTimeout.toLong())
 
-                // double check that we are still in Outgoing call state and call is not active
+                // Re-read at the deadline. A recompute may already have moved the ring on.
                 val ringingState = _ringingState.value
-                if (ringingState is RingingState.Outgoing || ringingState is RingingState.Incoming && client.state.activeCall.value == null) {
-                    isJoinAndRingInProgress.set(false)
-
+                val stillRinging = ringingState is RingingState.Outgoing ||
+                    (ringingState is RingingState.Incoming && client.state.activeCall.value == null)
+                if (stillRinging) {
                     // Reaching the deadline on an accepted ring means our own join never
                     // landed, not that nobody answered. The callee is in the call, and a
                     // timeout reject from the caller cancels the ring for them, so give up
@@ -1872,29 +1914,35 @@ public class CallState(
                     val acceptedByCallee =
                         ringingState is RingingState.Outgoing && ringingState.acceptedByCallee
                     if (acceptedByCallee) {
-                        logger.w { "[startRingingTimer] accepted but never joined, leaving without rejecting" }
-                        call.leave(
-                            CallLeaveReason.SdkDriven(
-                                cause = SdkCause.RING_TIMEOUT,
-                                message = "Outgoing call was accepted but never joined",
-                            ),
-                        )
-                    } else {
+                        // State can change on another thread after the read above. Leave only
+                        // while this is still that accepted outgoing ring.
+                        if (_ringingState.compareAndSet(ringingState, ringingState)) {
+                            isJoinAndRingInProgress.set(false)
+                            logger.w { "[startRingingTimer] accepted but never joined, leaving without rejecting" }
+                            call.leave(
+                                CallLeaveReason.SdkDriven(
+                                    cause = SdkCause.RING_TIMEOUT,
+                                    message = "Outgoing call was accepted but never joined",
+                                ),
+                            )
+                        }
+                    } else if (_ringingState.compareAndSet(ringingState, RingingState.TimeoutNoAnswer)) {
                         // reject() returns when the HTTP call finishes. call.rejected is
                         // applied from the socket after that, and call.ended can be handled
                         // first. Publishing TimeoutNoAnswer before the request means that
                         // recompute returns immediately instead of becoming RejectedByAll.
-                        // The follow-up is its own job: call.ended cancels this timer.
+                        // The follow-up is its own job: call.ended cancels this timer, so
+                        // this flag is cleared only after the timeout publish wins.
+                        isJoinAndRingInProgress.set(false)
+                        ringingLogger.d {
+                            "Updating ringing state $ringingState -> ${RingingState.TimeoutNoAnswer}"
+                        }
+                        previousRingingStates.add(RingingState.TimeoutNoAnswer)
+                        call.stopRingStatePolling()
                         val leaveMessage = when (ringingState) {
                             is RingingState.Outgoing -> "Outgoing call timed out with no answer"
                             else -> "Incoming call timed out with no answer"
                         }
-                        ringingLogger.d {
-                            "Updating ringing state ${_ringingState.value} -> ${RingingState.TimeoutNoAnswer}"
-                        }
-                        _ringingState.value = RingingState.TimeoutNoAnswer
-                        previousRingingStates.add(RingingState.TimeoutNoAnswer)
-                        call.stopRingStatePolling()
                         UserScope(ClientScope()).launch {
                             try {
                                 call.reject(

@@ -18,19 +18,26 @@ package io.getstream.video.android.core
 
 import io.getstream.android.video.generated.models.CallEndedEvent
 import io.getstream.android.video.generated.models.CallRejectedEvent
+import io.getstream.android.video.generated.models.RejectCallResponse
 import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.result.Result
 import io.getstream.video.android.core.base.TestBase
 import io.getstream.video.android.core.base.toResponse
+import io.getstream.video.android.core.model.RejectReason
 import io.getstream.video.android.core.utils.toResponse
 import io.getstream.video.android.model.User
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -126,7 +133,95 @@ internal class RingingStateTimeoutTest : TestBase() {
         assertEquals(RingingState.RejectedByAll, callState.ringingState.value)
     }
 
-    private fun ringingCall(localUser: User, createdBy: User): CallState {
+    @Test
+    fun `the ring timer publishes TimeoutNoAnswer while the call is still ringing`() {
+        val callState =
+            ringingCall(localUser = callee, createdBy = caller, autoCancelTimeoutMs = 30)
+        val call = ringingCall.value!!
+        coEvery {
+            call.reject(any<RejectReason>())
+        } returns Result.Success(RejectCallResponse(duration = "0"))
+        assertTrue(callState.ringingState.value is RingingState.Incoming)
+
+        advanceRingTimer()
+
+        assertEquals(RingingState.TimeoutNoAnswer, callState.ringingState.value)
+        coVerify(exactly = 1) { call.reject(any<RejectReason>()) }
+        callState.cancelTimeout()
+    }
+
+    @Test
+    fun `the ring timer does not publish TimeoutNoAnswer after the state leaves ringing`() {
+        val callState =
+            ringingCall(localUser = callee, createdBy = caller, autoCancelTimeoutMs = 30)
+        val call = ringingCall.value!!
+        coEvery {
+            call.reject(any<RejectReason>())
+        } returns Result.Success(RejectCallResponse(duration = "0"))
+        assertTrue(callState.ringingState.value is RingingState.Incoming)
+
+        // The timer has already read Incoming by the time activeCall is checked. Publishing
+        // Active from that read is the window between the snapshot and the timeout write.
+        val active = mockk<StateFlow<Call?>>()
+        every { active.value } answers {
+            callState.setRingingState(RingingState.Active)
+            null
+        }
+        every { clientState.activeCall } returns active
+
+        advanceRingTimer()
+
+        assertEquals(RingingState.Active, callState.ringingState.value)
+        coVerify(exactly = 0) { call.reject(any<RejectReason>()) }
+        verify(exactly = 0) { call.leave(any<CallLeaveReason>()) }
+        callState.cancelTimeout()
+    }
+
+    @Test
+    fun `a timeout that lands during a ringing recompute is not replaced`() {
+        val callState = ringingCall(localUser = caller, createdBy = caller)
+        val call = ringingCall.value!!
+        assertTrue(callState.ringingState.value is RingingState.Outgoing)
+
+        // updateRingingState has already passed its terminal-state return when it reads the
+        // ringing call. Publishing TimeoutNoAnswer from that read is an in-flight timer win.
+        var published = false
+        val hookedRingingCall = mockk<StateFlow<Call?>>()
+        every { hookedRingingCall.value } answers {
+            if (!published) {
+                published = true
+                callState.setRingingState(RingingState.TimeoutNoAnswer)
+            }
+            call
+        }
+        every { clientState.ringingCall } returns hookedRingingCall
+
+        callState.updateRingingState()
+
+        assertTrue(published)
+        assertEquals(RingingState.TimeoutNoAnswer, callState.ringingState.value)
+        verify(exactly = 1) { call.ringStatePoller.start(any(), any()) }
+        callState.cancelTimeout()
+    }
+
+    private fun advanceRingTimer() {
+        val scheduler = dispatcherRule.testDispatcher.scheduler
+        scheduler.advanceTimeBy(31)
+        scheduler.runCurrent()
+    }
+
+    private fun CallState.setRingingState(state: RingingState) {
+        val field = javaClass.getDeclaredField("_ringingState")
+        field.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        (field.get(this) as MutableStateFlow<RingingState>).value = state
+    }
+
+    private fun ringingCall(
+        localUser: User,
+        createdBy: User,
+        autoCancelTimeoutMs: Int = 10_000,
+    ): CallState {
         val client = mockk<StreamVideoClient>(relaxed = true) {
             every { userId } returns localUser.id
             every { state } returns clientState
@@ -138,7 +233,14 @@ internal class RingingStateTimeoutTest : TestBase() {
             every { events } returns MutableSharedFlow<VideoEvent>()
         }
         val callState = CallState(client, call, localUser, scope)
-        callState.updateFromResponse(call.toResponse(createdBy.toResponse()))
+        val response = call.toResponse(createdBy.toResponse())
+        callState.updateFromResponse(
+            response.copy(
+                settings = response.settings.copy(
+                    ring = response.settings.ring.copy(autoCancelTimeoutMs = autoCancelTimeoutMs),
+                ),
+            ),
+        )
         ringingCall.value = call
         callState.updateRingingState()
         return callState
