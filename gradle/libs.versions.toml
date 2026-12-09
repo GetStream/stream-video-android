@@ -126,6 +126,8 @@ androidx-hilt-navigation = { group = "androidx.hilt", name = "hilt-navigation-co
 androidx-compose-runtime = { group = "androidx.compose.runtime", name = "runtime" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
+androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
+androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
 androidx-compose-tracing = { group = "androidx.compose.runtime", name = "runtime-tracing", version.ref = "androidxComposeTracing" }
 compose-stable-marker = { group = "com.github.skydoves", name = "compose-stable-marker", version.ref = "composeStableMarker" }
@@ -207,6 +209,9 @@ androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-co
 androidx-media-media = { group = "androidx.media", name = "media", version.ref = "androidxMedia" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+# Espresso (pulled in by the Compose test rule) needs Hamcrest 2.x; JUnit 4 brings in 1.3.
+hamcrest = { group = "org.hamcrest", name = "hamcrest", version = "2.2" }
+hamcrest-core = { group = "org.hamcrest", name = "hamcrest-core", version = "2.2" }
 truth = { group = "com.google.truth", name = "truth", version.ref = "truth" }
 mockk = { group = "io.mockk", name = "mockk", version.ref = "mockk" }
 
