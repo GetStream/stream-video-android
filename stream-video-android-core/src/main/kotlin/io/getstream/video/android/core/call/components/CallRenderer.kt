@@ -226,21 +226,28 @@ internal class CallRenderer(
     }
 
     fun setIncomingAudioEnabled(enabled: Boolean, sessionIds: List<String>? = null) {
+        sessionManager.updateIncomingAudioPreference(enabled, sessionIds)
+
         // HLS has no per-participant audio, so only a call-wide change reaches the broadcast.
         if (sessionIds == null) {
-            sessionManager.hlsAudioEnabled = enabled
-            sessionManager.hlsPlayer.value?.setAudioEnabled(enabled)
+            sessionManager.hlsPlayer.value?.setAudioEnabled(sessionManager.hlsAudioEnabled)
         }
 
-        val participantTrackMap = sessionManager.session.value?.subscriber?.value?.tracks ?: return
+        val subscriber = sessionManager.session.value?.subscriber?.value ?: return
+        val participantTrackMap = subscriber.tracks
 
-        val targetTracks = when {
-            sessionIds != null -> sessionIds.mapNotNull { participantTrackMap[it] }
-            else -> participantTrackMap.values.toList()
+        val targetSessionIds = sessionIds?.distinct() ?: participantTrackMap.keys.toList()
+        targetSessionIds.forEach { sessionId ->
+            val sessionTracks = participantTrackMap[sessionId] ?: return@forEach
+            val audioTracks = listOfNotNull(
+                sessionTracks[TrackType.TRACK_TYPE_AUDIO] as? AudioTrack,
+                sessionTracks[TrackType.TRACK_TYPE_SCREEN_SHARE_AUDIO] as? AudioTrack,
+            )
+            if (audioTracks.isEmpty()) return@forEach
+            sessionManager.incomingAudioPreference.applyFor(sessionId) { isEnabled ->
+                audioTracks.forEach { it.enableAudio(isEnabled) }
+            }
         }
-
-        targetTracks
-            .mapNotNull { it[TrackType.TRACK_TYPE_AUDIO] as? AudioTrack }
-            .forEach { it.enableAudio(enabled) }
+        subscriber.applyPendingIncomingAudioPreference()
     }
 }

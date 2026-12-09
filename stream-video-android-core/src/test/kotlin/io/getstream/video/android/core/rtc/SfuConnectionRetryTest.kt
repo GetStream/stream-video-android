@@ -155,7 +155,7 @@ class SfuConnectionRetryTest {
             every {
                 makeSubscriber(
                     any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
-                    isNull(), any(),
+                    isNull(), any(), any(),
                 )
             } returns subscriberMock
         }

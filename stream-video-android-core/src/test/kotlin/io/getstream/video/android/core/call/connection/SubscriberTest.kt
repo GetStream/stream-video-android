@@ -19,6 +19,7 @@ package io.getstream.video.android.core.call.connection
 import io.getstream.result.Result
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.api.SignalServerService
+import io.getstream.video.android.core.call.components.IncomingAudioPreference
 import io.getstream.video.android.core.call.utils.TrackOverridesHandler
 import io.getstream.video.android.core.internal.module.SfuConnectionModule
 import io.getstream.video.android.core.model.AudioTrack
@@ -125,6 +126,7 @@ class SubscriberTest {
                 fastReconnect = {},
                 onIceCandidateRequest = null,
                 sfuConnectionModule = mockSfuConnectionModule,
+                incomingAudioPreference = IncomingAudioPreference(),
             ),
             recordPrivateCalls = true,
         ) {
@@ -481,5 +483,186 @@ class SubscriberTest {
         // Should not throw
         subscriber.onRemoveStream(stream)
     }
+    //endregion
+
+    //region Incoming Audio Mute Persistence Tests
+
+    private fun subscriberWithPreference(preference: IncomingAudioPreference): Subscriber =
+        spyk(
+            Subscriber(
+                sessionId = "session-id",
+                sfuClient = mockSignalServer,
+                coroutineScope = testScope,
+                tracer = Tracer("subscriber").also { setEnabled(false) },
+                rejoin = {},
+                fastReconnect = {},
+                onIceCandidateRequest = null,
+                sfuConnectionModule = mockSfuConnectionModule,
+                incomingAudioPreference = preference,
+            ),
+            recordPrivateCalls = true,
+        ) {
+            every { this@spyk.connection } returns mockPeerConnection
+        }
+
+    @Test
+    fun `onNewStream disables audio track when incoming audio was muted beforehand`() = runTest {
+        val preference = IncomingAudioPreference().apply {
+            update(enabled = false, sessionIds = null)
+        }
+        val mutedSubscriber = subscriberWithPreference(preference)
+        mutedSubscriber.setTrackLookupPrefixes(mapOf("prefix-1" to "remote-1"))
+
+        val audioTrack = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "audio-1" }
+        val stream = MockMediaStream("prefix-1:${TrackType.TRACK_TYPE_AUDIO.value}", 1).apply {
+            addTrack(audioTrack)
+        }
+
+        mutedSubscriber.onNewStream(stream)
+
+        verify(exactly = 1) { audioTrack.setEnabled(false) }
+        verify(exactly = 0) { audioTrack.setEnabled(true) }
+    }
+
+    @Test
+    fun `onNewStream applies mute preference to screen share audio tracks`() = runTest {
+        val preference = IncomingAudioPreference().apply {
+            update(enabled = false, sessionIds = null)
+        }
+        val mutedSubscriber = subscriberWithPreference(preference)
+        mutedSubscriber.setTrackLookupPrefixes(mapOf("prefix-1" to "remote-1"))
+
+        val screenAudioTrack = mockk<RtcAudioTrack>(relaxed = true) {
+            every { id() } returns "screen-audio-1"
+        }
+        val stream = MockMediaStream(
+            "prefix-1:${TrackType.TRACK_TYPE_SCREEN_SHARE_AUDIO.value}",
+            1,
+        ).apply {
+            addTrack(screenAudioTrack)
+        }
+
+        mutedSubscriber.onNewStream(stream)
+
+        verify(exactly = 1) { screenAudioTrack.setEnabled(false) }
+        verify(exactly = 0) { screenAudioTrack.setEnabled(true) }
+        assertNotNull(mutedSubscriber.getTrack("remote-1", TrackType.TRACK_TYPE_SCREEN_SHARE_AUDIO))
+    }
+
+    @Test
+    fun `onAddTrack does not enable audio when incoming audio is disabled and prefixes are empty`() =
+        runTest {
+            val preference = IncomingAudioPreference().apply {
+                update(enabled = false, sessionIds = null)
+            }
+            val mutedSubscriber = subscriberWithPreference(preference)
+
+            val audioTrack = mockk<RtcAudioTrack>(relaxed = true) {
+                every { id() } returns "pending-audio-1"
+            }
+            val stream = MockMediaStream("prefix-1:${TrackType.TRACK_TYPE_AUDIO.value}", 1).apply {
+                addTrack(audioTrack)
+            }
+
+            // Stream arrives before setTrackLookupPrefixes (queued in pendingStreams).
+            mutedSubscriber.onAddTrack(null, arrayOf(stream))
+            mutedSubscriber.onNewStream(stream)
+
+            verify(atLeast = 1) { audioTrack.setEnabled(false) }
+            verify(exactly = 0) { audioTrack.setEnabled(true) }
+
+            // Flushing pendingStreams keeps the track disabled.
+            mutedSubscriber.setTrackLookupPrefixes(mapOf("prefix-1" to "remote-1"))
+            verify(exactly = 0) { audioTrack.setEnabled(true) }
+        }
+
+    @Test
+    fun `pending streams with per-session mute stay muted until resolved and then apply per-session policy`() =
+        runTest {
+            val preference = IncomingAudioPreference().apply {
+                update(enabled = false, sessionIds = listOf("s1"))
+            }
+            val sub = subscriberWithPreference(preference)
+
+            val s1Track = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a-s1" }
+            val s2Track = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a-s2" }
+            val s1Stream = MockMediaStream("p1:${TrackType.TRACK_TYPE_AUDIO.value}", 1).apply {
+                addTrack(s1Track)
+            }
+            val s2Stream = MockMediaStream("p2:${TrackType.TRACK_TYPE_AUDIO.value}", 2).apply {
+                addTrack(s2Track)
+            }
+
+            // Before lookup prefixes arrive, neither stream plays audio prematurely.
+            sub.onAddTrack(null, arrayOf(s1Stream, s2Stream))
+            sub.onNewStream(s1Stream)
+            sub.onNewStream(s2Stream)
+
+            verify(exactly = 0) { s1Track.setEnabled(true) }
+            verify(exactly = 0) { s2Track.setEnabled(true) }
+
+            // Once prefixes arrive, s1 stays muted and s2 is enabled.
+            sub.setTrackLookupPrefixes(mapOf("p1" to "s1", "p2" to "s2"))
+
+            verify(atLeast = 1) { s1Track.setEnabled(false) }
+            verify(exactly = 0) { s1Track.setEnabled(true) }
+            verify(exactly = 1) { s2Track.setEnabled(true) }
+        }
+
+    @Test
+    fun `setTrackLookupPrefixes with empty map retains pending streams until non-empty prefixes arrive`() =
+        runTest {
+            val preference = IncomingAudioPreference()
+            val sub = subscriberWithPreference(preference)
+
+            val audioTrack = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a-1" }
+            val stream = MockMediaStream("p1:${TrackType.TRACK_TYPE_AUDIO.value}", 1).apply {
+                addTrack(audioTrack)
+            }
+
+            sub.onNewStream(stream)
+            sub.setTrackLookupPrefixes(emptyMap())
+
+            assertNull(sub.getTrack("remote-1", TrackType.TRACK_TYPE_AUDIO))
+
+            sub.setTrackLookupPrefixes(mapOf("p1" to "remote-1"))
+
+            assertNotNull(sub.getTrack("remote-1", TrackType.TRACK_TYPE_AUDIO))
+            verify(atLeast = 1) { audioTrack.setEnabled(true) }
+        }
+
+    @Test
+    fun `onNewStream re-applies resolved session preference if setTrackLookupPrefixes drains pending stream concurrently`() =
+        runTest {
+            val preference = IncomingAudioPreference().apply {
+                update(enabled = false, sessionIds = listOf("s1"))
+            }
+            val sub = subscriberWithPreference(preference)
+
+            val recordedStates = mutableListOf<Boolean>()
+            var drained = false
+            val s2Track = mockk<RtcAudioTrack>(relaxed = true) {
+                every { id() } returns "a-s2"
+                every { setEnabled(any()) } answers {
+                    val enabled = firstArg<Boolean>()
+                    if (!enabled && !drained) {
+                        drained = true
+                        // Simulate setTrackLookupPrefixes draining pendingStreams and applying
+                        // s2's enabled preference before this stale unresolved apply finishes.
+                        sub.setTrackLookupPrefixes(mapOf("p2" to "s2"))
+                    }
+                    recordedStates.add(enabled)
+                    true
+                }
+            }
+            val s2Stream = MockMediaStream("p2:${TrackType.TRACK_TYPE_AUDIO.value}", 2).apply {
+                addTrack(s2Track)
+            }
+
+            sub.onNewStream(s2Stream)
+
+            assertTrue(drained)
+            assertEquals(true, recordedStates.last())
+        }
     //endregion
 }

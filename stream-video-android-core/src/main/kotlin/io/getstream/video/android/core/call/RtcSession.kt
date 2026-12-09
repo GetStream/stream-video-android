@@ -1413,7 +1413,15 @@ public open class RtcSession internal constructor(
             participant._videoPaused.value = paused
         }
         track?.enableVideo(videoEnabled)
-        track?.enableAudio(audioEnabled)
+        if (audioEnabled) {
+            track?.asAudioTrack()?.let { audioTrack ->
+                sessionManager.incomingAudioPreference.applyFor(sessionId) { isEnabled ->
+                    audioTrack.enableAudio(isEnabled)
+                }
+            }
+        } else {
+            track?.enableAudio(false)
+        }
     }
 
     private val atomicCleanup = AtomicUnitCall()
@@ -1605,6 +1613,7 @@ public open class RtcSession internal constructor(
             onIceCandidateRequest = ::sendIceCandidate,
             e2eeManager = call.e2eeManager,
             userIdForSession = { call.state.getParticipantBySessionId(it)?.userId?.value },
+            incomingAudioPreference = sessionManager.incomingAudioPreference,
         )
         return peerConnection
     }
