@@ -429,26 +429,61 @@ internal class Subscriber(
         val tracks = mutableListOf<TrackSubscriptionDetails>()
         otherParticipants.forEach { participant ->
             if (participant.videoEnabled.value) {
-                val track = TrackSubscriptionDetails(
-                    user_id = participant.userId.value,
-                    track_type = TrackType.TRACK_TYPE_VIDEO,
-                    dimension = defaultVideoDimension,
-                    session_id = participant.sessionId,
-                )
-                tracks.add(track)
+                recordedDefaultDimension(
+                    participant.sessionId,
+                    TrackType.TRACK_TYPE_VIDEO,
+                )?.let { dimension ->
+                    val track = TrackSubscriptionDetails(
+                        user_id = participant.userId.value,
+                        track_type = TrackType.TRACK_TYPE_VIDEO,
+                        dimension = dimension,
+                        session_id = participant.sessionId,
+                    )
+                    tracks.add(track)
+                }
             }
             if (participant.screenSharingEnabled.value) {
-                val track = TrackSubscriptionDetails(
-                    user_id = participant.userId.value,
-                    track_type = TrackType.TRACK_TYPE_SCREEN_SHARE,
-                    dimension = defaultVideoDimension,
-                    session_id = participant.sessionId,
-                )
-                tracks.add(track)
+                recordedDefaultDimension(
+                    participant.sessionId,
+                    TrackType.TRACK_TYPE_SCREEN_SHARE,
+                )?.let { dimension ->
+                    val track = TrackSubscriptionDetails(
+                        user_id = participant.userId.value,
+                        track_type = TrackType.TRACK_TYPE_SCREEN_SHARE,
+                        dimension = dimension,
+                        session_id = participant.sessionId,
+                    )
+                    tracks.add(track)
+                }
             }
         }
 
         return tracks
+    }
+
+    /**
+     * Resolves the subscription dimension for [participantSessionId] and [trackType] during
+     * default subscription setup so viewport dimensions recorded before SFU join acceptance
+     * (or across fast reconnect) are honored:
+     * - If no viewport has been recorded for this track yet, falls back to [defaultVideoDimension].
+     * - If at least one recorded viewport is visible, picks the largest visible dimension.
+     * - If viewports were recorded and all of them are hidden (`visible == false`), returns `null`
+     *   so the track is not subscribed.
+     */
+    private fun recordedDefaultDimension(
+        participantSessionId: String,
+        trackType: TrackType,
+    ): VideoDimension? {
+        val matching = trackDimensions.entries.filter { (key, _) ->
+            key.sessionId == participantSessionId && key.trackType == trackType
+        }
+        if (matching.isEmpty()) return defaultVideoDimension
+        val visible = matching.filter { it.value.visible }
+        if (visible.isEmpty()) return null
+        val largest = visible.maxBy {
+            it.value.dimensions.width.toLong() * it.value.dimensions.height.toLong()
+        }
+        return largest.value.dimensions.orThrottled()
     }
 
     private fun visibleTracks(remoteParticipants: List<ParticipantState>): List<TrackSubscriptionDetails> {
