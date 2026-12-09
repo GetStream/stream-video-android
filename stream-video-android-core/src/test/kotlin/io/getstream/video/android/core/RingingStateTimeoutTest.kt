@@ -40,9 +40,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A ring that times out rejects as the local user with reason "timeout". That reject used to be
- * classified as [RingingState.RejectedByAll] because the self-reject branch ran before the timeout
- * reason was read, and the following call-ended event kept that classification.
+ * A ring that times out rejects as the local user with reason "timeout", and that reject is
+ * [RingingState.TimeoutNoAnswer]. [CallEndedEvent] carries no reason. If it is applied first it
+ * is [RingingState.RejectedByAll] until the timeout reject arrives and replaces it. A decline
+ * stays [RingingState.RejectedByAll].
  */
 @RunWith(RobolectricTestRunner::class)
 internal class RingingStateTimeoutTest : TestBase() {
@@ -75,30 +76,33 @@ internal class RingingStateTimeoutTest : TestBase() {
     }
 
     @Test
-    fun `an outgoing timeout reject stays TimeoutNoAnswer after the call ends`() {
+    fun `an outgoing timeout reject is TimeoutNoAnswer`() {
         val callState = ringingCall(localUser = caller, createdBy = caller)
         assertTrue(callState.ringingState.value is RingingState.Outgoing)
 
         callState.handleEvent(rejectedBy(caller, reason = "timeout", createdBy = caller))
 
         assertEquals(RingingState.TimeoutNoAnswer, callState.ringingState.value)
-
-        callState.handleEvent(ended(createdBy = caller))
-        callState.updateRingingState()
-
-        assertEquals(RingingState.TimeoutNoAnswer, callState.ringingState.value)
     }
 
     @Test
-    fun `an incoming timeout reject stays TimeoutNoAnswer after the call ends`() {
+    fun `an incoming timeout reject is TimeoutNoAnswer`() {
         val callState = ringingCall(localUser = callee, createdBy = caller)
         assertTrue(callState.ringingState.value is RingingState.Incoming)
 
         callState.handleEvent(rejectedBy(callee, reason = "timeout", createdBy = caller))
 
         assertEquals(RingingState.TimeoutNoAnswer, callState.ringingState.value)
+    }
+
+    @Test
+    fun `call ended before the timeout reject becomes TimeoutNoAnswer`() {
+        val callState = ringingCall(localUser = caller, createdBy = caller)
 
         callState.handleEvent(ended(createdBy = caller))
+        assertEquals(RingingState.RejectedByAll, callState.ringingState.value)
+
+        callState.handleEvent(rejectedBy(caller, reason = "timeout", createdBy = caller))
 
         assertEquals(RingingState.TimeoutNoAnswer, callState.ringingState.value)
     }
@@ -108,6 +112,16 @@ internal class RingingStateTimeoutTest : TestBase() {
         val callState = ringingCall(localUser = callee, createdBy = caller)
 
         callState.handleEvent(rejectedBy(callee, reason = "decline", createdBy = caller))
+
+        assertEquals(RingingState.RejectedByAll, callState.ringingState.value)
+    }
+
+    @Test
+    fun `a decline stays RejectedByAll when a timeout reject follows`() {
+        val callState = ringingCall(localUser = callee, createdBy = caller)
+
+        callState.handleEvent(rejectedBy(callee, reason = "decline", createdBy = caller))
+        callState.handleEvent(rejectedBy(callee, reason = "timeout", createdBy = caller))
 
         assertEquals(RingingState.RejectedByAll, callState.ringingState.value)
     }

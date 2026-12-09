@@ -830,6 +830,13 @@ public class CallState(
     private var speakingWhileMutedResetJob: Job? = null
     private var autoJoiningCall: Job? = null
     private var ringingTimerJob: Job? = null
+
+    /**
+     * Alias of a reject this user already applied. [RingingState.RejectedByAll] from
+     * [CallEndedEvent] leaves this null, so a later timeout reject can still replace it.
+     * A decline records its alias and stays [RingingState.RejectedByAll].
+     */
+    private var selfRejectAlias: String? = null
     internal var acceptedOnThisDevice: Boolean = false
 
     /**
@@ -1495,13 +1502,17 @@ public class CallState(
     }
 
     /**
-     * A ring that already timed out must stay [RingingState.TimeoutNoAnswer] when a later
-     * event, such as the call ending, recomputes this state without a reject reason.
+     * A reject whose reason is [REJECT_REASON_TIMEOUT] is [RingingState.TimeoutNoAnswer].
+     * Any other reason, including none, is [RingingState.RejectedByAll].
+     *
+     * This does not consult the current ringing state. [updateRingingState] returns before
+     * it gets here once the state is already [RingingState.TimeoutNoAnswer], and a
+     * [RingingState.RejectedByAll] from a decline stays put. The one exception is a timeout
+     * reject that arrives after [CallEndedEvent]: that event has no reason, so it publishes
+     * [RingingState.RejectedByAll], and the timeout reject is then allowed back in.
      */
     private fun timeoutOrRejected(rejectReason: RejectReason?): RingingState {
-        return if (rejectReason?.alias == REJECT_REASON_TIMEOUT ||
-            _ringingState.value == RingingState.TimeoutNoAnswer
-        ) {
+        return if (rejectReason?.alias == REJECT_REASON_TIMEOUT) {
             RingingState.TimeoutNoAnswer
         } else {
             RingingState.RejectedByAll
@@ -1510,8 +1521,13 @@ public class CallState(
 
     internal fun updateRingingState(rejectReason: RejectReason? = null) {
         when (ringingState.value) {
-            RingingState.TimeoutNoAnswer, RingingState.RejectedByAll -> {
-                return
+            RingingState.TimeoutNoAnswer -> return
+            RingingState.RejectedByAll -> {
+                val timeoutAfterEnded =
+                    rejectReason?.alias == REJECT_REASON_TIMEOUT && selfRejectAlias == null
+                if (!timeoutAfterEnded) {
+                    return
+                }
             }
 
             else -> {}
@@ -1561,8 +1577,8 @@ public class CallState(
             RingingState.Active
         } else if (hasRingingCall && isCallEnded) {
             cancelTimeout()
-            // A timeout reject leaves the call, and the ended event arrives with no reason.
-            // Keep TimeoutNoAnswer so that follow-up does not look like everyone declined.
+            // call.ended has no reject reason. A timeout is TimeoutNoAnswer only when this
+            // call was given that reason; otherwise the ring ended as RejectedByAll.
             timeoutOrRejected(rejectReason)
         } else if (isRejectedByMe) {
             call.leave(
@@ -1574,6 +1590,7 @@ public class CallState(
             cancelTimeout()
             // The local auto-drop rejects as this user with reason "timeout". That used to
             // take this branch and report RejectedByAll before the timeout reason was read.
+            selfRejectAlias = rejectReason?.alias
             timeoutOrRejected(rejectReason)
         } else if (allOutgoingMembersRejected ||
             (rejectedBy.contains(createdBy?.id) && hasRingingCall)
@@ -1659,6 +1676,9 @@ public class CallState(
                 callJoinInterceptorProvider = null
             }
         } else {
+            if (state is RingingState.Outgoing || state is RingingState.Incoming) {
+                selfRejectAlias = null
+            }
             _ringingState.value = state
             activeStateGate.cleanup()
         }
@@ -1853,16 +1873,43 @@ public class CallState(
                         ringingState is RingingState.Outgoing && ringingState.acceptedByCallee
                     if (acceptedByCallee) {
                         logger.w { "[startRingingTimer] accepted but never joined, leaving without rejecting" }
+                        call.leave(
+                            CallLeaveReason.SdkDriven(
+                                cause = SdkCause.RING_TIMEOUT,
+                                message = "Outgoing call was accepted but never joined",
+                            ),
+                        )
                     } else {
-                        call.reject(reason = RejectReason.Custom(alias = REJECT_REASON_TIMEOUT))
+                        // reject() returns when the HTTP call finishes. call.rejected is
+                        // applied from the socket after that, and call.ended can be handled
+                        // first. Publishing TimeoutNoAnswer before the request means that
+                        // recompute returns immediately instead of becoming RejectedByAll.
+                        // The follow-up is its own job: call.ended cancels this timer.
+                        val leaveMessage = when (ringingState) {
+                            is RingingState.Outgoing -> "Outgoing call timed out with no answer"
+                            else -> "Incoming call timed out with no answer"
+                        }
+                        ringingLogger.d {
+                            "Updating ringing state ${_ringingState.value} -> ${RingingState.TimeoutNoAnswer}"
+                        }
+                        _ringingState.value = RingingState.TimeoutNoAnswer
+                        previousRingingStates.add(RingingState.TimeoutNoAnswer)
+                        call.stopRingStatePolling()
+                        UserScope(ClientScope()).launch {
+                            try {
+                                call.reject(
+                                    reason = RejectReason.Custom(alias = REJECT_REASON_TIMEOUT),
+                                )
+                            } finally {
+                                call.leave(
+                                    CallLeaveReason.SdkDriven(
+                                        cause = SdkCause.RING_TIMEOUT,
+                                        message = leaveMessage,
+                                    ),
+                                )
+                            }
+                        }
                     }
-
-                    val leaveMessage = when {
-                        acceptedByCallee -> "Outgoing call was accepted but never joined"
-                        ringingState is RingingState.Outgoing -> "Outgoing call timed out with no answer"
-                        else -> "Incoming call timed out with no answer"
-                    }
-                    call.leave(CallLeaveReason.SdkDriven(cause = SdkCause.RING_TIMEOUT, message = leaveMessage))
                 }
             } else {
                 logger.w { "[startRingingTimer] No autoCancelTimeoutMs set - call ring with no timeout" }
