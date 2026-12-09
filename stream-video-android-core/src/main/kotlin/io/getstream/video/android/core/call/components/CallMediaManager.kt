@@ -407,15 +407,27 @@ internal class CallMediaManager(
     fun disableLocalCapture() {
         stopScreenSharing()
         mediaManager.camera.disable()
-        mediaManager.microphone.disable()
+        mediaManager.microphone.disableWithoutSetup()
     }
 
-    fun cleanup() {
+    /**
+     * Releases process-wide audio routing (AudioSwitch / audio focus / communication audio mode).
+     * Must only be invoked when this call owns process audio.
+     */
+    fun releaseAudioRouting() {
+        mediaManager.releaseAudioRouting()
+    }
+
+    fun cleanup(releaseAudioRouting: Boolean = true) {
         // The wanted state must not outlive the call: a reused Call would otherwise re-apply it
         // to the factory built for the next session.
         resetDesiredAudioProcessing()
         resetDesiredHardwareNoiseSuppressor()
         resetDesiredHardwareAcousticEchoCanceler()
-        mediaManager.cleanup()
+        if (releaseAudioRouting) {
+            mediaManager.cleanup()
+        } else {
+            mediaManager.cleanup(releaseAudioRouting = false)
+        }
     }
 }
