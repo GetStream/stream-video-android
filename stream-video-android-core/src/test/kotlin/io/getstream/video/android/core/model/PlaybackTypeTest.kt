@@ -17,10 +17,8 @@
 package io.getstream.video.android.core.model
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import org.junit.Test
 
-@OptIn(ExperimentalStreamVideoApi::class)
 class PlaybackTypeTest {
 
     @Test

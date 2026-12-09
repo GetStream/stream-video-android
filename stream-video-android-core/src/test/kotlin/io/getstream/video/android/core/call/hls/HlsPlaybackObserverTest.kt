@@ -21,14 +21,12 @@ import io.getstream.video.android.core.call.hls.HlsPlaybackState.Buffering
 import io.getstream.video.android.core.call.hls.HlsPlaybackState.Ended
 import io.getstream.video.android.core.call.hls.HlsPlaybackState.Loading
 import io.getstream.video.android.core.call.hls.HlsPlaybackState.Playing
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Test
 
-@OptIn(ExperimentalStreamVideoApi::class)
 class HlsPlaybackObserverTest {
 
     private companion object {

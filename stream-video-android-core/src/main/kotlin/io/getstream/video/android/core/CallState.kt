@@ -106,7 +106,6 @@ import io.getstream.video.android.core.events.SFUHealthCheckEvent
 import io.getstream.video.android.core.events.SubscriberOfferEvent
 import io.getstream.video.android.core.events.TrackPublishedEvent
 import io.getstream.video.android.core.events.TrackUnpublishedEvent
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.model.Ingress
 import io.getstream.video.android.core.model.NetworkQuality
@@ -286,7 +285,6 @@ public class CallState(
         it is RealtimeConnection.Reconnecting
     }
 
-    @OptIn(ExperimentalStreamVideoApi::class)
     internal val _playbackType = MutableStateFlow<PlaybackType>(PlaybackType.WebRtc)
 
     /**
@@ -294,10 +292,7 @@ public class CallState(
      * served the call's HLS broadcast instead of joining the SFU, in which case this is
      * [PlaybackType.Hls] and participants carry no video or audio tracks. Back to
      * [PlaybackType.WebRtc] after leaving.
-     *
-     * Beta: HLS delivery is enabled per call type by Stream and may change.
      */
-    @ExperimentalStreamVideoApi
     public val playbackType: StateFlow<PlaybackType> = _playbackType
 
     internal val _hlsPlaybackState = MutableStateFlow<HlsPlaybackState?>(null)
@@ -311,10 +306,7 @@ public class CallState(
      * [Call.leave] and join a new [Call] from [StreamVideo.call] with the same type and id: the
      * new join returns the current playlist, or joins over WebRTC. A [Call] that was left cannot
      * be joined again.
-     *
-     * Beta: HLS delivery is enabled per call type by Stream and may change.
      */
-    @ExperimentalStreamVideoApi
     public val hlsPlaybackState: StateFlow<HlsPlaybackState?> = _hlsPlaybackState
 
     internal val _hlsPlaybackError = MutableStateFlow<HlsPlaybackError?>(null)
@@ -324,10 +316,7 @@ public class CallState(
      * minute stops with [HlsPlaybackError.Reason.Network]. Cleared when playback reaches
      * [HlsPlaybackState.Playing] again, and null while [playbackType] is not [PlaybackType.Hls].
      * See [hlsPlaybackState] for how to recover.
-     *
-     * Beta: HLS delivery is enabled per call type by Stream and may change.
      */
-    @ExperimentalStreamVideoApi
     public val hlsPlaybackError: StateFlow<HlsPlaybackError?> = _hlsPlaybackError
 
     private val internalParticipants = ConcurrentHashMap<SessionId, ParticipantState>()
@@ -1683,7 +1672,6 @@ public class CallState(
         upsertParticipants(participantStates)
     }
 
-    @OptIn(ExperimentalStreamVideoApi::class)
     private fun updateParticipantCounts(
         session: CallSessionResponse? = null,
         sfuHealthCheckEvent: SFUHealthCheckEvent? = null,
