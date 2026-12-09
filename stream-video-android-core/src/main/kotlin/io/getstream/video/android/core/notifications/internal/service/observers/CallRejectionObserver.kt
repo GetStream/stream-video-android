@@ -20,6 +20,7 @@ import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.RingingState
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.model.RejectReason
+import io.getstream.video.android.core.notifications.internal.service.HandledRingCallResolver
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -30,7 +31,9 @@ internal class CallRejectionObserver(
     fun observe() {
         call.scope.launch {
             call.state.ringingState.collectLatest { state ->
-                if (state is RingingState.RejectedByAll) {
+                if (state is RingingState.RejectedByAll &&
+                    !HandledRingCallResolver.isRejectRedundant(call, streamVideo.userId)
+                ) {
                     streamVideo.scope.launch {
                         call.reject(
                             source = "RingingState.RejectedByAll",
