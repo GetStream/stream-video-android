@@ -1146,6 +1146,8 @@ class PublisherTest {
             paramsOf(full),
             usesSvcCodec = false,
             enabledLayers = listOf(layerSetting("f", maxFramerate = 30)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
+            publishOptionId = 0,
         )
 
         assertEquals(15, full.maxFramerate)
@@ -1156,12 +1158,24 @@ class PublisherTest {
         val full = encoding("f", maxFramerate = 24)
 
         publisher.updateCaptureFrameRate(null)
-        publisher.updateEncodings(paramsOf(full), false, listOf(layerSetting("f", 24)))
+        publisher.updateEncodings(
+            paramsOf(full),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("f", 24)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
+            publishOptionId = 0,
+        )
         assertEquals(24, full.maxFramerate)
 
         // 29 fps is jitter on a 30 fps camera, not a slower camera.
         publisher.updateCaptureFrameRate(29)
-        publisher.updateEncodings(paramsOf(full), false, listOf(layerSetting("f", 30)))
+        publisher.updateEncodings(
+            paramsOf(full),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("f", 30)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
+            publishOptionId = 0,
+        )
         assertEquals(30, full.maxFramerate)
     }
 
@@ -1170,7 +1184,13 @@ class PublisherTest {
         publisher.updateCaptureFrameRate(30)
         val full = encoding("f", maxFramerate = 30)
 
-        publisher.updateEncodings(paramsOf(full), false, listOf(layerSetting("f", 20)))
+        publisher.updateEncodings(
+            paramsOf(full),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("f", 20)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
+            publishOptionId = 0,
+        )
 
         assertEquals(20, full.maxFramerate)
     }
@@ -1180,7 +1200,13 @@ class PublisherTest {
         publisher.updateCaptureFrameRate(15)
         val full = encoding("f", maxFramerate = 15)
 
-        publisher.updateEncodings(paramsOf(full), false, listOf(layerSetting("f", 0)))
+        publisher.updateEncodings(
+            paramsOf(full),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("f", 0)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
+            publishOptionId = 0,
+        )
 
         assertEquals(15, full.maxFramerate)
     }
@@ -1195,9 +1221,44 @@ class PublisherTest {
             usesSvcCodec = false,
             enabledLayers = listOf(layerSetting("q", 30)),
             trackType = TrackType.TRACK_TYPE_SCREEN_SHARE,
+            publishOptionId = 0,
         )
 
         assertEquals(30, screen.maxFramerate)
+    }
+
+    @Test
+    fun `addTransceiver preserves captureFormat maxFps when no capture frame rate is measured yet`() {
+        val videoTrack = mockk<org.webrtc.VideoTrack>(relaxed = true)
+        val full = encoding("f", maxFramerate = 15)
+        val sender = mockk<RtpSender>(relaxed = true) {
+            every { parameters } returns paramsOf(full)
+            every { setParameters(any()) } returns true
+        }
+        val transceiver = mockk<RtpTransceiver>(relaxed = true) {
+            every { this@mockk.sender } returns sender
+        }
+        every { mockPeerConnection.addTransceiver(videoTrack, any()) } returns transceiver
+
+        publisher.addTransceiver(
+            streamIdList = listOf("stream-1"),
+            captureFormat = CameraEnumerationAndroid.CaptureFormat(640, 480, 10, 15),
+            track = videoTrack,
+            publishOption = videoPublishOption,
+        )
+
+        // No measurement yet: addTransceiver must not overwrite captureFormat.maxFps() back to 30.
+        assertEquals(15, full.maxFramerate)
+        verify(exactly = 0) { sender.setParameters(any()) }
+
+        // Even after a lower measurement and a reset to null, the ceiling stays capped at 15 fps.
+        every { mockTransceiverCache.items() } returns listOf(
+            TransceiverId(videoPublishOption, transceiver),
+        )
+        publisher.updateCaptureFrameRate(10)
+        assertEquals(10, full.maxFramerate)
+        publisher.updateCaptureFrameRate(null)
+        assertEquals(15, full.maxFramerate)
     }
 
     @Test
@@ -1237,8 +1298,9 @@ class PublisherTest {
         val (_, sender) = liveTransceiver(videoPublishOption, paramsOf(full))
         publisher.updateEncodings(
             paramsOf(full),
-            false,
-            listOf(layerSetting("f", 20)),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("f", 20)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
             publishOptionId = videoPublishOption.id,
         )
         assertEquals(20, full.maxFramerate)
@@ -1445,7 +1507,7 @@ class PublisherTest {
         publisher.changePublishQuality(videoSender)
 
         // Then
-        coVerify(exactly = 0) { publisher.updateEncodings(any(), any(), any()) }
+        coVerify(exactly = 0) { publisher.updateEncodings(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -1474,7 +1536,7 @@ class PublisherTest {
         publisher.changePublishQuality(videoSender)
 
         // Then
-        coVerify(exactly = 0) { publisher.updateEncodings(any(), any(), any()) }
+        coVerify(exactly = 0) { publisher.updateEncodings(any(), any(), any(), any(), any()) }
     }
 
     @Test

@@ -29,6 +29,7 @@ import io.getstream.video.android.core.call.connection.utils.computeTransceiverE
 import io.getstream.video.android.core.call.connection.utils.findOptimalVideoLayers
 import io.getstream.video.android.core.call.connection.utils.isAudioTrackType
 import io.getstream.video.android.core.call.connection.utils.isSvcCodec
+import io.getstream.video.android.core.call.connection.utils.maxFps
 import io.getstream.video.android.core.call.connection.utils.resolveEncodingMaxFramerate
 import io.getstream.video.android.core.call.connection.utils.shouldApplyCaptureFrameRate
 import io.getstream.video.android.core.call.connection.utils.stringify
@@ -126,8 +127,18 @@ internal class Publisher(
 
     private val captureFrameRateLock = Any()
 
+    /**
+     * Serializes read-modify-write updates on `RtpSender.parameters` across [applyCaptureFrameRate],
+     * [changePublishQuality], [applyDegradationPreference], and [setAudioMaxBitrate] so concurrent
+     * writers cannot race on WebRTC's parameter transaction ID.
+     */
+    private val senderParamsLock = Any()
+
     /** The latest positive `max_framerate` the SFU asked for per encoding; the cap never exceeds it. */
     private val sfuMaxFramerates = ConcurrentHashMap<EncodingKey, Int>()
+
+    /** The negotiated capture-format `maxFps()` per (trackType, publishOptionId), preserved across resets. */
+    private val captureFormatMaxFramerates = ConcurrentHashMap<Pair<TrackType, Int>, Int>()
 
     private val defaultScreenShareFormat = CaptureFormat(1280, 720, 24, 30)
     private val defaultFormat = CaptureFormat(1280, 720, 24, 30)
@@ -418,12 +429,14 @@ internal class Publisher(
         }
         return senders.any { sender ->
             safeCallWithDefault(false) {
-                val params = sender.parameters ?: return@safeCallWithDefault false
-                if (params.encodings.isEmpty()) return@safeCallWithDefault false
-                params.encodings.forEach { it.maxBitrateBps = maxBitrateBps }
-                sender.setParameters(params).also { accepted ->
-                    logger.d {
-                        "[setAudioMaxBitrate] maxBitrateBps: $maxBitrateBps, accepted: $accepted"
+                synchronized(senderParamsLock) {
+                    val params = sender.parameters ?: return@safeCallWithDefault false
+                    if (params.encodings.isEmpty()) return@safeCallWithDefault false
+                    params.encodings.forEach { it.maxBitrateBps = maxBitrateBps }
+                    sender.setParameters(params).also { accepted ->
+                        logger.d {
+                            "[setAudioMaxBitrate] maxBitrateBps: $maxBitrateBps, accepted: $accepted"
+                        }
                     }
                 }
             }
@@ -553,8 +566,18 @@ internal class Publisher(
                 "Added ${publishOption.track_type} transceiver. (trackID: ${track.id()}, encodings: ${transceiver.sender?.parameters?.encodings?.joinToString { it.stringify() }})"
             }
             transceiverCache.add(publishOption, transceiver)
+            val formatKey = publishOption.track_type to publishOption.id
+            val formatMaxFps = captureFormat?.maxFps()
+            if (formatMaxFps != null) {
+                captureFormatMaxFramerates[formatKey] = formatMaxFps
+            } else {
+                captureFormatMaxFramerates.remove(formatKey)
+            }
             // The camera rate may have been measured while this transceiver was being built.
-            applyCaptureFrameRate(publishOption, transceiver.sender)
+            // Only apply when a measurement exists so we don't undo captureFormat.maxFps().
+            if (captureFrameRate != null) {
+                applyCaptureFrameRate(publishOption, transceiver.sender)
+            }
         } catch (e: Exception) {
             logger.e(e) { "Failed to add transceiver for ${publishOption.track_type}" }
         }
@@ -592,23 +615,29 @@ internal class Publisher(
     private fun applyCaptureFrameRate(publishOption: PublishOption, sender: RtpSender?) {
         if (publishOption.track_type != TrackType.TRACK_TYPE_VIDEO || sender == null) return
         safeCall {
-            val params = sender.parameters ?: return@safeCall
-            var changed = false
-            for (encoding in params.encodings) {
-                val ceiling = sfuMaxFramerates[
-                    EncodingKey(publishOption.track_type, publishOption.id, encoding.rid),
-                ] ?: publishOption.fps.takeIf { it > 0 } ?: DEFAULT_ENCODING_MAX_FRAMERATE
-                val target = resolveEncodingMaxFramerate(ceiling, captureFrameRate)
-                if (encoding.maxFramerate != target) {
-                    encoding.maxFramerate = target
-                    changed = true
+            synchronized(senderParamsLock) {
+                val params = sender.parameters ?: return@safeCall
+                val formatMaxFps =
+                    captureFormatMaxFramerates[publishOption.track_type to publishOption.id]
+                var changed = false
+                for (encoding in params.encodings) {
+                    val sfuCeiling = sfuMaxFramerates[
+                        EncodingKey(publishOption.track_type, publishOption.id, encoding.rid),
+                    ] ?: publishOption.fps.takeIf { it > 0 } ?: DEFAULT_ENCODING_MAX_FRAMERATE
+                    val ceiling = listOfNotNull(sfuCeiling, formatMaxFps).minOrNull()
+                        ?: DEFAULT_ENCODING_MAX_FRAMERATE
+                    val target = resolveEncodingMaxFramerate(ceiling, captureFrameRate)
+                    if (encoding.maxFramerate != target) {
+                        encoding.maxFramerate = target
+                        changed = true
+                    }
                 }
-            }
-            if (changed) {
-                val accepted = sender.setParameters(params)
-                logger.i {
-                    "[updateCaptureFrameRate] captureFps: $captureFrameRate, accepted: $accepted, " +
-                        "encodings: ${params.encodings.joinToString { it.stringify() }}"
+                if (changed) {
+                    val accepted = sender.setParameters(params)
+                    logger.i {
+                        "[updateCaptureFrameRate] captureFps: $captureFrameRate, accepted: $accepted, " +
+                            "encodings: ${params.encodings.joinToString { it.stringify() }}"
+                    }
                 }
             }
         }
@@ -760,10 +789,12 @@ internal class Publisher(
             ?: return
         safeCall {
             val sender = transceiver.sender ?: return@safeCall
-            val params = sender.parameters ?: return@safeCall
-            if (params.degradationPreference == preference) return@safeCall
-            params.degradationPreference = preference
-            sender.parameters = params
+            synchronized(senderParamsLock) {
+                val params = sender.parameters ?: return@safeCall
+                if (params.degradationPreference == preference) return@safeCall
+                params.degradationPreference = preference
+                sender.parameters = params
+            }
             logger.d {
                 "Applied initial degradationPreference=$preference for ${publishOption.track_type} (publishOptionId=${publishOption.id})"
             }
@@ -786,41 +817,46 @@ internal class Publisher(
             return
         }
 
-        val params = sender.parameters
-        if (params.encodings.isEmpty()) {
-            logger.w { "Update publish quality, No suitable video encoding quality found" }
-            return
-        }
-
-        val codecInUse = params.codecs.firstOrNull()
-        val usesSvcCodec = codecInUse != null && isSvcCodec(codecInUse.name)
-        var changed = updateEncodings(
-            params,
-            usesSvcCodec,
-            enabledLayers,
-            trackType = trackType,
-            publishOptionId = publishOptionId,
-        )
-
-        val degradationPreference = videoSender.degradation_preference.toRtcDegradationPreference()
-        if (degradationPreference != null && params.degradationPreference != degradationPreference) {
-            params.degradationPreference = degradationPreference
-            changed = true
-            logger.i {
-                "Update publish quality, applying degradationPreference=$degradationPreference"
+        synchronized(senderParamsLock) {
+            val params = sender.parameters
+            if (params.encodings.isEmpty()) {
+                logger.w { "Update publish quality, No suitable video encoding quality found" }
+                return
             }
-        }
 
-        val activeLayers = params.encodings.filter { it.active }
-        if (!changed) {
-            logger.i { "Update publish quality, no change: $activeLayers" }
-            return
-        }
+            val codecInUse = params.codecs.firstOrNull()
+            val usesSvcCodec = codecInUse != null && isSvcCodec(codecInUse.name)
+            var changed = updateEncodings(
+                params,
+                usesSvcCodec,
+                enabledLayers,
+                trackType = trackType,
+                publishOptionId = publishOptionId,
+            )
 
-        sender.parameters = params
-        logger.i { "Update publish quality, enabled rids: $activeLayers" }
-        activeLayers.forEach { layer ->
-            logger.i { "Update publish quality, enabled rid: ${layer.rid}" }
+            val degradationPreference = videoSender.degradation_preference.toRtcDegradationPreference()
+            if (degradationPreference != null && params.degradationPreference != degradationPreference) {
+                params.degradationPreference = degradationPreference
+                changed = true
+                logger.i {
+                    "Update publish quality, applying degradationPreference=$degradationPreference"
+                }
+            }
+
+            val activeLayers = params.encodings.filter { it.active }
+            if (!changed) {
+                logger.i { "Update publish quality, no change: $activeLayers" }
+                return
+            }
+
+            val accepted = sender.setParameters(params)
+            if (!accepted) {
+                logger.w { "Update publish quality, setParameters was rejected for rids: $activeLayers" }
+            }
+            logger.i { "Update publish quality, enabled rids: $activeLayers" }
+            activeLayers.forEach { layer ->
+                logger.i { "Update publish quality, enabled rid: ${layer.rid}" }
+            }
         }
     }
 
@@ -828,10 +864,17 @@ internal class Publisher(
         params: RtpParameters,
         usesSvcCodec: Boolean,
         enabledLayers: List<VideoLayerSetting>,
-        trackType: TrackType = TrackType.TRACK_TYPE_VIDEO,
-        publishOptionId: Int = 0,
+        trackType: TrackType,
+        publishOptionId: Int,
     ): Boolean {
-        val captureFps = if (trackType == TrackType.TRACK_TYPE_VIDEO) captureFrameRate else null
+        val captureFps = if (trackType == TrackType.TRACK_TYPE_VIDEO) {
+            listOfNotNull(
+                captureFormatMaxFramerates[trackType to publishOptionId],
+                captureFrameRate,
+            ).minOrNull()
+        } else {
+            null
+        }
         var changed = false
         for (encoder in params.encodings) {
             val layer = if (usesSvcCodec) {

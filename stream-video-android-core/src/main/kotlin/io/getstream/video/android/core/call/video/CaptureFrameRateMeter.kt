@@ -44,12 +44,15 @@ internal class CaptureFrameRateMeter(
 
     companion object {
         const val DEFAULT_WINDOW_MILLIS = 5_000L
+        const val MAX_FRAME_GAP_MILLIS = 1_000L
+        const val MIN_REPORTED_FPS = 5
         private const val NANOS_PER_MILLI = 1_000_000L
         private const val NANOS_PER_SECOND = 1_000_000_000.0
     }
 
     private val lock = Any()
     private var windowStartNanos = 0L
+    private var lastFrameNanos = 0L
     private var framesInWindow = 0
     private var lastReported: Int? = null
 
@@ -79,11 +82,15 @@ internal class CaptureFrameRateMeter(
     /** Counts a frame and returns the rate when the window completes, otherwise null. */
     private fun record(): Int? = synchronized(lock) {
         val now = nanoTime()
-        if (framesInWindow == 0) {
+        if (framesInWindow == 0 || now - lastFrameNanos > MAX_FRAME_GAP_MILLIS * NANOS_PER_MILLI) {
+            // Restart the window after a delivery gap (e.g. camera stall or AE warm-up) so a
+            // transient pause doesn't average the whole window down to 1-3 fps.
             windowStartNanos = now
+            lastFrameNanos = now
             framesInWindow = 1
             return null
         }
+        lastFrameNanos = now
         framesInWindow++
         val elapsedNanos = now - windowStartNanos
         if (elapsedNanos < windowMillis * NANOS_PER_MILLI) return null
@@ -92,11 +99,12 @@ internal class CaptureFrameRateMeter(
         val fps = (framesInWindow - 1) * NANOS_PER_SECOND / elapsedNanos
         windowStartNanos = now
         framesInWindow = 1
-        fps.roundToInt().coerceAtLeast(1)
+        fps.roundToInt().coerceAtLeast(MIN_REPORTED_FPS)
     }
 
     private fun resetWindow() = synchronized(lock) {
         windowStartNanos = 0L
+        lastFrameNanos = 0L
         framesInWindow = 0
     }
 

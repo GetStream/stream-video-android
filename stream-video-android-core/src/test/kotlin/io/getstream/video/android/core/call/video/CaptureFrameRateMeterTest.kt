@@ -191,4 +191,22 @@ class CaptureFrameRateMeterTest {
         gated.captureOneWindow(intervalMillis = 67)
         assertEquals(15, applied)
     }
+
+    @Test
+    fun `a delivery gap inside a window discards that window instead of capping low`() {
+        // Half a window at 30 fps, then a 3 s camera stall, then a full clean 30 fps window.
+        captureFrames(count = 75, intervalMillis = 33)
+        nowNanos += 3_000L * 1_000_000L
+        captureFrames(count = 160, intervalMillis = 33)
+
+        assertEquals(listOf<Int?>(30), reported)
+    }
+
+    @Test
+    fun `steady very low frame rates are floored to MIN_REPORTED_FPS`() {
+        // Steady 500 ms cadence (~2 fps) stays below the 1 s gap threshold and hits the floor.
+        captureFrames(count = 12, intervalMillis = 500)
+
+        assertEquals(listOf<Int?>(CaptureFrameRateMeter.MIN_REPORTED_FPS), reported)
+    }
 }
