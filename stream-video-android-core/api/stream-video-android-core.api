@@ -17746,6 +17746,7 @@ public final class io/getstream/video/android/core/notifications/internal/servic
 public final class io/getstream/video/android/core/notifications/internal/service/DefaultCallConfigurations {
 	public static final field INSTANCE Lio/getstream/video/android/core/notifications/internal/service/DefaultCallConfigurations;
 	public final fun getAudioCall ()Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfig;
+	public final fun getAudioRoom ()Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfig;
 	public final fun getDefault ()Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfig;
 	public final fun getLivestream ()Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfig;
 	public final fun getLivestreamAudioCall ()Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfig;

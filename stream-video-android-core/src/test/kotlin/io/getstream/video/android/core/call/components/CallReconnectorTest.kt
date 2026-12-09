@@ -18,7 +18,10 @@ package io.getstream.video.android.core.call.components
 
 import com.google.common.truth.Truth.assertThat
 import io.getstream.android.video.generated.models.JoinCallResponse
+import io.getstream.result.Error
+import io.getstream.result.Result.Failure
 import io.getstream.result.Result.Success
+import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.RealtimeConnection
@@ -33,12 +36,18 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Before
 import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Response
 import stream.video.sfu.models.WebsocketReconnectStrategy
 
 /**
@@ -152,6 +161,59 @@ class CallReconnectorTest {
     }
 
     @Test
+    fun `cancelActiveReconnect cancels an in-flight rejoin and frees the mutex without cancelling caller`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            val joinResponse = mockk<JoinCallResponse>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, joinResponse)
+            val gate = CompletableDeferred<Unit>()
+            var joinRequestCancelled = false
+            coEvery {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                try {
+                    gate.await()
+                } catch (ce: CancellationException) {
+                    joinRequestCancelled = true
+                    throw ce
+                }
+                Success(joinResponse)
+            }
+
+            val target = reconnector()
+            var callerContinuedAfterReconnect = false
+            val callerJob = launch {
+                target.reconnect(
+                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                    "rejoin",
+                )
+                callerContinuedAfterReconnect = true
+            }
+            testScheduler.runCurrent()
+
+            target.cancelActiveReconnect()
+            testScheduler.runCurrent()
+
+            assertThat(joinRequestCancelled).isTrue()
+            assertThat(callerJob.isCancelled).isFalse()
+            assertThat(callerContinuedAfterReconnect).isTrue()
+            assertThat(sessionManager.session.value).isSameInstanceAs(oldSession)
+
+            // A later reconnect can acquire the mutex and succeed.
+            coEvery {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            } returns Success(joinResponse)
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+            target.reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                "rejoin-after-cancel",
+            )
+            advanceUntilIdle()
+            assertThat(sessionManager.session.value).isSameInstanceAs(newSession)
+        }
+
+    @Test
     fun `fast reconnect without a session gives up and leaves`() = runTest(testDispatcher) {
         sessionManager.setActiveSession(null)
 
@@ -210,6 +272,111 @@ class CallReconnectorTest {
         advanceUntilIdle()
 
         verify { lifecycle.leave(any<CallLeaveReason>()) }
+    }
+
+    @Test
+    fun `a rejoin refused as unrecoverable leaves without another join`() = runTest(
+        testDispatcher,
+    ) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns refusedJoin("""{"code":17,"unrecoverable":true}""")
+
+        reconnector().reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+            "rejoin",
+        )
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        val joinAnalytics = callAnalytics.joinAnalytics
+        assertThat(connectionFlow.value)
+            .isInstanceOf(RealtimeConnection.ReconnectingFailed::class.java)
+        verify(exactly = 1) {
+            joinAnalytics.onJoinRequestPermanentError(any(), "SERVER_ERROR", any())
+        }
+        verify(exactly = 0) {
+            joinAnalytics.onJoinRequestRetryExhausted(any(), any(), any())
+        }
+        verify(exactly = 1) {
+            lifecycle.leave(
+                match<CallLeaveReason> {
+                    it is CallLeaveReason.Backend && it.cause == BackendCause.JOIN_UNRECOVERABLE
+                },
+            )
+        }
+        verify(
+            exactly = 0,
+        ) { sessionFactory.create(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a migrate refused as unrecoverable leaves without another join`() = runTest(
+        testDispatcher,
+    ) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns refusedJoin("""{"code":17,"unrecoverable":true}""")
+
+        reconnector().reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE,
+            "migrate",
+        )
+        advanceUntilIdle()
+
+        val joinAnalytics = callAnalytics.joinAnalytics
+        coVerify(exactly = 1) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        assertThat(connectionFlow.value)
+            .isInstanceOf(RealtimeConnection.ReconnectingFailed::class.java)
+        verify(exactly = 1) {
+            joinAnalytics.onJoinRequestPermanentError(any(), "SERVER_ERROR", any())
+        }
+        verify(exactly = 0) {
+            joinAnalytics.onJoinRequestRetryExhausted(any(), any(), any())
+        }
+        verify(exactly = 1) {
+            lifecycle.leave(
+                match<CallLeaveReason> {
+                    it is CallLeaveReason.Backend && it.cause == BackendCause.JOIN_UNRECOVERABLE
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `a refused rejoin without the unrecoverable flag is tried again`() = runTest(
+        testDispatcher,
+    ) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        val joinResponse = mockk<JoinCallResponse>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, joinResponse)
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        } returnsMany listOf(refusedJoin("""{"code":17}"""), Success(joinResponse))
+        coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+        reconnector().reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+            "rejoin",
+        )
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        assertThat(sessionManager.session.value).isSameInstanceAs(newSession)
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
     }
 
     @Test
@@ -327,6 +494,13 @@ class CallReconnectorTest {
         verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
         assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Reconnecting)
     }
+
+    private fun refusedJoin(body: String) = Failure(
+        Error.ThrowableError(
+            "Safe call failed with HTTP 403",
+            HttpException(Response.error<Any>(403, body.toResponseBody())),
+        ),
+    )
 
     /**
      * Wires up the shared happy-path state a rejoin/migrate needs: a resolvable location,

@@ -32,7 +32,10 @@ import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SignalWifiBad
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.getstream.log.StreamLog
+import io.getstream.video.android.compose.theme.ParticipantVideoFallbackContentParams
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.video.VideoScalingType.Companion.toCommonScalingType
 import io.getstream.video.android.compose.ui.components.video.config.VideoRendererConfig
@@ -64,6 +68,7 @@ import io.getstream.video.android.core.model.VideoTrack
 import io.getstream.video.android.ui.common.renderer.StreamVideoTextureViewRenderer
 import io.getstream.video.android.ui.common.util.StreamVideoUiDelicateApi
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
+import kotlinx.coroutines.delay
 import java.util.UUID
 
 @Composable
@@ -93,8 +98,42 @@ public fun VideoRenderer(
             return
         }
 
-        // Neutral placeholder rendered behind the video while the track is loading.
-        videoRendererConfig.fallbackContent.invoke(call)
+        val videoEnabledOverrides by call.state.participantVideoEnabledOverrides.collectAsStateWithLifecycle()
+        val isRenderingVideo = video?.enabled == true && !video.paused &&
+            isIncomingVideoEnabled(call, video.sessionId, videoEnabledOverrides)
+
+        // Tracks whether the bound track delivered its first frame. The tracker lives exactly as long as
+        // the renderer view below, so it starts over whenever the track is rebound, paused or disabled.
+        val hasBoundTrack = video?.track != null
+        val firstFrameTracker = remember(
+            video?.sessionId,
+            video?.type,
+            video?.track?.streamId,
+            isRenderingVideo,
+        ) { FirstFrameTracker() }
+        var isFirstFrameTimedOut by remember(firstFrameTracker) { mutableStateOf(false) }
+        val isFirstFrameRendered = firstFrameTracker.isRendered
+        LaunchedEffect(
+            firstFrameTracker,
+            isRenderingVideo,
+            hasBoundTrack,
+            isFirstFrameRendered,
+        ) {
+            isFirstFrameTimedOut = false
+            if (isRenderingVideo && hasBoundTrack && !isFirstFrameRendered) {
+                delay(FIRST_FRAME_TIMEOUT_MILLIS)
+                isFirstFrameTimedOut = true
+            }
+        }
+
+        // Neutral placeholder rendered behind the video while the track is loading. The default one swaps
+        // the loading indicator for the participant avatar if no frame arrives in time; custom content is
+        // rendered as is.
+        CompositionLocalProvider(
+            LocalVideoNoFrameSessionId provides (if (isFirstFrameTimedOut) video?.sessionId else null),
+        ) {
+            videoRendererConfig.fallbackContent.invoke(call)
+        }
 
         if (video?.paused == true) {
             videoRendererConfig.badNetworkContent.invoke(call)
@@ -110,9 +149,8 @@ public fun VideoRenderer(
                 }
             }
             val sessionId = video.sessionId
-            val videoEnabledOverrides by call.state.participantVideoEnabledOverrides.collectAsStateWithLifecycle()
 
-            if (isIncomingVideoEnabled(call, sessionId, videoEnabledOverrides)) {
+            if (isRenderingVideo) {
                 val mediaTrack = video.track
                 val trackType = video.type
                 key(mediaTrack?.streamId) {
@@ -153,7 +191,10 @@ public fun VideoRenderer(
                                             videoRenderer = this,
                                             sessionId = sessionId,
                                             trackType = trackType,
-                                            onRendered = onRendered,
+                                            onRendered = { renderer ->
+                                                firstFrameTracker.onFirstFrameRendered()
+                                                onRendered(renderer)
+                                            },
                                         )
                                         setMirror(videoRendererConfig.mirrorStream)
                                         setScalingType(
@@ -265,11 +306,73 @@ private fun setupVideo(
     }
 }
 
+/**
+ * Remembers whether the renderer view of a bound track received its first frame.
+ * Written from the WebRTC render thread, hence backed by snapshot state.
+ */
+private class FirstFrameTracker {
+    var isRendered by mutableStateOf(false)
+        private set
+
+    fun onFirstFrameRendered() {
+        isRendered = true
+    }
+}
+
+/**
+ * Holds the session id of the participant whose video track went without a first frame for longer than
+ * [VideoRendererConfig.firstFrameTimeoutMillis], or `null` otherwise. Read by
+ * [DefaultMediaTrackFallbackContent] to switch from the loading indicator to the participant avatar.
+ */
+private const val FIRST_FRAME_TIMEOUT_MILLIS = 4_000L
+
+private val LocalVideoNoFrameSessionId = compositionLocalOf<String?> { null }
+
 @Composable
 internal fun DefaultMediaTrackFallbackContent(
     modifier: Modifier,
-    @Suppress("UNUSED_PARAMETER") call: Call,
+    call: Call,
 ) {
+    val noFrameSessionId = LocalVideoNoFrameSessionId.current
+    if (noFrameSessionId != null) {
+        NoFrameFallbackContent(modifier, call, noFrameSessionId)
+    } else {
+        LoadingFallbackContent(modifier)
+    }
+}
+
+/**
+ * Shown instead of the loading indicator when a track is unmuted but never delivers a frame.
+ */
+@Composable
+private fun NoFrameFallbackContent(
+    modifier: Modifier,
+    call: Call,
+    sessionId: String,
+) {
+    val participant = remember(call, sessionId) {
+        call.state.getParticipantBySessionId(sessionId)
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(VideoTheme.colors.baseSheetTertiary)
+            .testTag("video_renderer_fallback_no_frame"),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (participant != null) {
+            VideoTheme.componentFactory.ParticipantVideoFallbackContent(
+                params = ParticipantVideoFallbackContentParams(
+                    call = call,
+                    participant = participant,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoadingFallbackContent(modifier: Modifier) {
     Box(
         modifier = modifier
             .fillMaxSize()

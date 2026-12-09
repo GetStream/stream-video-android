@@ -943,9 +943,34 @@ public class CallState(
 
             is CallAcceptedEvent -> {
                 call.recordRingParticipantStatusUpdate()
-                val newAcceptedBy = _acceptedBy.value.toMutableSet()
-                newAcceptedBy.add(event.user.id)
-                _acceptedBy.value = newAcceptedBy.toSet()
+                val previousSession = _session.value
+                event.call.session?.let { session ->
+                    // A delayed event for a session we have already left must not replace the
+                    // current session. A new session arrives through the call snapshot.
+                    if (previousSession != null && session.id != previousSession.id) {
+                        logger.d {
+                            "[handleEvent] Ignoring accept for session ${session.id}; " +
+                                "current is ${previousSession.id}"
+                        }
+                    } else {
+                        val mergedSession = mergeSessionSnapshot(
+                            previous = previousSession,
+                            incoming = session,
+                            clearRejectedUserId = event.user.id,
+                        )
+                        didUpdateSession(mergedSession)
+                        if (session.id == previousSession?.id) {
+                            _rejectedBy.value = (_rejectedBy.value + session.rejectedBy.keys) - event.user.id
+                            _acceptedBy.value = _acceptedBy.value + session.acceptedBy.keys + event.user.id
+                        } else {
+                            _rejectedBy.value = session.rejectedBy.keys - event.user.id
+                            _acceptedBy.value = session.acceptedBy.keys + event.user.id
+                        }
+                    }
+                } ?: run {
+                    _rejectedBy.value = _rejectedBy.value - event.user.id
+                    _acceptedBy.value = _acceptedBy.value + event.user.id
+                }
                 updateRingingState()
 
                 val callRingState = _ringingState.value
@@ -981,9 +1006,32 @@ public class CallState(
             is CallRejectedEvent -> {
                 call.recordRingParticipantStatusUpdate()
                 _createdBy.value = event.call.createdBy.toUser()
-                val new = _rejectedBy.value.toMutableSet()
-                new.add(event.user.id)
-                _rejectedBy.value = new.toSet()
+                val previousSession = _session.value
+                event.call.session?.let { session ->
+                    if (previousSession != null && session.id != previousSession.id) {
+                        logger.d {
+                            "[handleEvent] Ignoring reject for session ${session.id}; " +
+                                "current is ${previousSession.id}"
+                        }
+                    } else {
+                        val mergedSession = mergeSessionSnapshot(
+                            previous = previousSession,
+                            incoming = session,
+                            clearAcceptedUserId = event.user.id,
+                        )
+                        didUpdateSession(mergedSession)
+                        if (session.id == previousSession?.id) {
+                            _acceptedBy.value = (_acceptedBy.value + session.acceptedBy.keys) - event.user.id
+                            _rejectedBy.value = _rejectedBy.value + session.rejectedBy.keys + event.user.id
+                        } else {
+                            _acceptedBy.value = session.acceptedBy.keys - event.user.id
+                            _rejectedBy.value = session.rejectedBy.keys + event.user.id
+                        }
+                    }
+                } ?: run {
+                    _acceptedBy.value = _acceptedBy.value - event.user.id
+                    _rejectedBy.value = _rejectedBy.value + event.user.id
+                }
                 updateRingingState(
                     rejectReason = event.reason?.let {
                         when (it) {
@@ -1068,15 +1116,22 @@ public class CallState(
             }
 
             is CallCreatedEvent -> {
-                getOrCreateMembers(event.members)
-                updateFromResponse(event.call)
+                // A delayed creation snapshot must not clear an already-hydrated session.
+                val shouldApplyCall = _session.value == null ||
+                    event.call.session != null ||
+                    event.call.createdAt != _createdAt.value
+                getOrCreateMembers(event.members, updateRingingState = !shouldApplyCall)
+                if (shouldApplyCall) {
+                    updateFromResponse(event.call)
+                }
             }
 
             is CallRingEvent -> {
-                getOrCreateMembers(event.members)
-                updateFromResponse(event.call)
+                // Populate members (including caller) before updateFromResponse so
+                // updateRingingState runs once with both fresh members and the fresh
+                // call/session/settings snapshot (never reading stale endedAt/acceptedBy).
+                getOrCreateMembers(event.members, updateRingingState = false)
 
-                // Fill caller in members if not present
                 val memberMap = _members.value.toSortedMap()
                 if (!memberMap.contains(event.call.createdBy.id)) {
                     memberMap[event.call.createdBy.id] = MemberState(
@@ -1088,6 +1143,8 @@ public class CallState(
                     )
                     _members.value = memberMap
                 }
+
+                updateFromResponse(event.call)
             }
 
             is CallUpdatedEvent -> {
@@ -1458,7 +1515,13 @@ public class CallState(
             client.state.ringingCall.value != null && client.state.ringingCall.value?.id == call.id
         val userIsParticipant =
             _session.value?.participants?.find { it.user.id == client.userId } != null
-        val outgoingMembersCount = _members.value.filter { it.value.user.id != client.userId }.size
+        val outgoingMemberIds = _members.value.keys.filter { it != client.userId }
+        val isCreator = createdBy?.id == client.userId
+        val allOutgoingMembersRejected =
+            isCreator &&
+                outgoingMemberIds.isNotEmpty() &&
+                outgoingMemberIds.all { it in rejectedBy } &&
+                acceptedBy.isEmpty()
         val isCallEnded: Boolean = _endedAt.value != null
 
         ringingLogger.d { "Current: ${_ringingState.value}, call_id: ${call.cid}" }
@@ -1494,7 +1557,7 @@ public class CallState(
             ) // User rejected the call
             cancelTimeout()
             RingingState.RejectedByAll
-        } else if ((rejectedBy.isNotEmpty() && rejectedBy.size >= outgoingMembersCount) ||
+        } else if (allOutgoingMembersRejected ||
             (rejectedBy.contains(createdBy?.id) && hasRingingCall)
         ) {
             call.leave(CallLeaveReason.SdkDriven(cause = SdkCause.REJECTED_BY_ALL))
@@ -1590,12 +1653,23 @@ public class CallState(
     }
 
     /**
-     * Applies a polled ring state, reaching the same outcome a dropped ring event would have.
-     *
-     * The maps are merged rather than assigned: a poll must never narrow what we already know, and
-     * accepting one map while replacing another is how rejections get lost (see AND-1413).
+     * Applies a polled ring state, reaching the same outcome a dropped ring event would have:
+     * - Ignores responses whose [GetCallRingStateResponse.sessionId] does not match the current
+     *   active session.
+     * - When the call no longer has a current session (e.g. a server snapshot cleared it after
+     *   the ring ended while [io.getstream.video.android.core.ringing.RingStatePoller] was still
+     *   polling its latched session id), still records `endedAt` so the ring resolves, without
+     *   resurrecting stale `acceptedBy`/`rejectedBy` sets.
+     * - When the session matches, symmetrically merges `acceptedBy`, `rejectedBy`, and `missedBy`
+     *   into the current session (keeping existing WebSocket timestamps when both sides know a
+     *   user) so an in-flight poll never narrows what was already learned over WebSocket.
      */
     internal fun updateFromRingState(ringState: GetCallRingStateResponse) {
+        val currentSession = _session.value
+        if (currentSession != null && currentSession.id != ringState.sessionId) {
+            return
+        }
+
         // Checked before the accept maps: a ring that was accepted and then ended must not be
         // joined, and updateRingingState reads _endedAt to reach that conclusion.
         val endedAt = ringState.callEndedAt ?: ringState.sessionEndedAt
@@ -1603,11 +1677,19 @@ public class CallState(
             _endedAt.value = endedAt
         }
 
-        if (ringState.acceptedBy.isNotEmpty()) {
-            _acceptedBy.value = _acceptedBy.value + ringState.acceptedBy.keys
-        }
-        if (ringState.rejectedBy.isNotEmpty()) {
-            _rejectedBy.value = _rejectedBy.value + ringState.rejectedBy.keys
+        if (currentSession != null) {
+            // Keeps the existing timestamp when both sides know the user (Kotlin's `+` prefers RHS).
+            val updatedSession = currentSession.copy(
+                acceptedBy = ringState.acceptedBy + currentSession.acceptedBy,
+                rejectedBy = ringState.rejectedBy + currentSession.rejectedBy,
+                missedBy = ringState.missedBy + currentSession.missedBy,
+                endedAt = currentSession.endedAt ?: ringState.sessionEndedAt ?: ringState.callEndedAt,
+            )
+            _session.value = updatedSession
+            _acceptedBy.value = _acceptedBy.value + updatedSession.acceptedBy.keys
+            _rejectedBy.value = _rejectedBy.value + updatedSession.rejectedBy.keys
+        } else if (endedAt == null) {
+            return
         }
 
         updateRingingState()
@@ -1857,22 +1939,23 @@ public class CallState(
         return participantState
     }
 
-    internal fun getOrCreateMembers(members: List<MemberResponse>) {
+    internal fun getOrCreateMembers(
+        members: List<MemberResponse>,
+        updateRingingState: Boolean = true,
+    ) {
         val memberMap = _members.value.toSortedMap()
 
-        val memberStates = members.map {
+        members.forEach {
             val userId = it.user.id
-            val memberState = if (memberMap.contains(userId)) {
-                memberMap[userId]!!
-            } else {
-                val member = it.toMemberState()
-                memberMap[userId] = member
-                member
+            if (!memberMap.contains(userId)) {
+                memberMap[userId] = it.toMemberState()
             }
         }
         _members.value = memberMap
 
-        updateRingingState()
+        if (updateRingingState) {
+            updateRingingState()
+        }
     }
 
     fun getParticipantBySessionId(sessionId: String): ParticipantState? {
@@ -1899,10 +1982,27 @@ public class CallState(
         _blockedUserIds.value = response.blockedUserIds
         _egress.value = response.egress
         _broadcasting.value = response.egress.broadcasting
-        _session.value = response.session
-        _rejectedBy.value = response.session?.rejectedBy?.keys?.toSet() ?: emptySet()
-        val serverAcceptedBy = response.session?.acceptedBy?.keys?.toSet() ?: emptySet()
-        _acceptedBy.value = acceptedBy.value + serverAcceptedBy
+        val previousSession = _session.value
+        val newSession = response.session
+        val mergedSession = newSession?.let { mergeSessionSnapshot(previousSession, it) }
+        val serverRejectedBy = newSession?.rejectedBy?.keys?.toSet() ?: emptySet()
+        val serverAcceptedBy = newSession?.acceptedBy?.keys?.toSet() ?: emptySet()
+        if (newSession != null && newSession.id == previousSession?.id) {
+            // Same session: merge symmetrically so an in-flight call.get()/join() snapshot
+            // requested before a WebSocket accept/reject never drops what already arrived.
+            // A user the snapshot lists on only one side is removed from the other, so a
+            // missed accept-after-reject can still be corrected by the next snapshot.
+            val acceptedOnly = serverAcceptedBy - serverRejectedBy
+            val rejectedOnly = serverRejectedBy - serverAcceptedBy
+            _rejectedBy.value = (_rejectedBy.value + serverRejectedBy) - acceptedOnly
+            _acceptedBy.value = (_acceptedBy.value + serverAcceptedBy) - rejectedOnly
+        } else {
+            // New or cleared session: replace both sets symmetrically so prior-session entries
+            // never leak into a fresh ring attempt.
+            _rejectedBy.value = serverRejectedBy
+            _acceptedBy.value = serverAcceptedBy
+        }
+        _session.value = mergedSession
         _createdAt.value = response.createdAt
         _updatedAt.value = response.updatedAt
         _endedAt.value = response.endedAt
@@ -1915,10 +2015,54 @@ public class CallState(
         _transcribing.value = response.transcribing
         _team.value = response.team
         _thumbnail.value = response.thumbnails?.imageUrl
-        didUpdateSession(response.session)
+        didUpdateSession(mergedSession)
 
         updateRingingState()
         closedCaptionManager.handleCallUpdate(response)
+    }
+
+    /**
+     * Merges an incoming [CallSessionResponse] into [previous] when both belong to the same
+     * session so an out-of-order event or in-flight HTTP response never narrows the `session`
+     * snapshot's `acceptedBy`, `rejectedBy`, or `missedBy` maps.
+     */
+    private fun mergeSessionSnapshot(
+        previous: CallSessionResponse?,
+        incoming: CallSessionResponse,
+        clearAcceptedUserId: String? = null,
+        clearRejectedUserId: String? = null,
+    ): CallSessionResponse {
+        val prior = previous?.takeIf { it.id == incoming.id }
+        val baseAccepted = if (prior != null) {
+            incoming.acceptedBy + prior.acceptedBy
+        } else {
+            incoming.acceptedBy
+        }
+        val baseRejected = if (prior != null) {
+            incoming.rejectedBy + prior.rejectedBy
+        } else {
+            incoming.rejectedBy
+        }
+        val acceptedOnly = if (prior != null) incoming.acceptedBy.keys - incoming.rejectedBy.keys else emptySet()
+        val rejectedOnly = if (prior != null) incoming.rejectedBy.keys - incoming.acceptedBy.keys else emptySet()
+        val baseMissed = if (prior != null) {
+            incoming.missedBy + prior.missedBy
+        } else {
+            incoming.missedBy
+        }
+        val endedAt = if (prior != null) {
+            prior.endedAt ?: incoming.endedAt
+        } else {
+            incoming.endedAt
+        }
+        return incoming.copy(
+            acceptedBy = (if (clearAcceptedUserId != null) baseAccepted - clearAcceptedUserId else baseAccepted) -
+                rejectedOnly,
+            rejectedBy = (if (clearRejectedUserId != null) baseRejected - clearRejectedUserId else baseRejected) -
+                acceptedOnly,
+            missedBy = baseMissed,
+            endedAt = endedAt,
+        )
     }
 
     /**
@@ -1941,8 +2085,7 @@ public class CallState(
     }
 
     fun updateFromResponse(response: GetOrCreateCallResponse) {
-        val members = response.members
-        updateFromResponse(members)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
         applyCallResponse(response.call)
         publishServerSnapshot()
@@ -1953,22 +2096,22 @@ public class CallState(
     }
 
     fun updateFromResponse(response: UpdateCallResponse) {
-        applyCallResponse(response.call)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
-        updateFromResponse(response.members)
+        applyCallResponse(response.call)
         publishServerSnapshot()
     }
 
     fun updateFromResponse(response: GetCallResponse) {
-        applyCallResponse(response.call)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
-        updateFromResponse(response.members)
+        applyCallResponse(response.call)
         publishServerSnapshot()
     }
 
     fun updateFromResponse(response: JoinCallResponse) {
         _ownCapabilities.value = response.ownCapabilities
-        updateFromResponse(response.members)
+        getOrCreateMembers(response.members, updateRingingState = false)
         applyCallResponse(response.call)
         publishServerSnapshot()
     }
@@ -1978,9 +2121,9 @@ public class CallState(
     }
 
     fun updateFromResponse(callData: CallStateResponseFields) {
-        applyCallResponse(callData.call)
+        getOrCreateMembers(callData.members, updateRingingState = false)
         _ownCapabilities.value = callData.ownCapabilities
-        updateFromResponse(callData.members)
+        applyCallResponse(callData.call)
         publishServerSnapshot()
     }
 

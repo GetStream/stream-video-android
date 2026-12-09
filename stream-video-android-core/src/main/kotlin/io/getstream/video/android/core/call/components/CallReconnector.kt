@@ -16,7 +16,9 @@
 
 package io.getstream.video.android.core.call.components
 
+import io.getstream.android.video.generated.models.JoinCallResponse
 import io.getstream.log.taggedLogger
+import io.getstream.result.Result
 import io.getstream.result.Result.Success
 import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.CallLeaveReason
@@ -31,11 +33,18 @@ import io.getstream.video.android.core.analytics.reporting.model.AnalyticsCallAb
 import io.getstream.video.android.core.call.FastReconnectResult
 import io.getstream.video.android.core.call.SfuConnectionResult
 import io.getstream.video.android.core.model.toIceServer
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import stream.video.sfu.event.ReconnectDetails
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Outcome of a single reconnect attempt. Each reconnect method returns one of
@@ -57,6 +66,9 @@ private sealed class ReconnectOutcome {
 
     /** A transient failure occurred. The loop should retry with escalation. */
     data class Failed(val error: Exception) : ReconnectOutcome()
+
+    /** The coordinator refused the join and marked it unrecoverable. Terminal — don't retry. */
+    data class Unrecoverable(val reason: String) : ReconnectOutcome()
 }
 
 /**
@@ -90,6 +102,21 @@ internal class CallReconnector(
     private val network get() = clientImpl.coordinatorConnectionModule.networkStateProvider
 
     private val reconnectMutex = Mutex()
+
+    @Volatile
+    private var activeReconnectJob: Job? = null
+
+    /**
+     * Cancels any in-flight reconnect loop and waits for it to unwind and release [reconnectMutex].
+     * Called when an initial join is cancelled (for example by the join deadline) so a recovery
+     * REJOIN launched on the call scope cannot install a session after `join()` has failed.
+     */
+    internal suspend fun cancelActiveReconnect() {
+        val job = activeReconnectJob ?: return
+        if (job !== currentCoroutineContext()[Job]) {
+            job.cancelAndJoin()
+        }
+    }
 
     /**
      * SFU IDs (edge names) we failed to connect to (e.g. SFU_FULL). Sent in migrating_from_list
@@ -143,203 +170,252 @@ internal class CallReconnector(
             return
         }
         var currentStrategy = strategy
+        val mutexReleased = AtomicBoolean(false)
+        fun releaseMutex() {
+            if (mutexReleased.compareAndSet(false, true)) {
+                // Clear the active job before unlocking so a subsequent reconnect() cannot
+                // acquire the mutex and have its job reference overwritten by this cleanup.
+                activeReconnectJob = null
+                reconnectMutex.unlock()
+                logger.d {
+                    "[reconnect] Free reconnectMutex, initialStrategy: $strategy, finalStrategy: $currentStrategy"
+                }
+            }
+        }
         try {
-            // Re-check after acquiring the lock — bail only if the user left.
-            // We deliberately allow reconnect from Connected (SFU/network may
-            // request it) and from ReconnectingFailed (fresh trigger like
-            // network recovery should be retried).
-            val currentConn = state.connection.value
-            if (currentConn is RealtimeConnection.Disconnected) {
-                logger.d { "[reconnect] State is $currentConn — no reconnect needed ($reason)" }
-                return
-            }
-
-            val isMigrate = strategy ==
-                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE
-            state._connection.value = if (isMigrate) {
-                RealtimeConnection.Migrating
-            } else {
-                RealtimeConnection.Reconnecting
-            }
-
-            val loopStartTime = System.currentTimeMillis()
-            // Local iteration counter for this reconnect() invocation only.
-            // Controls MAX_RECONNECT_ATTEMPTS cap and FAST→REJOIN escalation.
-            // Distinct from the class-level reconnectAttempts which is cumulative.
-            var loopIteration = 0
-
-            while (true) {
-                // EARLY EXIT CASE 1 - State based
-                val connectionState = state.connection.value
-                if (connectionState is RealtimeConnection.Connected ||
-                    connectionState is RealtimeConnection.ReconnectingFailed ||
-                    connectionState is RealtimeConnection.Disconnected
-                ) {
-                    logger.i { "[reconnect] Loop finished — state=$connectionState" }
-                    break
-                }
-
-                // EARLY EXIT CASE 2 - count based
-                if (loopIteration >= MAX_RECONNECT_ATTEMPTS) {
-                    logger.w { "[reconnect] Max reconnect attempts ($MAX_RECONNECT_ATTEMPTS) reached — giving up" }
-                    state._connection.value = RealtimeConnection.ReconnectingFailed
-                    break
-                }
-
-                // EARLY EXIT CASE 3 - time based
-                val elapsedMs = System.currentTimeMillis() - loopStartTime
-                if (clientImpl.leaveAfterDisconnectSeconds > 0 &&
-                    elapsedMs / 1000 > clientImpl.leaveAfterDisconnectSeconds
-                ) {
-                    logger.w { "[reconnect] Disconnection timeout reached — giving up" }
-                    state._connection.value = RealtimeConnection.ReconnectingFailed
-                    break
-                }
-
-                // Wait for network before doing anything else. Polls without
-                // consuming the attempt budget — the elapsed-time guard below
-                // will still fire if we wait too long.
-                if (!network.isConnected()) {
-                    logger.d {
-                        "[reconnect] Network unavailable — waiting for connectivity (loopIteration=$loopIteration)"
-                    }
-                    delay(RECONNECT_DELAY_MS)
-                    continue
-                }
-
-                val currentTimeInMillis = System.currentTimeMillis()
-                if (currentTimeInMillis - loopStartTime >= sessionManager.reconnectDeadlineMillis) {
-                    currentStrategy = when (currentStrategy) {
-                        WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
-                        WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED,
-                        -> {
-                            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
+            // Run the loop in a dedicated child job so cancelActiveReconnect() cancels only the
+            // reconnect work and never cancels the caller's coroutine (e.g. a shared network
+            // listener dispatch loop).
+            coroutineScope {
+                val loopJob = launch(start = CoroutineStart.LAZY) {
+                    try {
+                        // Re-check after acquiring the lock — bail only if the user left.
+                        // We deliberately allow reconnect from Connected (SFU/network may
+                        // request it) and from ReconnectingFailed (fresh trigger like
+                        // network recovery should be retried).
+                        val currentConn = state.connection.value
+                        if (currentConn is RealtimeConnection.Disconnected) {
+                            logger.d { "[reconnect] State is $currentConn — no reconnect needed ($reason)" }
+                            return@launch
                         }
 
-                        else -> currentStrategy
-                    }
-                }
-
-                logger.i {
-                    "[reconnect] loopIteration=$loopIteration strategy=$currentStrategy reason=$reason"
-                }
-
-                // REJOIN and MIGRATE each issue a new backend join; FAST does not, so only they
-                // count against the rolling budget.
-                val issuesNewJoin = when (currentStrategy) {
-                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
-                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE,
-                    -> true
-                    else -> false
-                }
-                if (issuesNewJoin && !sessionManager.rejoinRateLimiter.tryRegister()) {
-                    logger.w { "[reconnect] Rejoin attempt limit reached — leaving call ($reason)" }
-                    lifecycle.leave(
-                        CallLeaveReason.SdkDriven(SdkCause.REJOIN_ATTEMPT_LIMIT_EXCEEDED),
-                    )
-                    break
-                }
-
-                val outcome = when (currentStrategy) {
-                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
-                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED,
-                    -> reconnectFast(reason)
-
-                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN -> {
-                        sessionManager.nonFastReconnectAttempts++
-                        reconnectRejoin(
-                            reason,
-                            JoinAnalyticsModel(
-                                sessionManager.nonFastReconnectAttempts,
-                                JoinReason.ReJoin,
-                            ),
-                        )
-                    }
-
-                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE -> {
-                        sessionManager.nonFastReconnectAttempts++
-                        reconnectMigrate(
-                            JoinAnalyticsModel(
-                                sessionManager.nonFastReconnectAttempts,
-                                JoinReason.Migrate,
-                            ),
-                        )
-                    }
-
-                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_DISCONNECT ->
-                        ReconnectOutcome.Disconnect
-                }
-
-                when (outcome) {
-                    is ReconnectOutcome.Success -> break
-
-                    is ReconnectOutcome.Disconnect -> {
-                        logger.w { "[reconnect] DISCONNECT requested — leaving call" }
-                        lifecycle.leave(
-                            CallLeaveReason.Backend(BackendCause.SFU_DISCONNECT),
-                        )
-                        break
-                    }
-
-                    is ReconnectOutcome.PreconditionNotMet -> {
-                        logger.w { "[reconnect] Precondition not met — giving up: ${outcome.reason}" }
-                        state._connection.value = RealtimeConnection.ReconnectingFailed
-                        break
-                    }
-
-                    is ReconnectOutcome.PeerConnectionStale -> {
-                        logger.w { "[reconnect] Peer connections stale — escalating to REJOIN" }
-                        delay(RECONNECT_DELAY_MS)
-                        loopIteration++
-                        currentStrategy = WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
-                    }
-
-                    is ReconnectOutcome.Failed -> {
-                        logger.w {
-                            "[reconnect] $currentStrategy (${sessionManager.nonFastReconnectAttempts}) failed: ${outcome.error.message}"
-                        }
-
-                        delay(RECONNECT_DELAY_MS)
-                        loopIteration++
-
-                        val wasMigrating = currentStrategy ==
+                        val isMigrate = strategy ==
                             WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE
-                        val pastFastReconnectDeadline = (System.currentTimeMillis() - loopStartTime) >
-                            sessionManager.reconnectDeadlineMillis
-                        val shouldEscalateToRejoin = wasMigrating ||
-                            pastFastReconnectDeadline
-
-                        if (shouldEscalateToRejoin) {
-                            currentStrategy = WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
+                        state._connection.value = if (isMigrate) {
+                            RealtimeConnection.Migrating
+                        } else {
+                            RealtimeConnection.Reconnecting
                         }
-                        logger.i { "[reconnect] Next strategy: $currentStrategy (loopIteration=$loopIteration)" }
+
+                        val loopStartTime = System.currentTimeMillis()
+                        // Local iteration counter for this reconnect() invocation only.
+                        // Controls MAX_RECONNECT_ATTEMPTS cap and FAST→REJOIN escalation.
+                        // Distinct from the class-level reconnectAttempts which is cumulative.
+                        var loopIteration = 0
+
+                        while (true) {
+                            // EARLY EXIT CASE 1 - State based
+                            val connectionState = state.connection.value
+                            if (connectionState is RealtimeConnection.Connected ||
+                                connectionState is RealtimeConnection.ReconnectingFailed ||
+                                connectionState is RealtimeConnection.Disconnected
+                            ) {
+                                logger.i { "[reconnect] Loop finished — state=$connectionState" }
+                                break
+                            }
+
+                            // EARLY EXIT CASE 2 - count based
+                            if (loopIteration >= MAX_RECONNECT_ATTEMPTS) {
+                                logger.w { "[reconnect] Max reconnect attempts ($MAX_RECONNECT_ATTEMPTS) reached — giving up" }
+                                state._connection.value = RealtimeConnection.ReconnectingFailed
+                                break
+                            }
+
+                            // EARLY EXIT CASE 3 - time based
+                            val elapsedMs = System.currentTimeMillis() - loopStartTime
+                            if (clientImpl.leaveAfterDisconnectSeconds > 0 &&
+                                elapsedMs / 1000 > clientImpl.leaveAfterDisconnectSeconds
+                            ) {
+                                logger.w { "[reconnect] Disconnection timeout reached — giving up" }
+                                state._connection.value = RealtimeConnection.ReconnectingFailed
+                                break
+                            }
+
+                            // Wait for network before doing anything else. Polls without
+                            // consuming the attempt budget — the elapsed-time guard below
+                            // will still fire if we wait too long.
+                            if (!network.isConnected()) {
+                                logger.d {
+                                    "[reconnect] Network unavailable — waiting for connectivity (loopIteration=$loopIteration)"
+                                }
+                                delay(RECONNECT_DELAY_MS)
+                                continue
+                            }
+
+                            val currentTimeInMillis = System.currentTimeMillis()
+                            if (currentTimeInMillis - loopStartTime >= sessionManager.reconnectDeadlineMillis) {
+                                currentStrategy = when (currentStrategy) {
+                                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED,
+                                    -> {
+                                        WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
+                                    }
+
+                                    else -> currentStrategy
+                                }
+                            }
+
+                            logger.i {
+                                "[reconnect] loopIteration=$loopIteration strategy=$currentStrategy reason=$reason"
+                            }
+
+                            // REJOIN and MIGRATE each issue a new backend join; FAST does not, so only they
+                            // count against the rolling budget.
+                            val issuesNewJoin = when (currentStrategy) {
+                                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE,
+                                -> true
+                                else -> false
+                            }
+                            if (issuesNewJoin && !sessionManager.rejoinRateLimiter.tryRegister()) {
+                                logger.w { "[reconnect] Rejoin attempt limit reached — leaving call ($reason)" }
+                                lifecycle.leave(
+                                    CallLeaveReason.SdkDriven(
+                                        SdkCause.REJOIN_ATTEMPT_LIMIT_EXCEEDED,
+                                    ),
+                                )
+                                break
+                            }
+
+                            val outcome = when (currentStrategy) {
+                                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED,
+                                -> reconnectFast(reason)
+
+                                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN -> {
+                                    sessionManager.nonFastReconnectAttempts++
+                                    reconnectRejoin(
+                                        reason,
+                                        JoinAnalyticsModel(
+                                            sessionManager.nonFastReconnectAttempts,
+                                            JoinReason.ReJoin,
+                                        ),
+                                    )
+                                }
+
+                                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE -> {
+                                    sessionManager.nonFastReconnectAttempts++
+                                    reconnectMigrate(
+                                        JoinAnalyticsModel(
+                                            sessionManager.nonFastReconnectAttempts,
+                                            JoinReason.Migrate,
+                                        ),
+                                    )
+                                }
+
+                                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_DISCONNECT ->
+                                    ReconnectOutcome.Disconnect
+                            }
+
+                            when (outcome) {
+                                is ReconnectOutcome.Success -> break
+
+                                is ReconnectOutcome.Disconnect -> {
+                                    logger.w { "[reconnect] DISCONNECT requested — leaving call" }
+                                    lifecycle.leave(
+                                        CallLeaveReason.Backend(BackendCause.SFU_DISCONNECT),
+                                    )
+                                    break
+                                }
+
+                                is ReconnectOutcome.PreconditionNotMet -> {
+                                    logger.w { "[reconnect] Precondition not met — giving up: ${outcome.reason}" }
+                                    state._connection.value = RealtimeConnection.ReconnectingFailed
+                                    break
+                                }
+
+                                is ReconnectOutcome.Unrecoverable -> {
+                                    val message =
+                                        "[reconnect] Join refused as unrecoverable — leaving call (${outcome.reason})"
+                                    logger.w { message }
+                                    state._connection.value = RealtimeConnection.ReconnectingFailed
+                                    callAnalytics.joinAnalytics.onJoinRequestPermanentError(
+                                        loopIteration,
+                                        AnalyticsCallAbortReason.SERVER_ERROR.name,
+                                        message,
+                                    )
+                                    lifecycle.leave(
+                                        CallLeaveReason.Backend(
+                                            BackendCause.JOIN_UNRECOVERABLE,
+                                            message,
+                                        ),
+                                    )
+                                    return@launch
+                                }
+
+                                is ReconnectOutcome.PeerConnectionStale -> {
+                                    logger.w { "[reconnect] Peer connections stale — escalating to REJOIN" }
+                                    delay(RECONNECT_DELAY_MS)
+                                    loopIteration++
+                                    currentStrategy = WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
+                                }
+
+                                is ReconnectOutcome.Failed -> {
+                                    logger.w {
+                                        "[reconnect] $currentStrategy (${sessionManager.nonFastReconnectAttempts}) failed: ${outcome.error.message}"
+                                    }
+
+                                    delay(RECONNECT_DELAY_MS)
+                                    loopIteration++
+
+                                    val wasMigrating = currentStrategy ==
+                                        WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE
+                                    val pastFastReconnectDeadline = (System.currentTimeMillis() - loopStartTime) >
+                                        sessionManager.reconnectDeadlineMillis
+                                    val shouldEscalateToRejoin = wasMigrating ||
+                                        pastFastReconnectDeadline
+
+                                    if (shouldEscalateToRejoin) {
+                                        currentStrategy = WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
+                                    }
+                                    logger.i { "[reconnect] Next strategy: $currentStrategy (loopIteration=$loopIteration)" }
+                                }
+                            }
+                        }
+
+                        if (state.connection.value is RealtimeConnection.ReconnectingFailed) {
+                            val message = "[reconnect] All recovery attempts exhausted — leaving call ($reason)"
+                            logger.w { message }
+                            callAnalytics.joinAnalytics.onJoinRequestRetryExhausted(
+                                loopIteration,
+                                AnalyticsCallAbortReason.RETRY_EXHAUSTED.name,
+                                message,
+                            )
+                            lifecycle.leave(
+                                CallLeaveReason.RetryExhausted(
+                                    loopIteration,
+                                    "reconnect-failed",
+                                    message,
+                                ),
+                            )
+                        }
+                    } finally {
+                        // Release before loopJob completes so cancelActiveReconnect()'s
+                        // cancelAndJoin() returns only after the mutex is free.
+                        releaseMutex()
                     }
                 }
-            }
-
-            if (state.connection.value is RealtimeConnection.ReconnectingFailed) {
-                val message = "[reconnect] All recovery attempts exhausted — leaving call ($reason)"
-                logger.w { message }
-                callAnalytics.joinAnalytics.onJoinRequestRetryExhausted(
-                    loopIteration,
-                    AnalyticsCallAbortReason.RETRY_EXHAUSTED.name,
-                    message,
-                )
-                lifecycle.leave(
-                    CallLeaveReason.RetryExhausted(
-                        loopIteration,
-                        "reconnect-failed",
-                        message,
-                    ),
-                )
+                // Covers cancellation before loopJob's body starts (e.g. a race between publishing
+                // activeReconnectJob and calling loopJob.start()).
+                loopJob.invokeOnCompletion { releaseMutex() }
+                activeReconnectJob = loopJob
+                loopJob.start()
+                loopJob.join()
             }
         } finally {
-            // Always release the mutex — even on exceptions or coroutine
-            // cancellation — so future reconnect() calls aren't permanently blocked.
-            reconnectMutex.unlock()
-            logger.d {
-                "[reconnect] Free reconnectMutex, initialStrategy: $strategy, finalStrategy: $currentStrategy"
-            }
+            // Belt-and-suspenders: if anything fails before loopJob is launched, never leak the
+            // mutex.
+            releaseMutex()
         }
     }
 
@@ -397,9 +473,7 @@ internal class CallReconnector(
             joinAnalyticsModel = joinAnalyticsModel,
         )
         if (joinResponse !is Success) {
-            return ReconnectOutcome.Failed(
-                Exception("Failed to get join response: ${joinResponse.errorOrNull()}"),
-            )
+            return joinFailureOutcome(joinResponse, "Failed to get join response")
         }
 
         val cred = joinResponse.value.credentials
@@ -465,11 +539,7 @@ internal class CallReconnector(
                 joinAnalyticsModel = joinAnalyticsModel,
             )
         if (joinResponse !is Success) {
-            return ReconnectOutcome.Failed(
-                Exception(
-                    "Failed to get join response during migration: ${joinResponse.errorOrNull()}",
-                ),
-            )
+            return joinFailureOutcome(joinResponse, "Failed to get join response during migration")
         }
 
         val cred = joinResponse.value.credentials
@@ -515,6 +585,23 @@ internal class CallReconnector(
             }
         } finally {
             oldSession.finalizeMigration()
+        }
+    }
+
+    /**
+     * A failed rejoin or migrate join is retried by the loop, unless the coordinator marked it
+     * unrecoverable: a refused join (such as one of an ended single-use call) never succeeds.
+     */
+    private fun joinFailureOutcome(
+        joinResponse: Result<JoinCallResponse>,
+        message: String,
+    ): ReconnectOutcome {
+        val error = joinResponse.errorOrNull()
+        val detail = "$message: $error"
+        return if (error != null && JoinRetryPolicy.isUnrecoverable(error)) {
+            ReconnectOutcome.Unrecoverable(detail)
+        } else {
+            ReconnectOutcome.Failed(Exception(detail))
         }
     }
 
