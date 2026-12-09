@@ -82,13 +82,20 @@ Once triggered, the reconnect loop runs with the following logic:
                                    Escalate to            Keep current
                                    REJOIN if:             strategy
                                    • was MIGRATE OR
-                                   • past SFU deadline
+                                   • past SFU deadline OR
+                                   • 3 FAST/UNSPECIFIED failures OR
+                                   • SFU answered REJOIN
                                           │                     │
                                           └──────────┬──────────┘
                                                      │
                                                      ▼
                                               delay(500ms)
+                                              (skipped when the SFU
+                                              answered REJOIN)
                                               loop back ↑
+
+A REJOIN requested while the loop runs is recorded and applied at the
+top of the next iteration (FAST / UNSPECIFIED → REJOIN).
 ```
 
 ### Escalation Rules
@@ -102,10 +109,13 @@ Strategies only escalate upward, never downward:
 
 ### Escalation from FAST to REJOIN happens when ANY of these is true:
 
-1. The elapsed time exceeds the **SFU's fast-reconnect deadline** (`fastReconnectDeadlineSeconds`, provided in `JoinCallResponse`). The loop checks this before the attempt, and again after a failure.
-2. A peer connection is in **CLOSED** state (the underlying object is disposed and cannot be restarted with ICE — only a full REJOIN with new peer connections can recover)
+1. **The SFU asked for REJOIN.** A failed FAST attempt carries the strategy from the SFU socket state (`SfuConnectionResult.Failure.reconnectStrategy`, filled from `DisconnectedTemporarily`; passed on through `FastReconnectResult.Failed` and `ReconnectOutcome.Failed`). The SFU no longer knows this participant (for example `PARTICIPANT_NOT_FOUND` after the app was frozen), so another FAST attempt cannot succeed. The loop switches to REJOIN and **skips the 500 ms delay** for that step.
+2. **A REJOIN was requested while the loop was already running.** `reconnect(REJOIN)` no longer returns silently when the loop holds `reconnectMutex`. It records a pending REJOIN, and the running loop upgrades FAST / UNSPECIFIED to REJOIN at the start of its next iteration. This is what lets a `PARTICIPANT_NOT_FOUND` on a publisher RPC (mapped to REJOIN) take effect while FAST is still retrying. A later FAST request never downgrades a pending REJOIN. The pending upgrade is cleared in the loop's `finally`, in the same step that releases the mutex, so a finished or cancelled loop cannot force the next reconnect to REJOIN.
+3. **3 FAST / UNSPECIFIED attempts failed in this loop** (`MAX_FAST_RECONNECT_ATTEMPTS`). Failed REJOIN and MIGRATE iterations do not count.
+4. The elapsed time exceeds the **SFU's fast-reconnect deadline** (`fastReconnectDeadlineSeconds`, provided in `JoinCallResponse`)
+5. A peer connection is in **CLOSED** state (the underlying object is disposed and cannot be restarted with ICE — only a full REJOIN with new peer connections can recover). This escalates after the normal 500 ms delay (`PeerConnectionStale`).
 
-`MAX_FAST_RECONNECT_ATTEMPTS` (3) is declared on `CallReconnector` and named in its KDoc. The loop does not read it, so three FAST failures do not by themselves escalate.
+A refused coordinator join that is marked unrecoverable ends the loop with `ReconnectingFailed` instead of escalating or retrying.
 
 ---
 
@@ -135,7 +145,7 @@ If the network drops and the reconnect loop was never started (because the trigg
 
 | Constant | Default Value | Source | Purpose |
 |----------|--------------|--------|---------|
-| `MAX_FAST_RECONNECT_ATTEMPTS` | 3 | Client | Declared on the reconnector. The loop does not count FAST failures against it. FAST escalates when the SFU deadline passes or a peer connection is closed. |
+| `MAX_FAST_RECONNECT_ATTEMPTS` | 3 | Client | Failed FAST/UNSPECIFIED attempts in one loop before escalating to REJOIN |
 | `MAX_RECONNECT_ATTEMPTS` | 10 | Client | Absolute cap on total loop iterations (all strategies combined) |
 | `RECONNECT_DELAY_MS` | 500 ms | Client | Delay between consecutive reconnect attempts |
 | `fastReconnectDeadlineSeconds` | ~10 s (default) | SFU (via `JoinCallResponse`) | Time window in which the SFU preserves session state for fast reconnect |

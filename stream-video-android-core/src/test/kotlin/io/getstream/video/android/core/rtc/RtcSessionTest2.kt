@@ -472,6 +472,109 @@ class RtcSessionTest2 {
 
     @Suppress("DEPRECATION")
     @Test
+    fun `connectInternal carries the SFU reconnect strategy of a temporary disconnect`() =
+        runTest(testDispatcher) {
+            val sfuSocketStateFlow = MutableStateFlow<SfuSocketState>(
+                SfuSocketState.Disconnected.Stopped,
+            )
+            val mockSocketConnection = mockk<SfuSocketConnection>(relaxed = true)
+            every { mockSocketConnection.state() } returns sfuSocketStateFlow
+            coEvery { mockSocketConnection.connect(any()) } coAnswers {
+                sfuSocketStateFlow.value =
+                    SfuSocketState.Disconnected.DisconnectedTemporarily(
+                        Error.NetworkError(
+                            message = "PARTICIPANT_NOT_FOUND",
+                            serverErrorCode = VideoErrorCode.SOCKET_FAILURE.code,
+                            statusCode = -1,
+                        ),
+                        WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                    )
+            }
+            val sfuSocketModule = mockk<SfuConnectionModule>(relaxed = true)
+            every { sfuSocketModule.socketConnection } returns mockSocketConnection
+
+            val rtcSession = spyk(
+                RtcSession(
+                    client = mockStreamVideo,
+                    powerManager = mockPowerManager,
+                    call = mockCall,
+                    sessionManager = CallSessionManager(),
+                    sessionId = "test-session-id",
+                    apiKey = "test-api-key",
+                    lifecycle = mockLifecycle,
+                    sfuUrl = "https://test-sfu.stream.com",
+                    sfuWsUrl = "wss://test-sfu.stream.com",
+                    sfuToken = "fake-sfu-token",
+                    sfuName = "test-sfu-edge",
+                    clientImpl = mockVideoClient,
+                    coroutineScope = testScope,
+                    remoteIceServers = emptyList(),
+                    sfuConnectionModuleProvider = { sfuSocketModule },
+                    sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+                ),
+            )
+            coJustRun { rtcSession.sendCallStats(any(), any()) }
+
+            val result = rtcSession.connectInternal()
+
+            assertTrue(result is SfuConnectionResult.Failure)
+            assertEquals(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                (result as SfuConnectionResult.Failure).reconnectStrategy,
+            )
+        }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun `connectInternal leaves the reconnect strategy empty on a permanent disconnect`() =
+        runTest(testDispatcher) {
+            val sfuSocketStateFlow = MutableStateFlow<SfuSocketState>(
+                SfuSocketState.Disconnected.Stopped,
+            )
+            val mockSocketConnection = mockk<SfuSocketConnection>(relaxed = true)
+            every { mockSocketConnection.state() } returns sfuSocketStateFlow
+            coEvery { mockSocketConnection.connect(any()) } coAnswers {
+                sfuSocketStateFlow.value = SfuSocketState.Disconnected.DisconnectedPermanently(
+                    Error.NetworkError(
+                        message = "permanent auth error",
+                        serverErrorCode = 0,
+                        statusCode = -1,
+                    ),
+                )
+            }
+            val sfuSocketModule = mockk<SfuConnectionModule>(relaxed = true)
+            every { sfuSocketModule.socketConnection } returns mockSocketConnection
+
+            val rtcSession = spyk(
+                RtcSession(
+                    client = mockStreamVideo,
+                    powerManager = mockPowerManager,
+                    call = mockCall,
+                    sessionManager = CallSessionManager(),
+                    sessionId = "test-session-id",
+                    apiKey = "test-api-key",
+                    lifecycle = mockLifecycle,
+                    sfuUrl = "https://test-sfu.stream.com",
+                    sfuWsUrl = "wss://test-sfu.stream.com",
+                    sfuToken = "fake-sfu-token",
+                    sfuName = "test-sfu-edge",
+                    clientImpl = mockVideoClient,
+                    coroutineScope = testScope,
+                    remoteIceServers = emptyList(),
+                    sfuConnectionModuleProvider = { sfuSocketModule },
+                    sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+                ),
+            )
+            coJustRun { rtcSession.sendCallStats(any(), any()) }
+
+            val result = rtcSession.connectInternal()
+
+            assertTrue(result is SfuConnectionResult.Failure)
+            assertEquals(null, (result as SfuConnectionResult.Failure).reconnectStrategy)
+        }
+
+    @Suppress("DEPRECATION")
+    @Test
     fun `connectInternal returns non-recoverable Failed on a permanent disconnect`() =
         runTest(testDispatcher) {
             val sfuSocketStateFlow = MutableStateFlow<SfuSocketState>(
