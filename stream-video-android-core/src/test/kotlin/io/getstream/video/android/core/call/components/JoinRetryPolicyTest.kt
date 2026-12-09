@@ -117,7 +117,9 @@ class JoinRetryPolicyTest {
         assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(20_000, 500, budget)).isTrue()
         assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(29_500, 500, budget)).isFalse()
         assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(budget, 0, budget)).isFalse()
-        assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(budget + 1, 0, 0)).isTrue()
+        assertThat(
+            JoinRetryPolicy.hasTimeForAnotherAttempt(1_000, Long.MAX_VALUE, budget),
+        ).isFalse()
     }
 
     @Test

@@ -21,6 +21,7 @@ import io.getstream.android.video.generated.models.JoinCallResponse
 import io.getstream.result.Error
 import io.getstream.result.Result.Failure
 import io.getstream.result.Result.Success
+import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.RealtimeConnection
@@ -35,7 +36,9 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -157,6 +160,47 @@ class CallReconnectorTest {
     }
 
     @Test
+    fun `cancelActiveReconnect cancels an in-flight rejoin and frees the mutex`() = runTest(
+        testDispatcher,
+    ) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        val joinResponse = mockk<JoinCallResponse>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, joinResponse)
+        val gate = CompletableDeferred<Unit>()
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            gate.await()
+            Success(joinResponse)
+        }
+
+        val target = reconnector()
+        val job = launch {
+            target.reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                "rejoin",
+            )
+        }
+        testScheduler.runCurrent()
+
+        target.cancelActiveReconnect()
+
+        assertThat(job.isCancelled).isTrue()
+        // A later reconnect can acquire the mutex and succeed.
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns Success(joinResponse)
+        coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+        target.reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+            "rejoin-after-cancel",
+        )
+        advanceUntilIdle()
+        assertThat(sessionManager.session.value).isSameInstanceAs(newSession)
+    }
+
+    @Test
     fun `fast reconnect without a session gives up and leaves`() = runTest(testDispatcher) {
         sessionManager.setActiveSession(null)
 
@@ -237,9 +281,22 @@ class CallReconnectorTest {
         coVerify(exactly = 1) {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
         }
+        val joinAnalytics = callAnalytics.joinAnalytics
         assertThat(connectionFlow.value)
             .isInstanceOf(RealtimeConnection.ReconnectingFailed::class.java)
-        verify { lifecycle.leave(any<CallLeaveReason>()) }
+        verify(exactly = 1) {
+            joinAnalytics.onJoinRequestPermanentError(any(), "SERVER_ERROR", any())
+        }
+        verify(exactly = 0) {
+            joinAnalytics.onJoinRequestRetryExhausted(any(), any(), any())
+        }
+        verify(exactly = 1) {
+            lifecycle.leave(
+                match<CallLeaveReason> {
+                    it is CallLeaveReason.Backend && it.cause == BackendCause.JOIN_UNRECOVERABLE
+                },
+            )
+        }
         verify(
             exactly = 0,
         ) { sessionFactory.create(any(), any(), any(), any(), any(), any(), any()) }
@@ -262,12 +319,25 @@ class CallReconnectorTest {
         )
         advanceUntilIdle()
 
+        val joinAnalytics = callAnalytics.joinAnalytics
         coVerify(exactly = 1) {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
         }
         assertThat(connectionFlow.value)
             .isInstanceOf(RealtimeConnection.ReconnectingFailed::class.java)
-        verify { lifecycle.leave(any<CallLeaveReason>()) }
+        verify(exactly = 1) {
+            joinAnalytics.onJoinRequestPermanentError(any(), "SERVER_ERROR", any())
+        }
+        verify(exactly = 0) {
+            joinAnalytics.onJoinRequestRetryExhausted(any(), any(), any())
+        }
+        verify(exactly = 1) {
+            lifecycle.leave(
+                match<CallLeaveReason> {
+                    it is CallLeaveReason.Backend && it.cause == BackendCause.JOIN_UNRECOVERABLE
+                },
+            )
+        }
     }
 
     @Test
