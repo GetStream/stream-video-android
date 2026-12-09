@@ -945,18 +945,27 @@ public class CallState(
                 call.recordRingParticipantStatusUpdate()
                 val previousSession = _session.value
                 event.call.session?.let { session ->
-                    val mergedSession = mergeSessionSnapshot(
-                        previous = previousSession,
-                        incoming = session,
-                        clearRejectedUserId = event.user.id,
-                    )
-                    didUpdateSession(mergedSession)
-                    if (session.id == previousSession?.id) {
-                        _rejectedBy.value = (_rejectedBy.value + session.rejectedBy.keys) - event.user.id
-                        _acceptedBy.value = _acceptedBy.value + session.acceptedBy.keys + event.user.id
+                    // A delayed event for a session we have already left must not replace the
+                    // current session. A new session arrives through the call snapshot.
+                    if (previousSession != null && session.id != previousSession.id) {
+                        logger.d {
+                            "[handleEvent] Ignoring accept for session ${session.id}; " +
+                                "current is ${previousSession.id}"
+                        }
                     } else {
-                        _rejectedBy.value = session.rejectedBy.keys - event.user.id
-                        _acceptedBy.value = session.acceptedBy.keys + event.user.id
+                        val mergedSession = mergeSessionSnapshot(
+                            previous = previousSession,
+                            incoming = session,
+                            clearRejectedUserId = event.user.id,
+                        )
+                        didUpdateSession(mergedSession)
+                        if (session.id == previousSession?.id) {
+                            _rejectedBy.value = (_rejectedBy.value + session.rejectedBy.keys) - event.user.id
+                            _acceptedBy.value = _acceptedBy.value + session.acceptedBy.keys + event.user.id
+                        } else {
+                            _rejectedBy.value = session.rejectedBy.keys - event.user.id
+                            _acceptedBy.value = session.acceptedBy.keys + event.user.id
+                        }
                     }
                 } ?: run {
                     _rejectedBy.value = _rejectedBy.value - event.user.id
@@ -999,18 +1008,25 @@ public class CallState(
                 _createdBy.value = event.call.createdBy.toUser()
                 val previousSession = _session.value
                 event.call.session?.let { session ->
-                    val mergedSession = mergeSessionSnapshot(
-                        previous = previousSession,
-                        incoming = session,
-                        clearAcceptedUserId = event.user.id,
-                    )
-                    didUpdateSession(mergedSession)
-                    if (session.id == previousSession?.id) {
-                        _acceptedBy.value = (_acceptedBy.value + session.acceptedBy.keys) - event.user.id
-                        _rejectedBy.value = _rejectedBy.value + session.rejectedBy.keys + event.user.id
+                    if (previousSession != null && session.id != previousSession.id) {
+                        logger.d {
+                            "[handleEvent] Ignoring reject for session ${session.id}; " +
+                                "current is ${previousSession.id}"
+                        }
                     } else {
-                        _acceptedBy.value = session.acceptedBy.keys - event.user.id
-                        _rejectedBy.value = session.rejectedBy.keys + event.user.id
+                        val mergedSession = mergeSessionSnapshot(
+                            previous = previousSession,
+                            incoming = session,
+                            clearAcceptedUserId = event.user.id,
+                        )
+                        didUpdateSession(mergedSession)
+                        if (session.id == previousSession?.id) {
+                            _acceptedBy.value = (_acceptedBy.value + session.acceptedBy.keys) - event.user.id
+                            _rejectedBy.value = _rejectedBy.value + session.rejectedBy.keys + event.user.id
+                        } else {
+                            _acceptedBy.value = session.acceptedBy.keys - event.user.id
+                            _rejectedBy.value = session.rejectedBy.keys + event.user.id
+                        }
                     }
                 } ?: run {
                     _acceptedBy.value = _acceptedBy.value - event.user.id
@@ -1968,8 +1984,12 @@ public class CallState(
         if (newSession != null && newSession.id == previousSession?.id) {
             // Same session: merge symmetrically so an in-flight call.get()/join() snapshot
             // requested before a WebSocket accept/reject never drops what already arrived.
-            _rejectedBy.value = _rejectedBy.value + serverRejectedBy
-            _acceptedBy.value = _acceptedBy.value + serverAcceptedBy
+            // A user the snapshot lists on only one side is removed from the other, so a
+            // missed accept-after-reject can still be corrected by the next snapshot.
+            val acceptedOnly = serverAcceptedBy - serverRejectedBy
+            val rejectedOnly = serverRejectedBy - serverAcceptedBy
+            _rejectedBy.value = (_rejectedBy.value + serverRejectedBy) - acceptedOnly
+            _acceptedBy.value = (_acceptedBy.value + serverAcceptedBy) - rejectedOnly
         } else {
             // New or cleared session: replace both sets symmetrically so prior-session entries
             // never leak into a fresh ring attempt.
@@ -2006,29 +2026,34 @@ public class CallState(
         clearAcceptedUserId: String? = null,
         clearRejectedUserId: String? = null,
     ): CallSessionResponse {
-        val baseAccepted = if (previous != null && previous.id == incoming.id) {
-            incoming.acceptedBy + previous.acceptedBy
+        val prior = previous?.takeIf { it.id == incoming.id }
+        val baseAccepted = if (prior != null) {
+            incoming.acceptedBy + prior.acceptedBy
         } else {
             incoming.acceptedBy
         }
-        val baseRejected = if (previous != null && previous.id == incoming.id) {
-            incoming.rejectedBy + previous.rejectedBy
+        val baseRejected = if (prior != null) {
+            incoming.rejectedBy + prior.rejectedBy
         } else {
             incoming.rejectedBy
         }
-        val baseMissed = if (previous != null && previous.id == incoming.id) {
-            incoming.missedBy + previous.missedBy
+        val acceptedOnly = if (prior != null) incoming.acceptedBy.keys - incoming.rejectedBy.keys else emptySet()
+        val rejectedOnly = if (prior != null) incoming.rejectedBy.keys - incoming.acceptedBy.keys else emptySet()
+        val baseMissed = if (prior != null) {
+            incoming.missedBy + prior.missedBy
         } else {
             incoming.missedBy
         }
-        val endedAt = if (previous != null && previous.id == incoming.id) {
-            previous.endedAt ?: incoming.endedAt
+        val endedAt = if (prior != null) {
+            prior.endedAt ?: incoming.endedAt
         } else {
             incoming.endedAt
         }
         return incoming.copy(
-            acceptedBy = if (clearAcceptedUserId != null) baseAccepted - clearAcceptedUserId else baseAccepted,
-            rejectedBy = if (clearRejectedUserId != null) baseRejected - clearRejectedUserId else baseRejected,
+            acceptedBy = (if (clearAcceptedUserId != null) baseAccepted - clearAcceptedUserId else baseAccepted) -
+                rejectedOnly,
+            rejectedBy = (if (clearRejectedUserId != null) baseRejected - clearRejectedUserId else baseRejected) -
+                acceptedOnly,
             missedBy = baseMissed,
             endedAt = endedAt,
         )
