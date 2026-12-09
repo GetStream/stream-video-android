@@ -17,6 +17,7 @@
 package io.getstream.video.android.compose.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -67,6 +68,7 @@ public data class StreamDimens(
     public companion object {
 
         @Composable
+        @ReadOnlyComposable
         public fun defaultDimens(): StreamDimens {
             return StreamDimens(
                 genericMax = dimensionResource(R.dimen.stream_video_generic_max),
