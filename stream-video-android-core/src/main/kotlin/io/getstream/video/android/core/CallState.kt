@@ -1076,8 +1076,7 @@ public class CallState(
             }
 
             is CallCreatedEvent -> {
-                // A delayed creation snapshot must not clear an already-hydrated session
-                // (matches iOS CallState.updateState(.typeCallCreatedEvent)).
+                // A delayed creation snapshot must not clear an already-hydrated session.
                 val shouldApplyCall = _session.value == null ||
                     event.call.session != null ||
                     event.call.createdAt != _createdAt.value
@@ -1608,9 +1607,7 @@ public class CallState(
     }
 
     /**
-     * Applies a polled ring state, reaching the same outcome a dropped ring event would have.
-     *
-     * Matches iOS `CallState.update(from: GetCallRingStateResponse)`:
+     * Applies a polled ring state, reaching the same outcome a dropped ring event would have:
      * - Ignores responses when there is no active session or when [GetCallRingStateResponse.sessionId]
      *   does not match the current session.
      * - Symmetrically merges `acceptedBy`, `rejectedBy`, and `missedBy` into the current session

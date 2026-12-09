@@ -34,8 +34,8 @@ import org.threeten.bp.OffsetDateTime
 import org.threeten.bp.ZoneOffset
 
 /**
- * Covers how polled ring states and full call-state refreshes are folded into [CallState],
- * matching iOS `CallState` semantics (AND-1413).
+ * Covers how polled ring states and full call-state refreshes are folded into [CallState]
+ * with session-scoped `acceptedBy`, `rejectedBy`, and `missedBy` semantics.
  */
 @RunWith(RobolectricTestRunner::class)
 class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false) {
