@@ -34,14 +34,14 @@ jobs:
     outputs:
       built: ${{ steps.build_apks.outputs.built }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: GetStream/android-ci-actions/actions/setup-java@43fd2c3ad51daa8cfe12a2cd4b30a71645372c62
-      - uses: GetStream/android-ci-actions/actions/enable-kvm@43fd2c3ad51daa8cfe12a2cd4b30a71645372c62
-      - uses: GetStream/android-ci-actions/actions/setup-ruby@43fd2c3ad51daa8cfe12a2cd4b30a71645372c62
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: GetStream/android-ci-actions/actions/setup-java@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
+      - uses: GetStream/android-ci-actions/actions/enable-kvm@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
+      - uses: GetStream/android-ci-actions/actions/setup-ruby@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
       # Only pushes to develop save a new cache; every other run restores the latest one.
       - name: Restore Gradle cache
         id: gradle_cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches
@@ -61,14 +61,14 @@ jobs:
         timeout-minutes: 30
       - name: Save Gradle cache
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle_cache.outputs.cache-primary-key }}
       - name: Upload apks
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apks
           path: |
