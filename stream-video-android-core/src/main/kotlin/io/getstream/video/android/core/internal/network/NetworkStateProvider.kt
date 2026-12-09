@@ -62,8 +62,15 @@ public class NetworkStateProvider(
                 logger.d { "[callback#onLost] #network; another network is still active" }
                 return
             }
-            isConnected = false
-            listeners.onDisconnected()
+            val currentListeners = synchronized(lock) {
+                if (!isConnected) {
+                    logger.d { "[callback#onLost] #network; already disconnected" }
+                    return
+                }
+                isConnected = false
+                listeners
+            }
+            currentListeners.onDisconnected()
         }
     }
 
@@ -77,14 +84,25 @@ public class NetworkStateProvider(
 
     private fun notifyListenersIfNetworkStateChanged() {
         val isNowConnected = isConnected()
-        if (!isConnected && isNowConnected) {
+        val (becameConnected, currentListeners) = synchronized(lock) {
+            when {
+                !isConnected && isNowConnected -> {
+                    isConnected = true
+                    true to listeners
+                }
+                isConnected && !isNowConnected -> {
+                    isConnected = false
+                    false to listeners
+                }
+                else -> return
+            }
+        }
+        if (becameConnected) {
             logger.d { "[notifyListenersIfNetworkStateChanged] #network; Network connected." }
-            isConnected = true
-            listeners.onConnected()
-        } else if (isConnected && !isNowConnected) {
+            currentListeners.onConnected()
+        } else {
             logger.d { "[notifyListenersIfNetworkStateChanged] #network; Network disconnected." }
-            isConnected = false
-            listeners.onDisconnected()
+            currentListeners.onDisconnected()
         }
     }
 
