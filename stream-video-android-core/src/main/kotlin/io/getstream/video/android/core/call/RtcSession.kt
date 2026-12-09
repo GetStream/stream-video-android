@@ -38,8 +38,10 @@ import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.result.Result.Failure
 import io.getstream.result.Result.Success
+import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.BuildConfig
 import io.getstream.video.android.core.Call
+import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.DeviceStatus
 import io.getstream.video.android.core.MediaManagerImpl
 import io.getstream.video.android.core.RealtimeConnection
@@ -839,7 +841,7 @@ public open class RtcSession internal constructor(
         /**
          * Monitors [SfuSocketState] transitions and delegates reconnection to
          * [Call.reconnect] — the unified retry loop that handles escalation
-         * (FAST → REJOIN, MIGRATE → REJOIN)
+         * (FAST → REJOIN, MIGRATE → REJOIN).
          *
          * **Connected** — promotes the call to [RealtimeConnection.Connected]
          * and flushes any pending ICE trickle candidates.
@@ -848,8 +850,13 @@ public open class RtcSession internal constructor(
          * straight to [Call.reconnect]. The retry loop inside `reconnect` owns
          * all escalation logic; this layer is intentionally thin.
          *
-         * **WebSocketEventLost** — intermediate HealthMonitor state; ignored
-         * here because the HealthMonitor will re-attempt the connection.
+         * **WebSocketEventLost** — HealthMonitor detected event loss; triggers
+         * a FAST reconnect.
+         *
+         * **DisconnectedPermanently** — if the call was already [RealtimeConnection.Connected],
+         * leaves the call so it does not stay stuck in `Connected` with a dead SFU socket.
+         * Initial-join and reconnect-loop failures are left to `CallJoinCoordinator` /
+         * `CallReconnector` via `connectInternal()`.
          */
         stateJob = coroutineScope.launch {
             sfuConnectionModule.socketConnection.state().collect { sfuSocketState ->
@@ -904,6 +911,21 @@ public open class RtcSession internal constructor(
                             call.reconnect(
                                 WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
                                 "SFU:healthcheck-timeout",
+                            )
+                        }
+                    }
+
+                    is SfuSocketState.Disconnected.DisconnectedPermanently -> {
+                        if (call.state.connection.value is RealtimeConnection.Connected) {
+                            logger.e {
+                                "[stateJob] Permanent SFU socket disconnect while connected for $sfuName: " +
+                                    "${sfuSocketState.error} — leaving call"
+                            }
+                            call.leave(
+                                CallLeaveReason.Backend(
+                                    cause = BackendCause.SFU_DISCONNECT,
+                                    message = "SFU:permanent-disconnect:${sfuSocketState.error.message}",
+                                ),
                             )
                         }
                     }
