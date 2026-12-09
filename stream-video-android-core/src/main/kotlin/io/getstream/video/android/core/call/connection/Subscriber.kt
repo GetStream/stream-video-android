@@ -577,8 +577,15 @@ internal class Subscriber(
             incomingAudioPreference.applyFor(sessionId) { isEnabled ->
                 remoteAudioTrack.setEnabled(isEnabled)
             }
-        } else {
-            incomingAudioPreference.applyForUnresolvedSession { isEnabled ->
+            return
+        }
+        incomingAudioPreference.applyForUnresolvedSession { isEnabled ->
+            remoteAudioTrack.setEnabled(isEnabled)
+        }
+        // Re-check in case setTrackLookupPrefixes populated the map and drained this stream
+        // while the unresolved-session preference was being applied.
+        resolveSessionId(mediaStream)?.let { resolvedSessionId ->
+            incomingAudioPreference.applyFor(resolvedSessionId) { isEnabled ->
                 remoteAudioTrack.setEnabled(isEnabled)
             }
         }
@@ -654,9 +661,7 @@ internal class Subscriber(
         if (isPending) {
             logger.d { "[addStream] #sfu; #track; trackPrefixToSessionIdMap is empty, adding to pending" }
             mediaStream.audioTracks?.forEach { track ->
-                incomingAudioPreference.applyForUnresolvedSession { isEnabled ->
-                    track.setEnabled(isEnabled)
-                }
+                applyIncomingAudioTrack(mediaStream, track)
             }
             return
         }

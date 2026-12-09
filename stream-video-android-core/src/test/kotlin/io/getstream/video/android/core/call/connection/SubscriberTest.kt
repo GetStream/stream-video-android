@@ -607,5 +607,61 @@ class SubscriberTest {
             verify(exactly = 0) { s1Track.setEnabled(true) }
             verify(exactly = 1) { s2Track.setEnabled(true) }
         }
+
+    @Test
+    fun `setTrackLookupPrefixes with empty map retains pending streams until non-empty prefixes arrive`() =
+        runTest {
+            val preference = IncomingAudioPreference()
+            val sub = subscriberWithPreference(preference)
+
+            val audioTrack = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a-1" }
+            val stream = MockMediaStream("p1:${TrackType.TRACK_TYPE_AUDIO.value}", 1).apply {
+                addTrack(audioTrack)
+            }
+
+            sub.onNewStream(stream)
+            sub.setTrackLookupPrefixes(emptyMap())
+
+            assertNull(sub.getTrack("remote-1", TrackType.TRACK_TYPE_AUDIO))
+
+            sub.setTrackLookupPrefixes(mapOf("p1" to "remote-1"))
+
+            assertNotNull(sub.getTrack("remote-1", TrackType.TRACK_TYPE_AUDIO))
+            verify(atLeast = 1) { audioTrack.setEnabled(true) }
+        }
+
+    @Test
+    fun `onNewStream re-applies resolved session preference if setTrackLookupPrefixes drains pending stream concurrently`() =
+        runTest {
+            val preference = IncomingAudioPreference().apply {
+                update(enabled = false, sessionIds = listOf("s1"))
+            }
+            val sub = subscriberWithPreference(preference)
+
+            val recordedStates = mutableListOf<Boolean>()
+            var drained = false
+            val s2Track = mockk<RtcAudioTrack>(relaxed = true) {
+                every { id() } returns "a-s2"
+                every { setEnabled(any()) } answers {
+                    val enabled = firstArg<Boolean>()
+                    if (!enabled && !drained) {
+                        drained = true
+                        // Simulate setTrackLookupPrefixes draining pendingStreams and applying
+                        // s2's enabled preference before this stale unresolved apply finishes.
+                        sub.setTrackLookupPrefixes(mapOf("p2" to "s2"))
+                    }
+                    recordedStates.add(enabled)
+                    true
+                }
+            }
+            val s2Stream = MockMediaStream("p2:${TrackType.TRACK_TYPE_AUDIO.value}", 2).apply {
+                addTrack(s2Track)
+            }
+
+            sub.onNewStream(s2Stream)
+
+            assertTrue(drained)
+            assertEquals(true, recordedStates.last())
+        }
     //endregion
 }
