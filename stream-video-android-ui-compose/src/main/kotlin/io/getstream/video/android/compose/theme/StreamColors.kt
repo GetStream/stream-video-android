@@ -17,6 +17,7 @@
 package io.getstream.video.android.compose.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.colorResource
 import io.getstream.video.android.ui.common.R
@@ -65,6 +66,7 @@ public data class StreamColors(
 ) {
     public companion object {
         @Composable
+        @ReadOnlyComposable
         public fun defaultColors(): StreamColors = StreamColors(
             brandPrimary = colorResource(id = R.color.stream_video_brand_primary),
             brandPrimaryLt = colorResource(id = R.color.stream_video_brand_primary_lt),

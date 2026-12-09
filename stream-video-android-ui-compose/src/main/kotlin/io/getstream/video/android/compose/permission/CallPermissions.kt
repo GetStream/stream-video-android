@@ -87,6 +87,28 @@ public fun rememberCallPermissionsState(
     }
 }
 
+/**
+ * Remember the Android permissions required for an audio-only call:
+ *
+ * - android.Manifest.permission.RECORD_AUDIO
+ * - android.Manifest.permission.BLUETOOTH_CONNECT on Android 12 and above
+ *
+ * Unlike [rememberCallPermissionsState], the camera permission is not requested.
+ * You can request those permissions by invoking `launchPermissionRequest()` method.
+ */
+@Composable
+public fun rememberAudioCallPermissionsState(
+    call: Call,
+    permissions: List<String> = getDefaultPermissionList(isVideoCall = false),
+    onPermissionsResult: ((Map<String, Boolean>) -> Unit)? = null,
+    onAllPermissionsGranted: (suspend () -> Unit)? = null,
+): VideoPermissionsState = rememberCallPermissionsState(
+    call = call,
+    permissions = permissions,
+    onPermissionsResult = onPermissionsResult,
+    onAllPermissionsGranted = onAllPermissionsGranted,
+)
+
 @Composable
 internal fun getDefaultPermissionList(isVideoCall: Boolean): List<String> =
     getDefaultPermissionList(
@@ -122,7 +144,7 @@ internal fun getDefaultPermissionList(
 }
 
 /**
- * Lunch call permissions about:
+ * Launch call permissions about:
  *
  * - android.Manifest.permission.CAMERA
  * - android.Manifest.permission.RECORD_AUDIO
@@ -136,6 +158,29 @@ public fun LaunchCallPermissions(
 ) {
     val callPermissionsState =
         rememberCallPermissionsState(
+            call = call,
+            onPermissionsResult = onPermissionsResult,
+            onAllPermissionsGranted = onAllPermissionsGranted,
+        )
+    LaunchedEffect(key1 = call) { callPermissionsState.launchPermissionRequest() }
+}
+
+/**
+ * Launch the permission request for an audio-only call:
+ *
+ * - android.Manifest.permission.RECORD_AUDIO
+ * - android.Manifest.permission.BLUETOOTH_CONNECT on Android 12 and above
+ *
+ * Unlike [LaunchCallPermissions], the camera permission is not requested.
+ */
+@Composable
+public fun LaunchAudioCallPermissions(
+    call: Call,
+    onPermissionsResult: ((Map<String, Boolean>) -> Unit)? = null,
+    onAllPermissionsGranted: (suspend () -> Unit)? = null,
+) {
+    val callPermissionsState =
+        rememberAudioCallPermissionsState(
             call = call,
             onPermissionsResult = onPermissionsResult,
             onAllPermissionsGranted = onAllPermissionsGranted,

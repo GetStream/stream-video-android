@@ -15,9 +15,18 @@
  */
 @file:Suppress("UnstableApiUsage")
 
+import java.util.Properties
+
 plugins {
     id("io.getstream.video.android.application.compose")
 }
+
+// Reads the gitignored root local.properties in a configuration-cache-safe way.
+val localProperties = providers
+    .fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+    .asText
+    .map { text -> Properties().apply { load(text.reader()) } }
+    .orElse(Properties())
 
 android {
     namespace = "io.getstream.video.android.tutorial.livestream"
@@ -29,6 +38,18 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
+
+        // A missing key becomes an empty string; the app then falls back to its defaults.
+        for (key in listOf("STREAM_API_KEY", "STREAM_USER_TOKEN", "STREAM_USER_ID")) {
+            val value = localProperties.get().getProperty(key, "")
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+            buildConfigField("String", key, "\"$value\"")
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 }
 
@@ -42,6 +63,7 @@ dependencies {
     implementation(libs.androidx.compose.runtime)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.compose.material.iconsExtended)
     implementation(libs.androidx.compose.navigation)
 }

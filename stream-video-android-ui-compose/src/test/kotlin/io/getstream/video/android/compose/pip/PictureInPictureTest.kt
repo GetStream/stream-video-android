@@ -17,17 +17,21 @@
 package io.getstream.video.android.compose.pip
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.util.Rational
 import io.getstream.video.android.core.Call
+import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.model.ScreenSharingSession
 import io.getstream.video.android.core.pip.PictureInPictureConfiguration
 import io.mockk.clearAllMocks
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
+import io.mockk.verify
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,6 +57,7 @@ public class PictureInPictureTest {
         activity = Robolectric.buildActivity(Activity::class.java).create().get()
         call = mockk(relaxed = true)
         pipConfig = PictureInPictureConfiguration(true)
+        every { call.state.screenSharingSession.value } returns null
 
         shadowOf(activity.packageManager)
             .setSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE, true)
@@ -92,6 +97,75 @@ public class PictureInPictureTest {
         enterPictureInPicture(activity, call, pipConfig)
 
         assertFalse(activity.isInPictureInPictureMode)
+    }
+
+    // handlePictureInPictureBackPress Test
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.TIRAMISU])
+    public fun `back press enters pip and skips onBackPressed when pip is enabled`() {
+        var backPressedCount = 0
+
+        handlePictureInPictureBackPress(activity, call, pipConfig, "Test") { backPressedCount++ }
+
+        assertTrue(activity.isInPictureInPictureMode)
+        assertEquals(0, backPressedCount)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.TIRAMISU])
+    public fun `back press invokes onBackPressed when pip is disabled`() {
+        var backPressedCount = 0
+
+        handlePictureInPictureBackPress(
+            activity,
+            call,
+            PictureInPictureConfiguration(enable = false),
+            "Test",
+        ) { backPressedCount++ }
+
+        assertFalse(activity.isInPictureInPictureMode)
+        assertEquals(1, backPressedCount)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.TIRAMISU])
+    public fun `back press falls back to onBackPressed when pip is unavailable`() {
+        shadowOf(activity.packageManager)
+            .setSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE, false)
+        var backPressedCount = 0
+
+        handlePictureInPictureBackPress(activity, call, pipConfig, "Test") { backPressedCount++ }
+
+        assertEquals(1, backPressedCount)
+        verify(exactly = 0) { call.leave(any<CallLeaveReason>()) }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.TIRAMISU])
+    public fun `back press leaves the call and falls back when entering pip throws`() {
+        val failingActivity = spyk(activity)
+        every {
+            failingActivity.enterPictureInPictureMode(any<PictureInPictureParams>())
+        } throws IllegalStateException("boom")
+        var backPressedCount = 0
+
+        handlePictureInPictureBackPress(failingActivity, call, pipConfig, "Test") {
+            backPressedCount++
+        }
+
+        verify(exactly = 1) { call.leave(any<CallLeaveReason>()) }
+        assertEquals(1, backPressedCount)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.TIRAMISU])
+    public fun `entering pip reports whether pip was entered`() {
+        assertTrue(enterPictureInPicture(activity, call, pipConfig))
+
+        shadowOf(activity.packageManager)
+            .setSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE, false)
+        assertFalse(enterPictureInPicture(activity, call, pipConfig))
     }
 
     // getAspect test

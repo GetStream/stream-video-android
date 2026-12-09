@@ -24,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import io.getstream.video.android.compose.ui.components.call.CallAppBar
@@ -39,8 +38,6 @@ fun LiveAudience(
     callId: String,
     client: StreamVideo,
 ) {
-    val context = LocalContext.current
-
     // Step 1 - Update call settings via callConfigRegistry
     client.state.callConfigRegistry.register(
         DefaultCallConfigurations.getLivestreamGuestCallServiceConfig(),
