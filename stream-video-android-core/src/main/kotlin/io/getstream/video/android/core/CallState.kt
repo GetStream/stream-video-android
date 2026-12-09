@@ -943,10 +943,16 @@ public class CallState(
 
             is CallAcceptedEvent -> {
                 call.recordRingParticipantStatusUpdate()
+                val previousSessionId = _session.value?.id
                 event.call.session?.let { session ->
                     didUpdateSession(session)
-                    _rejectedBy.value = session.rejectedBy.keys.toSet()
-                    _acceptedBy.value = session.acceptedBy.keys + event.user.id
+                    if (session.id == previousSessionId) {
+                        _rejectedBy.value = _rejectedBy.value + session.rejectedBy.keys
+                        _acceptedBy.value = _acceptedBy.value + session.acceptedBy.keys + event.user.id
+                    } else {
+                        _rejectedBy.value = session.rejectedBy.keys.toSet()
+                        _acceptedBy.value = session.acceptedBy.keys + event.user.id
+                    }
                 } ?: run {
                     _acceptedBy.value = _acceptedBy.value + event.user.id
                 }
@@ -985,10 +991,16 @@ public class CallState(
             is CallRejectedEvent -> {
                 call.recordRingParticipantStatusUpdate()
                 _createdBy.value = event.call.createdBy.toUser()
+                val previousSessionId = _session.value?.id
                 event.call.session?.let { session ->
                     didUpdateSession(session)
-                    _acceptedBy.value = session.acceptedBy.keys.toSet()
-                    _rejectedBy.value = session.rejectedBy.keys + event.user.id
+                    if (session.id == previousSessionId) {
+                        _acceptedBy.value = _acceptedBy.value + session.acceptedBy.keys
+                        _rejectedBy.value = _rejectedBy.value + session.rejectedBy.keys + event.user.id
+                    } else {
+                        _acceptedBy.value = session.acceptedBy.keys.toSet()
+                        _rejectedBy.value = session.rejectedBy.keys + event.user.id
+                    }
                 } ?: run {
                     _rejectedBy.value = _rejectedBy.value + event.user.id
                 }
@@ -1608,15 +1620,19 @@ public class CallState(
 
     /**
      * Applies a polled ring state, reaching the same outcome a dropped ring event would have:
-     * - Ignores responses when there is no active session or when [GetCallRingStateResponse.sessionId]
-     *   does not match the current session.
-     * - Symmetrically merges `acceptedBy`, `rejectedBy`, and `missedBy` into the current session
-     *   (keeping existing WebSocket timestamps when both sides know a user) so an in-flight poll
-     *   never narrows what was already learned over WebSocket.
+     * - Ignores responses whose [GetCallRingStateResponse.sessionId] does not match the current
+     *   active session.
+     * - When the call no longer has a current session (e.g. a server snapshot cleared it after
+     *   the ring ended while [io.getstream.video.android.core.ringing.RingStatePoller] was still
+     *   polling its latched session id), still records `endedAt` so the ring resolves, without
+     *   resurrecting stale `acceptedBy`/`rejectedBy` sets.
+     * - When the session matches, symmetrically merges `acceptedBy`, `rejectedBy`, and `missedBy`
+     *   into the current session (keeping existing WebSocket timestamps when both sides know a
+     *   user) so an in-flight poll never narrows what was already learned over WebSocket.
      */
     internal fun updateFromRingState(ringState: GetCallRingStateResponse) {
         val currentSession = _session.value
-        if (currentSession == null || currentSession.id != ringState.sessionId) {
+        if (currentSession != null && currentSession.id != ringState.sessionId) {
             return
         }
 
@@ -1627,16 +1643,20 @@ public class CallState(
             _endedAt.value = endedAt
         }
 
-        // Keeps the existing timestamp when both sides know the user (Kotlin's `+` prefers RHS).
-        val updatedSession = currentSession.copy(
-            acceptedBy = ringState.acceptedBy + currentSession.acceptedBy,
-            rejectedBy = ringState.rejectedBy + currentSession.rejectedBy,
-            missedBy = ringState.missedBy + currentSession.missedBy,
-            endedAt = currentSession.endedAt ?: ringState.sessionEndedAt ?: ringState.callEndedAt,
-        )
-        _session.value = updatedSession
-        _acceptedBy.value = _acceptedBy.value + updatedSession.acceptedBy.keys
-        _rejectedBy.value = _rejectedBy.value + updatedSession.rejectedBy.keys
+        if (currentSession != null) {
+            // Keeps the existing timestamp when both sides know the user (Kotlin's `+` prefers RHS).
+            val updatedSession = currentSession.copy(
+                acceptedBy = ringState.acceptedBy + currentSession.acceptedBy,
+                rejectedBy = ringState.rejectedBy + currentSession.rejectedBy,
+                missedBy = ringState.missedBy + currentSession.missedBy,
+                endedAt = currentSession.endedAt ?: ringState.sessionEndedAt ?: ringState.callEndedAt,
+            )
+            _session.value = updatedSession
+            _acceptedBy.value = _acceptedBy.value + updatedSession.acceptedBy.keys
+            _rejectedBy.value = _rejectedBy.value + updatedSession.rejectedBy.keys
+        } else if (endedAt == null) {
+            return
+        }
 
         updateRingingState()
         joinAcceptedOutgoingCall(RingJoinSource.PollApi)
@@ -1928,9 +1948,22 @@ public class CallState(
         _blockedUserIds.value = response.blockedUserIds
         _egress.value = response.egress
         _broadcasting.value = response.egress.broadcasting
-        _session.value = response.session
-        _rejectedBy.value = response.session?.rejectedBy?.keys?.toSet() ?: emptySet()
-        _acceptedBy.value = response.session?.acceptedBy?.keys?.toSet() ?: emptySet()
+        val previousSessionId = _session.value?.id
+        val newSession = response.session
+        val serverRejectedBy = newSession?.rejectedBy?.keys?.toSet() ?: emptySet()
+        val serverAcceptedBy = newSession?.acceptedBy?.keys?.toSet() ?: emptySet()
+        if (newSession != null && newSession.id == previousSessionId) {
+            // Same session: merge symmetrically so an in-flight call.get()/join() snapshot
+            // requested before a WebSocket accept/reject never drops what already arrived.
+            _rejectedBy.value = _rejectedBy.value + serverRejectedBy
+            _acceptedBy.value = _acceptedBy.value + serverAcceptedBy
+        } else {
+            // New or cleared session: replace both sets symmetrically so prior-session entries
+            // never leak into a fresh ring attempt.
+            _rejectedBy.value = serverRejectedBy
+            _acceptedBy.value = serverAcceptedBy
+        }
+        _session.value = newSession
         _createdAt.value = response.createdAt
         _updatedAt.value = response.updatedAt
         _endedAt.value = response.endedAt
