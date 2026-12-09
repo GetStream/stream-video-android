@@ -404,6 +404,31 @@ class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false)
 
             assertThat(call.state.acceptedBy.value).containsExactly(callee.id)
             assertThat(call.state.rejectedBy.value).containsExactly(otherCallee.id)
+            assertThat(call.state.session.value?.acceptedBy?.keys).containsExactly(callee.id)
+            assertThat(call.state.session.value?.rejectedBy?.keys).containsExactly(otherCallee.id)
+
+            // If the same user accepts after rejecting in the same session, they leave rejectedBy.
+            call.state.handleEvent(
+                CallAcceptedEvent(
+                    call = call.toResponse(client.user.toResponse()).copy(
+                        createdAt = now,
+                        session = session(
+                            id = "session-2",
+                            acceptedBy = mapOf(otherCallee.id to now),
+                            rejectedBy = emptyMap(),
+                        ),
+                    ),
+                    callCid = call.cid,
+                    createdAt = now,
+                    user = otherCallee,
+                    type = "call.accepted",
+                ),
+            )
+            assertThat(call.state.acceptedBy.value).containsExactly(callee.id, otherCallee.id)
+            assertThat(call.state.rejectedBy.value).isEmpty()
+            assertThat(call.state.session.value?.acceptedBy?.keys)
+                .containsExactly(callee.id, otherCallee.id)
+            assertThat(call.state.session.value?.rejectedBy).isEmpty()
 
             // A third session replaces both sets symmetrically again.
             val nextSessionReject = session(

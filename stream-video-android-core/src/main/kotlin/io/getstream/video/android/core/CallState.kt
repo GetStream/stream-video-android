@@ -943,17 +943,23 @@ public class CallState(
 
             is CallAcceptedEvent -> {
                 call.recordRingParticipantStatusUpdate()
-                val previousSessionId = _session.value?.id
+                val previousSession = _session.value
                 event.call.session?.let { session ->
-                    didUpdateSession(session)
-                    if (session.id == previousSessionId) {
-                        _rejectedBy.value = _rejectedBy.value + session.rejectedBy.keys
+                    val mergedSession = mergeSessionSnapshot(
+                        previous = previousSession,
+                        incoming = session,
+                        clearRejectedUserId = event.user.id,
+                    )
+                    didUpdateSession(mergedSession)
+                    if (session.id == previousSession?.id) {
+                        _rejectedBy.value = (_rejectedBy.value + session.rejectedBy.keys) - event.user.id
                         _acceptedBy.value = _acceptedBy.value + session.acceptedBy.keys + event.user.id
                     } else {
-                        _rejectedBy.value = session.rejectedBy.keys.toSet()
+                        _rejectedBy.value = session.rejectedBy.keys - event.user.id
                         _acceptedBy.value = session.acceptedBy.keys + event.user.id
                     }
                 } ?: run {
+                    _rejectedBy.value = _rejectedBy.value - event.user.id
                     _acceptedBy.value = _acceptedBy.value + event.user.id
                 }
                 updateRingingState()
@@ -991,17 +997,23 @@ public class CallState(
             is CallRejectedEvent -> {
                 call.recordRingParticipantStatusUpdate()
                 _createdBy.value = event.call.createdBy.toUser()
-                val previousSessionId = _session.value?.id
+                val previousSession = _session.value
                 event.call.session?.let { session ->
-                    didUpdateSession(session)
-                    if (session.id == previousSessionId) {
-                        _acceptedBy.value = _acceptedBy.value + session.acceptedBy.keys
+                    val mergedSession = mergeSessionSnapshot(
+                        previous = previousSession,
+                        incoming = session,
+                        clearAcceptedUserId = event.user.id,
+                    )
+                    didUpdateSession(mergedSession)
+                    if (session.id == previousSession?.id) {
+                        _acceptedBy.value = (_acceptedBy.value + session.acceptedBy.keys) - event.user.id
                         _rejectedBy.value = _rejectedBy.value + session.rejectedBy.keys + event.user.id
                     } else {
-                        _acceptedBy.value = session.acceptedBy.keys.toSet()
+                        _acceptedBy.value = session.acceptedBy.keys - event.user.id
                         _rejectedBy.value = session.rejectedBy.keys + event.user.id
                     }
                 } ?: run {
+                    _acceptedBy.value = _acceptedBy.value - event.user.id
                     _rejectedBy.value = _rejectedBy.value + event.user.id
                 }
                 updateRingingState(
@@ -1948,11 +1960,12 @@ public class CallState(
         _blockedUserIds.value = response.blockedUserIds
         _egress.value = response.egress
         _broadcasting.value = response.egress.broadcasting
-        val previousSessionId = _session.value?.id
+        val previousSession = _session.value
         val newSession = response.session
+        val mergedSession = newSession?.let { mergeSessionSnapshot(previousSession, it) }
         val serverRejectedBy = newSession?.rejectedBy?.keys?.toSet() ?: emptySet()
         val serverAcceptedBy = newSession?.acceptedBy?.keys?.toSet() ?: emptySet()
-        if (newSession != null && newSession.id == previousSessionId) {
+        if (newSession != null && newSession.id == previousSession?.id) {
             // Same session: merge symmetrically so an in-flight call.get()/join() snapshot
             // requested before a WebSocket accept/reject never drops what already arrived.
             _rejectedBy.value = _rejectedBy.value + serverRejectedBy
@@ -1963,7 +1976,7 @@ public class CallState(
             _rejectedBy.value = serverRejectedBy
             _acceptedBy.value = serverAcceptedBy
         }
-        _session.value = newSession
+        _session.value = mergedSession
         _createdAt.value = response.createdAt
         _updatedAt.value = response.updatedAt
         _endedAt.value = response.endedAt
@@ -1976,10 +1989,49 @@ public class CallState(
         _transcribing.value = response.transcribing
         _team.value = response.team
         _thumbnail.value = response.thumbnails?.imageUrl
-        didUpdateSession(response.session)
+        didUpdateSession(mergedSession)
 
         updateRingingState()
         closedCaptionManager.handleCallUpdate(response)
+    }
+
+    /**
+     * Merges an incoming [CallSessionResponse] into [previous] when both belong to the same
+     * session so an out-of-order event or in-flight HTTP response never narrows the `session`
+     * snapshot's `acceptedBy`, `rejectedBy`, or `missedBy` maps.
+     */
+    private fun mergeSessionSnapshot(
+        previous: CallSessionResponse?,
+        incoming: CallSessionResponse,
+        clearAcceptedUserId: String? = null,
+        clearRejectedUserId: String? = null,
+    ): CallSessionResponse {
+        val baseAccepted = if (previous != null && previous.id == incoming.id) {
+            incoming.acceptedBy + previous.acceptedBy
+        } else {
+            incoming.acceptedBy
+        }
+        val baseRejected = if (previous != null && previous.id == incoming.id) {
+            incoming.rejectedBy + previous.rejectedBy
+        } else {
+            incoming.rejectedBy
+        }
+        val baseMissed = if (previous != null && previous.id == incoming.id) {
+            incoming.missedBy + previous.missedBy
+        } else {
+            incoming.missedBy
+        }
+        val endedAt = if (previous != null && previous.id == incoming.id) {
+            previous.endedAt ?: incoming.endedAt
+        } else {
+            incoming.endedAt
+        }
+        return incoming.copy(
+            acceptedBy = if (clearAcceptedUserId != null) baseAccepted - clearAcceptedUserId else baseAccepted,
+            rejectedBy = if (clearRejectedUserId != null) baseRejected - clearRejectedUserId else baseRejected,
+            missedBy = baseMissed,
+            endedAt = endedAt,
+        )
     }
 
     /**
