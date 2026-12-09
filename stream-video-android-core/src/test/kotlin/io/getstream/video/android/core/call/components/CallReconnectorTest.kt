@@ -36,6 +36,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -160,45 +161,57 @@ class CallReconnectorTest {
     }
 
     @Test
-    fun `cancelActiveReconnect cancels an in-flight rejoin and frees the mutex`() = runTest(
-        testDispatcher,
-    ) {
-        val oldSession = mockk<RtcSession>(relaxed = true)
-        val newSession = mockk<RtcSession>(relaxed = true)
-        val joinResponse = mockk<JoinCallResponse>(relaxed = true)
-        prepareRejoinOrMigrate(oldSession, newSession, joinResponse)
-        val gate = CompletableDeferred<Unit>()
-        coEvery {
-            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
-        } coAnswers {
-            gate.await()
-            Success(joinResponse)
-        }
+    fun `cancelActiveReconnect cancels an in-flight rejoin and frees the mutex without cancelling caller`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            val joinResponse = mockk<JoinCallResponse>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, joinResponse)
+            val gate = CompletableDeferred<Unit>()
+            var joinRequestCancelled = false
+            coEvery {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                try {
+                    gate.await()
+                } catch (ce: CancellationException) {
+                    joinRequestCancelled = true
+                    throw ce
+                }
+                Success(joinResponse)
+            }
 
-        val target = reconnector()
-        val job = launch {
+            val target = reconnector()
+            var callerContinuedAfterReconnect = false
+            val callerJob = launch {
+                target.reconnect(
+                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                    "rejoin",
+                )
+                callerContinuedAfterReconnect = true
+            }
+            testScheduler.runCurrent()
+
+            target.cancelActiveReconnect()
+            testScheduler.runCurrent()
+
+            assertThat(joinRequestCancelled).isTrue()
+            assertThat(callerJob.isCancelled).isFalse()
+            assertThat(callerContinuedAfterReconnect).isTrue()
+            assertThat(sessionManager.session.value).isSameInstanceAs(oldSession)
+
+            // A later reconnect can acquire the mutex and succeed.
+            coEvery {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            } returns Success(joinResponse)
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
             target.reconnect(
                 WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
-                "rejoin",
+                "rejoin-after-cancel",
             )
+            advanceUntilIdle()
+            assertThat(sessionManager.session.value).isSameInstanceAs(newSession)
         }
-        testScheduler.runCurrent()
-
-        target.cancelActiveReconnect()
-
-        assertThat(job.isCancelled).isTrue()
-        // A later reconnect can acquire the mutex and succeed.
-        coEvery {
-            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
-        } returns Success(joinResponse)
-        coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
-        target.reconnect(
-            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
-            "rejoin-after-cancel",
-        )
-        advanceUntilIdle()
-        assertThat(sessionManager.session.value).isSameInstanceAs(newSession)
-    }
 
     @Test
     fun `fast reconnect without a session gives up and leaves`() = runTest(testDispatcher) {
