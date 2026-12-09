@@ -1354,7 +1354,9 @@ class MicrophoneManager(
         } else {
             synchronized(this) {
                 telecomEndpointSwitchCoordinator.cancel()
+                val handler = audioHandler
                 audioHandler = null
+                handler?.stop(releaseActiveAudioRouting = false)
                 cleanupUsbDeviceDetection()
                 setupCompleted.set(false)
             }
@@ -1406,6 +1408,9 @@ class MicrophoneManager(
                                 var pendingCallback: (() -> Unit)? = null
                                 val shouldInvoke = synchronized(this@MicrophoneManager) {
                                     if (audioHandler !== createdHandler) {
+                                        logger.d {
+                                            "[audioSwitch] Ignoring audio devices update for stopped audio handler"
+                                        }
                                         false
                                     } else {
                                         logger.i {
