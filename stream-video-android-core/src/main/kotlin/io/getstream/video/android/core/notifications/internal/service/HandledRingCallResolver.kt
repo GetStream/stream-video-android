@@ -21,11 +21,9 @@ import io.getstream.video.android.core.Call
 /**
  * Why a ringing call no longer needs to ring on this device.
  *
- * The [value]s mirror `StreamRejectionReasonProvider.HandledCallReason` in stream-video-swift so
- * that logs and telemetry from both SDKs line up. They are for logging only and are never sent to
- * the server.
+ * The [value] strings are stable log/telemetry identifiers and are never sent to the server.
  *
- * @property value The reason name shared with iOS.
+ * @property value The reason name written to logs and telemetry.
  */
 internal enum class HandledRingReason(val value: String) {
     /** The call or ring session already has `endedAt` set, so it ended before this device could ring. */
@@ -45,7 +43,8 @@ internal object HandledRingCallResolver {
 
     /**
      * @return the reason the ring is already handled, or `null` when the call is live and this
-     * user has not responded to it. Evaluated in the same order as iOS.
+     * user has not responded to it. Checks call-ended first, then current-user response, then
+     * creator rejection.
      */
     fun resolve(call: Call, currentUserId: String): HandledRingReason? {
         val state = call.state
