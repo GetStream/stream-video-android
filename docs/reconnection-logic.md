@@ -113,7 +113,7 @@ Strategies only escalate upward, never downward:
 2. **A REJOIN was requested while the loop was already running.** `reconnect(REJOIN)` no longer returns silently when the loop holds `reconnectMutex`. It records a pending REJOIN, and the running loop upgrades FAST / UNSPECIFIED to REJOIN at the start of its next iteration. This is what lets a `PARTICIPANT_NOT_FOUND` on a publisher RPC (mapped to REJOIN) take effect while FAST is still retrying. A later FAST request never downgrades a pending REJOIN. The pending upgrade is cleared in the loop's `finally`, in the same step that releases the mutex, so a finished or cancelled loop cannot force the next reconnect to REJOIN.
 3. **3 FAST / UNSPECIFIED attempts failed in this loop** (`MAX_FAST_RECONNECT_ATTEMPTS`). Failed REJOIN and MIGRATE iterations do not count.
 4. The elapsed time exceeds the **SFU's fast-reconnect deadline** (`fastReconnectDeadlineSeconds`, provided in `JoinCallResponse`)
-5. A peer connection is in **CLOSED** state (the underlying object is disposed and cannot be restarted with ICE — only a full REJOIN with new peer connections can recover). This escalates immediately (`PeerConnectionStale`).
+5. A peer connection is in **CLOSED** state (the underlying object is disposed and cannot be restarted with ICE — only a full REJOIN with new peer connections can recover). This escalates after the normal 500 ms delay (`PeerConnectionStale`).
 
 A refused coordinator join that is marked unrecoverable ends the loop with `ReconnectingFailed` instead of escalating or retrying.
 
