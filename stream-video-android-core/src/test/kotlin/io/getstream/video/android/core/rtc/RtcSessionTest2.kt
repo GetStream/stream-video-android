@@ -1198,7 +1198,7 @@ class RtcSessionTest2 {
         }
         every {
             mockCall.peerConnectionFactory.makeSubscriber(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } returns subscriberMock
         val mockModule = mockk<SfuConnectionModule>(relaxed = true) {
@@ -1547,6 +1547,7 @@ class RtcSessionTest2 {
             fastReconnect = {},
             onIceCandidateRequest = null,
             sfuConnectionModule = mockModule,
+            incomingAudioPreference = io.getstream.video.android.core.call.components.IncomingAudioPreference(),
         )
         val rtcSession = RtcSession(
             client = mockStreamVideo,
@@ -1597,5 +1598,111 @@ class RtcSessionTest2 {
             sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
         )
         return rtcSession to mockModule
+    }
+
+    @Test
+    fun `updatePublishState keeps remote audio muted when incoming audio is disabled`() = runTest(
+        UnconfinedTestDispatcher(),
+    ) {
+        val sessionManager = CallSessionManager()
+        sessionManager.updateIncomingAudioPreference(enabled = false, sessionIds = null)
+        every { mockCallState.getParticipantBySessionId(any()) } returns null
+
+        val rtcSession = RtcSession(
+            client = mockStreamVideo,
+            powerManager = mockPowerManager,
+            call = mockCall,
+            sessionManager = sessionManager,
+            sessionId = "local-session",
+            apiKey = "api-key",
+            lifecycle = mockLifecycle,
+            sfuUrl = "https://test-sfu.stream.com",
+            sfuWsUrl = "wss://test-sfu.stream.com",
+            sfuToken = "fake-sfu-token",
+            sfuName = "test-sfu-edge",
+            clientImpl = mockVideoClient,
+            coroutineScope = testScope,
+            rtcSessionScope = testScope,
+            remoteIceServers = emptyList(),
+            sfuConnectionModuleProvider = { mockk(relaxed = true) },
+            sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+        )
+        val audioTrack = mockk<io.getstream.video.android.core.model.AudioTrack>(relaxed = true)
+        every { audioTrack.asAudioTrack() } returns audioTrack
+        val subscriberMock = mockk<Subscriber>(relaxed = true) {
+            every { getTrack("remote-s1", TrackType.TRACK_TYPE_AUDIO) } returns audioTrack
+        }
+        rtcSession.subscriber.value = subscriberMock
+
+        rtcSession.updatePublishState(
+            userId = "remote-user",
+            sessionId = "remote-s1",
+            trackType = TrackType.TRACK_TYPE_AUDIO,
+            videoEnabled = true,
+            audioEnabled = true,
+            paused = false,
+        )
+
+        verify(exactly = 1) { audioTrack.enableAudio(false) }
+        verify(exactly = 0) { audioTrack.enableAudio(true) }
+    }
+
+    @Test
+    fun `updatePublishState respects per-session incoming audio override`() = runTest(
+        UnconfinedTestDispatcher(),
+    ) {
+        val sessionManager = CallSessionManager()
+        sessionManager.updateIncomingAudioPreference(enabled = false, sessionIds = listOf("s1"))
+        every { mockCallState.getParticipantBySessionId(any()) } returns null
+
+        val rtcSession = RtcSession(
+            client = mockStreamVideo,
+            powerManager = mockPowerManager,
+            call = mockCall,
+            sessionManager = sessionManager,
+            sessionId = "local-session",
+            apiKey = "api-key",
+            lifecycle = mockLifecycle,
+            sfuUrl = "https://test-sfu.stream.com",
+            sfuWsUrl = "wss://test-sfu.stream.com",
+            sfuToken = "fake-sfu-token",
+            sfuName = "test-sfu-edge",
+            clientImpl = mockVideoClient,
+            coroutineScope = testScope,
+            rtcSessionScope = testScope,
+            remoteIceServers = emptyList(),
+            sfuConnectionModuleProvider = { mockk(relaxed = true) },
+            sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+        )
+        val s1Audio = mockk<io.getstream.video.android.core.model.AudioTrack>(relaxed = true)
+        val s2Audio = mockk<io.getstream.video.android.core.model.AudioTrack>(relaxed = true)
+        every { s1Audio.asAudioTrack() } returns s1Audio
+        every { s2Audio.asAudioTrack() } returns s2Audio
+        val subscriberMock = mockk<Subscriber>(relaxed = true) {
+            every { getTrack("s1", TrackType.TRACK_TYPE_AUDIO) } returns s1Audio
+            every { getTrack("s2", TrackType.TRACK_TYPE_AUDIO) } returns s2Audio
+        }
+        rtcSession.subscriber.value = subscriberMock
+
+        rtcSession.updatePublishState(
+            userId = "u1",
+            sessionId = "s1",
+            trackType = TrackType.TRACK_TYPE_AUDIO,
+            videoEnabled = true,
+            audioEnabled = true,
+            paused = false,
+        )
+        rtcSession.updatePublishState(
+            userId = "u2",
+            sessionId = "s2",
+            trackType = TrackType.TRACK_TYPE_AUDIO,
+            videoEnabled = true,
+            audioEnabled = true,
+            paused = false,
+        )
+
+        verify(exactly = 1) { s1Audio.enableAudio(false) }
+        verify(exactly = 0) { s1Audio.enableAudio(true) }
+        verify(exactly = 1) { s2Audio.enableAudio(true) }
     }
 }

@@ -39,6 +39,7 @@ import io.getstream.video.android.core.utils.stringify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.webrtc.AudioTrack
 import org.webrtc.CandidatePairChangeEvent
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidateErrorEvent
@@ -484,6 +485,19 @@ open class StreamPeerConnection(
     }
 
     /**
+     * Applies the initial enabled state to a remote [AudioTrack] reported through [onAddTrack].
+     *
+     * Subclasses such as [Subscriber] override this to honor persisted incoming-audio mute
+     * preferences before the track starts playing.
+     */
+    internal open fun applyIncomingAudioTrack(
+        mediaStream: MediaStream,
+        remoteAudioTrack: AudioTrack,
+    ) {
+        remoteAudioTrack.setEnabled(true)
+    }
+
+    /**
      * Triggered whenever there's a new [MediaStream] or [MediaStreamTrack] that's been added
      * to the call. It contains all audio and video tracks for a given session.
      *
@@ -500,7 +514,7 @@ open class StreamPeerConnection(
                 logger.v {
                     "[onAddTrack] #sfu; #track; #$typeTag; remoteAudioTrack: ${remoteAudioTrack.stringify()}"
                 }
-                remoteAudioTrack.setEnabled(true)
+                applyIncomingAudioTrack(mediaStream, remoteAudioTrack)
             }
             mediaStream.videoTracks?.forEach { remoteVideoTrack ->
                 logger.v {
