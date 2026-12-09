@@ -16,42 +16,70 @@
 
 package io.getstream.video.android.core.internal.module
 
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import io.getstream.video.android.core.StreamVideo
-import io.getstream.video.android.core.StreamVideoBuilder
-import io.getstream.video.android.core.StreamVideoClient
+import io.getstream.video.android.core.DEFAULT_CONNECTION_TIMEOUT_MS
+import io.getstream.video.android.core.socket.common.token.TokenProvider
+import io.getstream.video.android.core.socket.common.token.TokenRepository
+import io.getstream.video.android.core.user.StreamUserRepositoryImpl
 import io.getstream.video.android.model.User
+import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import io.getstream.video.android.core.tokenRepository as sharedTokenRepository
 
 @RunWith(RobolectricTestRunner::class)
 class CoordinatorConnectionModuleTimeoutTest {
 
+    private val scope = CoroutineScope(SupervisorJob())
+
     @After
     fun tearDown() {
-        StreamVideo.removeClient()
+        scope.cancel()
     }
 
     @Test
-    fun `default builder connection timeout is 10 seconds and bounds every coordinator request phase`() {
-        val client = StreamVideoBuilder(
-            context = ApplicationProvider.getApplicationContext(),
-            apiKey = "api-key",
-            user = User.anonymous(),
-            token = "token",
-            ensureSingleInstance = false,
-            enableStatsReporting = false,
-        ).build() as StreamVideoClient
+    fun `default connection timeout is 10 seconds`() {
+        assertThat(DEFAULT_CONNECTION_TIMEOUT_MS).isEqualTo(10_000L)
+    }
 
-        assertThat(client.connectionTimeoutInMs).isEqualTo(10_000L)
+    @Test
+    fun `default connection timeout bounds every coordinator request phase`() {
+        val sharedToken = sharedTokenRepository.getToken()
+        val moduleTokenRepository = TokenRepository("token")
+        val connection = module(DEFAULT_CONNECTION_TIMEOUT_MS, moduleTokenRepository)
+        val http = connection.http
 
-        val http = client.coordinatorConnectionModule.http
         assertThat(http.connectTimeoutMillis).isEqualTo(10_000)
         assertThat(http.readTimeoutMillis).isEqualTo(10_000)
         assertThat(http.writeTimeoutMillis).isEqualTo(10_000)
         assertThat(http.callTimeoutMillis).isEqualTo(10_000)
+        // Building the module must not call StreamVideoBuilder.build(), which writes this
+        // token into the process-wide repository and 401s later coordinator tests.
+        assertThat(connection.tokenRepository).isSameInstanceAs(moduleTokenRepository)
+        assertThat(connection.tokenRepository).isNotSameInstanceAs(sharedTokenRepository)
+        assertThat(sharedTokenRepository.getToken()).isEqualTo(sharedToken)
     }
+
+    private fun module(
+        connectionTimeoutInMs: Long,
+        moduleTokenRepository: TokenRepository = TokenRepository("token"),
+    ) = CoordinatorConnectionModule(
+        context = ApplicationProvider.getApplicationContext(),
+        tokenProvider = mockk<TokenProvider>(relaxed = true),
+        userRepository = StreamUserRepositoryImpl(User.anonymous()),
+        tokenRepository = moduleTokenRepository,
+        scope = scope,
+        apiUrl = "https://video.stream-io-api.com",
+        wssUrl = "wss://video.stream-io-api.com/video/connect",
+        connectionTimeoutInMs = connectionTimeoutInMs,
+        apiKey = "api-key",
+        lifecycle = mockk<Lifecycle>(relaxed = true),
+    )
 }
