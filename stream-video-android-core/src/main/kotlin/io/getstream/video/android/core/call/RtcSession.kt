@@ -367,13 +367,6 @@ public open class RtcSession internal constructor(
     private val hasJoinedSfu = AtomicBoolean(false)
 
     /**
-     * Becomes true once the SFU has accepted this session's join ([SfuSocketState.Connected] /
-     * [JoinCallResponseEvent]). Kept true across temporary disconnects after a successful join,
-     * because the SFU still knows the participant; cleared on [cleanup].
-     */
-    private val hasJoinedSfu = AtomicBoolean(false)
-
-    /**
      * True while the SFU has not yet accepted this session's join. There is no SFU session to
      * resume yet, so the reconnect loop uses REJOIN instead of FAST.
      */
