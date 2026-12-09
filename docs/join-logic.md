@@ -107,20 +107,20 @@ Backoff matches the JS `retryInterval`. After 1 failure the delay is 250–500 m
 
 The attempts run inside `withTimeout(30_000)`. When that elapses, the in-flight attempt is cancelled.
 
-The safe call around the request catches that cancellation and returns it as a failure. Reporting that failure in the loop would send `SERVER_ERROR` and close the analytics stage, so the deadline handler could no longer record the timeout. The loop rethrows it only when the budget is positive and `clockMs() - joinStartMs >= budgetMs`. The outer handler then records the timeout.
+The safe call around the request catches that cancellation and returns it as a failure. Reporting that failure in the loop would send `SERVER_ERROR` and close the analytics stage, so the deadline handler could no longer record the timeout. The loop calls `ensureActive()` after the leave check. A join deadline cancels the coroutine with `TimeoutCancellationException`, `ensureActive()` rethrows it, and the outer handler records the timeout. A failure that wraps a nested `TimeoutCancellationException` while the coroutine is still active is retried. Any other cancellation propagates and is not recorded as a timeout.
 
 ```
 attempt fails
      │
      ├── leave already started ──────────────► return, do not set Failed
      │
-     ├── TimeoutCancellationException
-     │        and the 30 s budget has elapsed ─► rethrow
+     ├── ensureActive() rethrows the
+     │        join deadline ──────────────────► rethrow
      │                                          "Join timed out after N attempts"
      │                                          REQUEST_TIMEOUT
      │
-     ├── TimeoutCancellationException
-     │        and the budget has not elapsed ──► retry (not a permanent error)
+     ├── nested TimeoutCancellationException
+     │        while the coroutine is active ──► retry (not a permanent error)
      │
      ├── permanent (table above) ─────────────► Failed, one failure code, return
      │
@@ -137,9 +137,9 @@ Reported on `ClientEvent.retry_failure_code`. The field is a free string. `Analy
 
 | How the join ended | `retry_failure_code` | `retry_count_attempt` |
 |--------------------|----------------------|------------------------|
-| Permanent client timeout | `REQUEST_TIMEOUT` | 0-based index of that attempt |
-| Permanent HTTP response | the status, e.g. `403`, `503` | 0-based index of that attempt |
-| Permanent, no status (DNS, terminal SFU) | `SERVER_ERROR` | 0-based index of that attempt |
+| Permanent client timeout (`unrecoverable: true`) | `REQUEST_TIMEOUT` | 0-based index of that attempt |
+| Permanent HTTP response | the status, e.g. `403`, or `503` when `unrecoverable: true` | 0-based index of that attempt |
+| Permanent, no status (terminal SFU, other cause-less errors) | `SERVER_ERROR` | 0-based index of that attempt |
 | Attempts used up, last attempt timed out | `REQUEST_TIMEOUT` | number of attempts started (3) |
 | Attempts used up, last attempt was 429 | `429` | number of attempts started (3) |
 | Attempts used up, last attempt got another response | `RETRY_EXHAUSTED` | number of attempts started (3) |
