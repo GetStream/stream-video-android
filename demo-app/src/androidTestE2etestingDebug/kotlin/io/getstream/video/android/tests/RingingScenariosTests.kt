@@ -162,6 +162,11 @@ class RingingScenariosTests : StreamTestCase() {
         }
         step("THEN the incoming call screen is dismissed") {
             userRobot
+                .waitForRingingState(
+                    call,
+                    RingingState.TimeoutNoAnswer,
+                    timeOutMillis = RING_TIMEOUT_MS + 30.seconds,
+                )
                 .assertIncomingCallScreen(isDisplayed = false)
                 .waitForRingToEnd(call, timeOutMillis = RING_TIMEOUT_MS + 30.seconds)
         }
@@ -228,9 +233,9 @@ class RingingScenariosTests : StreamTestCase() {
      * the same re-ring ("call has already been ended"), so whether it should ring is open.
      */
     @Ignore(
-        "Suspected bug, needs a product decision: a re-ring of an ended call id is delivered by " +
-            "the backend with ended_at still set, and CallState.updateRingingState drops it as " +
-            "RejectedByAll while leaving the call as ClientState.ringingCall.",
+        "AND-2156: suspected bug, needs a product decision — a re-ring of an ended call id is " +
+            "delivered by the backend with ended_at still set, and CallState.updateRingingState " +
+            "drops it as RejectedByAll while leaving the call as ClientState.ringingCall.",
     )
     @Test
     fun testReRingOfAnEndedCallShowsTheIncomingCall() {
@@ -371,7 +376,7 @@ class RingingScenariosTests : StreamTestCase() {
                 .assertOutgoingCallScreen(isDisplayed = false)
                 .waitForRingToEnd(call)
         }
-        step("AND the callee sees the ring cancelled by the caller") {
+        step("AND the backend records the ring as cancelled by the caller") {
             waitForBackendReject(observer = callee, callId = callId, userId = deviceUserId)
             assertTrue(callee.acceptedBy(callId).isEmpty())
         }
@@ -400,11 +405,17 @@ class RingingScenariosTests : StreamTestCase() {
             // The wait below is the timeout itself: the ring is left alone until it expires.
         }
         step("THEN the ring is cancelled and the outgoing call screen is dismissed") {
-            userRobot.waitForRingToEnd(call, timeOutMillis = RING_TIMEOUT_MS + 30.seconds)
+            userRobot
+                .waitForRingingState(
+                    call,
+                    RingingState.TimeoutNoAnswer,
+                    timeOutMillis = RING_TIMEOUT_MS + 30.seconds,
+                )
+                .waitForRingToEnd(call, timeOutMillis = RING_TIMEOUT_MS + 30.seconds)
             userRobot.assertOutgoingCallScreen(isDisplayed = false)
             assertEquals(null, StreamVideo.instance().state.activeCall.value)
         }
-        step("AND the callee sees the ring cancelled by the caller") {
+        step("AND the backend records the ring as cancelled by the caller") {
             waitForBackendReject(observer = callee, callId = callId, userId = deviceUserId)
         }
     }
@@ -541,9 +552,10 @@ class RingingScenariosTests : StreamTestCase() {
      * caller never joins, and the outgoing screen stays up with no ring timer.
      */
     @Ignore(
-        "SDK bug: a ring for another call that ends during an outgoing ring leaves the outgoing " +
-            "call orphaned. CallRingEvent overwrites ClientState.ringingCall, and the callee's " +
-            "accept then drives the outgoing call Outgoing -> Idle instead of joining it.",
+        "AND-2155: SDK bug — a ring for another call that ends during an outgoing ring leaves " +
+            "the outgoing call orphaned. CallRingEvent overwrites ClientState.ringingCall, and " +
+            "the callee's accept then drives the outgoing call Outgoing -> Idle instead of " +
+            "joining it.",
     )
     @Test
     fun testRingForAnotherCallCancelledDuringAnOutgoingRingKeepsTheOutgoingRing() {
