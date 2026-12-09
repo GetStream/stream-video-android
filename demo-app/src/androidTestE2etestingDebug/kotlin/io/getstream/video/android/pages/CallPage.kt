@@ -17,6 +17,11 @@
 package io.getstream.video.android.pages
 
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import java.util.regex.Pattern
+
+private fun textIgnoringCase(value: String): BySelector =
+    By.text(Pattern.compile(Pattern.quote(value), Pattern.CASE_INSENSITIVE))
 
 class CallPage {
     companion object {
@@ -65,11 +70,12 @@ class CallPage {
 
     class ScreenShareConsent {
         companion object {
-            val shareEntireScreen = By.text("Share entire screen")
-            val shareOneApp = By.text("Share one app")
-            val shareScreen = By.text("Share screen")
-            val startNow = By.text("Start now")
-            val next = By.text("Next")
+            // The system dialog capitalises the whole button ("START NOW") on API 34.
+            val shareEntireScreen = textIgnoringCase("Share entire screen")
+            val shareOneApp = textIgnoringCase("Share one app")
+            val shareScreen = textIgnoringCase("Share screen")
+            val startNow = textIgnoringCase("Start now")
+            val next = textIgnoringCase("Next")
         }
     }
 
