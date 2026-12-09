@@ -24,6 +24,7 @@ import io.getstream.video.android.core.IncomingRingtoneOwner
 import io.getstream.video.android.core.RingingState
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.model.RejectReason
+import io.getstream.video.android.core.notifications.internal.service.HandledRingCallResolver
 import io.getstream.video.android.core.sounds.CallSoundAndVibrationPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -112,11 +113,15 @@ internal class CallServiceRingingStateObserver(
      * Handles rejected by all state - rejects call and stops service.
      */
     private fun handleRejectedByAllState(onStopService: () -> Unit) {
-        streamVideo.scope.launch {
-            call.reject(
-                source = "RingingState.RejectedByAll",
-                reason = RejectReason.Decline,
-            )
+        if (HandledRingCallResolver.isRejectRedundant(call, streamVideo.userId)) {
+            logger.d { "[handleRejectedByAllState] Skipping reject, ring already handled" }
+        } else {
+            streamVideo.scope.launch {
+                call.reject(
+                    source = "RingingState.RejectedByAll",
+                    reason = RejectReason.Decline,
+                )
+            }
         }
         soundPlayer?.stopCallSound()
         onStopService()
