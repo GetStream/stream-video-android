@@ -16,6 +16,7 @@
 
 package io.getstream.video.android.core.notifications.internal.service.managers
 
+import io.getstream.android.video.generated.models.GetCallResponse
 import io.getstream.log.taggedLogger
 import io.getstream.result.Error
 import io.getstream.video.android.core.Call
@@ -68,7 +69,8 @@ internal class CallServiceLifecycleManager {
             }
 
             if (onRingAlreadyHandled != null) {
-                dismissRingIfAlreadyHandled(streamVideo, call, onRingAlreadyHandled)
+                val response = update.getOrNull() ?: return@launch
+                dismissRingIfAlreadyHandled(streamVideo, call, response, onRingAlreadyHandled)
             }
         }
 
@@ -80,9 +82,14 @@ internal class CallServiceLifecycleManager {
     private fun dismissRingIfAlreadyHandled(
         streamVideo: StreamVideo,
         call: Call,
+        response: GetCallResponse,
         onRingAlreadyHandled: (HandledRingReason) -> Unit,
     ) {
-        val reason = HandledRingCallResolver.resolve(call, streamVideo.userId) ?: return
+        val reason = HandledRingCallResolver.resolve(
+            response = response,
+            acceptedOnThisDevice = call.state.acceptedOnThisDevice,
+            currentUserId = streamVideo.userId,
+        ) ?: return
         logger.i {
             "[dismissRingIfAlreadyHandled] reason: ${reason.value}, call_cid: ${call.cid}"
         }

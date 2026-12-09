@@ -16,7 +16,10 @@
 
 package io.getstream.video.android.core.notifications.internal.service
 
+import io.getstream.android.video.generated.models.CallResponse
 import io.getstream.android.video.generated.models.CallSessionResponse
+import io.getstream.android.video.generated.models.GetCallResponse
+import io.getstream.android.video.generated.models.UserResponse
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.model.User
@@ -161,5 +164,47 @@ class HandledRingCallResolverTest {
 
         assertFalse(HandledRingCallResolver.isRejectRedundant(endedOutgoing, "me"))
         assertFalse(HandledRingCallResolver.isRejectRedundant(cancelledOutgoing, "me"))
+    }
+
+    @Test
+    fun `resolve from GetCallResponse reads fresh session fields directly`() {
+        val creator = mockk<UserResponse>(relaxed = true) {
+            every { id } returns "caller"
+        }
+        val endedCall = mockk<CallResponse>(relaxed = true) {
+            every { endedAt } returns timestamp
+            every { session } returns null
+            every { createdBy } returns creator
+        }
+        val endedResponse = mockk<GetCallResponse>(relaxed = true) {
+            every { call } returns endedCall
+        }
+        assertEquals(
+            HandledRingReason.CALL_HAS_ENDED,
+            HandledRingCallResolver.resolve(
+                endedResponse,
+                acceptedOnThisDevice = false,
+                currentUserId = "me",
+            ),
+        )
+
+        val liveCall = mockk<CallResponse>(relaxed = true) {
+            every { endedAt } returns null
+            every { session } returns CallSessionResponse(
+                anonymousParticipantCount = 0,
+                id = "session-2",
+            )
+            every { createdBy } returns creator
+        }
+        val liveResponse = mockk<GetCallResponse>(relaxed = true) {
+            every { call } returns liveCall
+        }
+        assertNull(
+            HandledRingCallResolver.resolve(
+                liveResponse,
+                acceptedOnThisDevice = false,
+                currentUserId = "me",
+            ),
+        )
     }
 }

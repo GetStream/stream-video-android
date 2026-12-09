@@ -1863,7 +1863,10 @@ public class CallState(
         return participantState
     }
 
-    private fun applyMembers(members: List<MemberResponse>) {
+    internal fun getOrCreateMembers(
+        members: List<MemberResponse>,
+        updateRingingState: Boolean = true,
+    ) {
         val memberMap = _members.value.toSortedMap()
 
         members.forEach {
@@ -1873,11 +1876,10 @@ public class CallState(
             }
         }
         _members.value = memberMap
-    }
 
-    internal fun getOrCreateMembers(members: List<MemberResponse>) {
-        applyMembers(members)
-        updateRingingState()
+        if (updateRingingState) {
+            updateRingingState()
+        }
     }
 
     fun getParticipantBySessionId(sessionId: String): ParticipantState? {
@@ -1946,7 +1948,7 @@ public class CallState(
     }
 
     fun updateFromResponse(response: GetOrCreateCallResponse) {
-        applyMembers(response.members)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
         applyCallResponse(response.call)
         publishServerSnapshot()
@@ -1957,14 +1959,14 @@ public class CallState(
     }
 
     fun updateFromResponse(response: UpdateCallResponse) {
-        applyMembers(response.members)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
         applyCallResponse(response.call)
         publishServerSnapshot()
     }
 
     fun updateFromResponse(response: GetCallResponse) {
-        applyMembers(response.members)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
         applyCallResponse(response.call)
         publishServerSnapshot()
@@ -1972,7 +1974,7 @@ public class CallState(
 
     fun updateFromResponse(response: JoinCallResponse) {
         _ownCapabilities.value = response.ownCapabilities
-        applyMembers(response.members)
+        getOrCreateMembers(response.members, updateRingingState = false)
         applyCallResponse(response.call)
         publishServerSnapshot()
     }
@@ -1982,7 +1984,7 @@ public class CallState(
     }
 
     fun updateFromResponse(callData: CallStateResponseFields) {
-        applyMembers(callData.members)
+        getOrCreateMembers(callData.members, updateRingingState = false)
         _ownCapabilities.value = callData.ownCapabilities
         applyCallResponse(callData.call)
         publishServerSnapshot()

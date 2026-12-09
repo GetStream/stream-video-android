@@ -16,8 +16,10 @@
 
 package io.getstream.video.android.core.notifications.internal.service.managers
 
+import io.getstream.android.video.generated.models.CallResponse
 import io.getstream.android.video.generated.models.CallSessionResponse
 import io.getstream.android.video.generated.models.GetCallResponse
+import io.getstream.android.video.generated.models.UserResponse
 import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.video.android.core.Call
@@ -30,7 +32,6 @@ import io.getstream.video.android.core.SdkCause
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.notifications.internal.service.HandledRingReason
 import io.getstream.video.android.model.StreamCallId
-import io.getstream.video.android.model.User
 import io.mockk.Called
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -220,17 +221,34 @@ class CallServiceLifecycleManagerTest {
         verify { streamVideo wasNot Called }
     }
 
+    private fun getCallSuccess(
+        endedAt: OffsetDateTime? = null,
+        session: CallSessionResponse? = null,
+        createdById: String = "caller",
+    ): Result.Success<GetCallResponse> {
+        val creator = mockk<UserResponse>(relaxed = true) {
+            every { id } returns createdById
+        }
+        val callResponse = mockk<CallResponse>(relaxed = true) {
+            every { this@mockk.endedAt } returns endedAt
+            every { this@mockk.session } returns session
+            every { createdBy } returns creator
+        }
+        val response = mockk<GetCallResponse>(relaxed = true) {
+            every { call } returns callResponse
+        }
+        return Result.Success(response)
+    }
+
     @Test
     fun `initializeCallAndSocket dismisses an ended incoming ring without rejecting`() = testScope.runTest {
         val clientState = mockk<ClientState>(relaxed = true)
         every { streamVideo.userId } returns "me"
         every { streamVideo.state } returns clientState
-        every { callState.endedAt } returns MutableStateFlow(OffsetDateTime.parse("2026-01-01T00:00:00Z"))
-        every { callState.acceptedBy } returns MutableStateFlow(emptySet<String>())
-        every { callState.rejectedBy } returns MutableStateFlow(emptySet<String>())
-        every { callState.createdBy } returns MutableStateFlow(null)
         every { callState.acceptedOnThisDevice } returns false
-        coEvery { call.get() } returns mockk<Result.Success<GetCallResponse>>(relaxed = true)
+        coEvery { call.get() } returns getCallSuccess(
+            endedAt = OffsetDateTime.parse("2026-01-01T00:00:00Z"),
+        )
         val handled = mutableListOf<HandledRingReason>()
 
         sut.initializeCallAndSocket(
@@ -272,12 +290,11 @@ class CallServiceLifecycleManagerTest {
         val clientState = mockk<ClientState>(relaxed = true)
         every { streamVideo.userId } returns "me"
         every { streamVideo.state } returns clientState
-        every { callState.endedAt } returns MutableStateFlow<OffsetDateTime?>(null)
-        every { callState.acceptedBy } returns MutableStateFlow(emptySet<String>())
-        every { callState.rejectedBy } returns MutableStateFlow(emptySet<String>())
-        every { callState.createdBy } returns MutableStateFlow(null)
+        // Even if CallState still holds a stale accept from an earlier session, resolve() reads
+        // the fresh GetCallResponse so a live ring is not dismissed prematurely.
+        every { callState.acceptedBy } returns MutableStateFlow(setOf("me"))
         every { callState.acceptedOnThisDevice } returns false
-        coEvery { call.get() } returns mockk<Result.Success<GetCallResponse>>(relaxed = true)
+        coEvery { call.get() } returns getCallSuccess()
         val handled = mutableListOf<HandledRingReason>()
 
         sut.initializeCallAndSocket(
@@ -298,12 +315,15 @@ class CallServiceLifecycleManagerTest {
         val clientState = mockk<ClientState>(relaxed = true)
         every { streamVideo.userId } returns "me"
         every { streamVideo.state } returns clientState
-        every { callState.endedAt } returns MutableStateFlow<OffsetDateTime?>(null)
-        every { callState.acceptedBy } returns MutableStateFlow(emptySet<String>())
-        every { callState.rejectedBy } returns MutableStateFlow(setOf("caller"))
-        every { callState.createdBy } returns MutableStateFlow(User(id = "caller"))
         every { callState.acceptedOnThisDevice } returns false
-        coEvery { call.get() } returns mockk<Result.Success<GetCallResponse>>(relaxed = true)
+        coEvery { call.get() } returns getCallSuccess(
+            createdById = "caller",
+            session = CallSessionResponse(
+                anonymousParticipantCount = 0,
+                id = "session-1",
+                rejectedBy = mapOf("caller" to OffsetDateTime.parse("2026-01-01T00:00:00Z")),
+            ),
+        )
         val handled = mutableListOf<HandledRingReason>()
 
         sut.initializeCallAndSocket(
@@ -325,19 +345,15 @@ class CallServiceLifecycleManagerTest {
         val clientState = mockk<ClientState>(relaxed = true)
         every { streamVideo.userId } returns "me"
         every { streamVideo.state } returns clientState
-        every { callState.endedAt } returns MutableStateFlow<OffsetDateTime?>(null)
-        every { callState.session } returns MutableStateFlow(
-            CallSessionResponse(
+        every { callState.acceptedOnThisDevice } returns false
+        coEvery { call.get() } returns getCallSuccess(
+            createdById = "caller",
+            session = CallSessionResponse(
                 anonymousParticipantCount = 0,
                 id = "session-1",
                 missedBy = mapOf("me" to OffsetDateTime.parse("2026-01-01T00:00:00Z")),
             ),
         )
-        every { callState.acceptedBy } returns MutableStateFlow(emptySet<String>())
-        every { callState.rejectedBy } returns MutableStateFlow(emptySet<String>())
-        every { callState.createdBy } returns MutableStateFlow(User(id = "caller"))
-        every { callState.acceptedOnThisDevice } returns false
-        coEvery { call.get() } returns mockk<Result.Success<GetCallResponse>>(relaxed = true)
         val handled = mutableListOf<HandledRingReason>()
 
         sut.initializeCallAndSocket(

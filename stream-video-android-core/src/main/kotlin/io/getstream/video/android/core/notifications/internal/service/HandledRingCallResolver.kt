@@ -16,6 +16,7 @@
 
 package io.getstream.video.android.core.notifications.internal.service
 
+import io.getstream.android.video.generated.models.GetCallResponse
 import io.getstream.video.android.core.Call
 
 /**
@@ -46,21 +47,61 @@ internal object HandledRingCallResolver {
      * user has not responded to it. Checks call-ended first, then current-user response, then
      * creator rejection.
      */
+    /**
+     * Resolves directly from the fresh [GetCallResponse] returned by `call.get()`, avoiding any
+     * stale state merged into [io.getstream.video.android.core.CallState] from an earlier session.
+     */
+    fun resolve(
+        response: GetCallResponse,
+        acceptedOnThisDevice: Boolean,
+        currentUserId: String,
+    ): HandledRingReason? {
+        val callResponse = response.call
+        val session = callResponse.session
+        return resolveFromSnapshot(
+            endedAt = callResponse.endedAt,
+            sessionEndedAt = session?.endedAt,
+            creatorId = callResponse.createdBy.id,
+            acceptedBy = session?.acceptedBy?.keys.orEmpty(),
+            rejectedBy = session?.rejectedBy?.keys.orEmpty(),
+            missedBy = session?.missedBy?.keys.orEmpty(),
+            acceptedOnThisDevice = acceptedOnThisDevice,
+            currentUserId = currentUserId,
+        )
+    }
+
     fun resolve(call: Call, currentUserId: String): HandledRingReason? {
         val state = call.state
         val session = state.session.value
-        val creatorId = state.createdBy.value?.id
-        val acceptedBy = state.acceptedBy.value
-        val rejectedBy = state.rejectedBy.value
-        val missedBy = session?.missedBy.orEmpty()
+        return resolveFromSnapshot(
+            endedAt = state.endedAt.value,
+            sessionEndedAt = session?.endedAt,
+            creatorId = state.createdBy.value?.id,
+            acceptedBy = state.acceptedBy.value,
+            rejectedBy = state.rejectedBy.value,
+            missedBy = session?.missedBy?.keys.orEmpty(),
+            acceptedOnThisDevice = state.acceptedOnThisDevice,
+            currentUserId = currentUserId,
+        )
+    }
 
+    private fun resolveFromSnapshot(
+        endedAt: Any?,
+        sessionEndedAt: Any?,
+        creatorId: String?,
+        acceptedBy: Set<String>,
+        rejectedBy: Set<String>,
+        missedBy: Set<String>,
+        acceptedOnThisDevice: Boolean,
+        currentUserId: String,
+    ): HandledRingReason? {
         // Accepting on this device is not "elsewhere": a delayed GET can echo our own acceptance.
-        val acceptedElsewhere = currentUserId in acceptedBy && !state.acceptedOnThisDevice
+        val acceptedElsewhere = currentUserId in acceptedBy && !acceptedOnThisDevice
         val rejectedByCurrentUser = currentUserId in rejectedBy
         val missedByCurrentUser = currentUserId in missedBy
 
         return when {
-            state.endedAt.value != null || session?.endedAt != null -> HandledRingReason.CALL_HAS_ENDED
+            endedAt != null || sessionEndedAt != null -> HandledRingReason.CALL_HAS_ENDED
             acceptedElsewhere || rejectedByCurrentUser || missedByCurrentUser ->
                 HandledRingReason.USER_RESPONDED_ELSEWHERE
             creatorId != null &&

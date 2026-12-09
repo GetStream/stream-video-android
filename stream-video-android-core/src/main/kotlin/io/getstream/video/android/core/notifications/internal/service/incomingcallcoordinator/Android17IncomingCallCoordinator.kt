@@ -145,9 +145,13 @@ internal class Android17IncomingCallCoordinator(
      */
     private fun dismissIfRingAlreadyHandled(call: Call) {
         call.scope.launch {
-            if (call.get().isFailure) return@launch
+            val response = call.get().getOrNull() ?: return@launch
 
-            val reason = HandledRingCallResolver.resolve(call, client.userId) ?: return@launch
+            val reason = HandledRingCallResolver.resolve(
+                response = response,
+                acceptedOnThisDevice = call.state.acceptedOnThisDevice,
+                currentUserId = client.userId,
+            ) ?: return@launch
             logger.i {
                 "[dismissIfRingAlreadyHandled] reason: ${reason.value}, call_cid: ${call.cid}"
             }
