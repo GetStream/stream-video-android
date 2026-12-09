@@ -29,9 +29,7 @@ import io.getstream.video.android.core.call.state.ToggleCamera
 import io.getstream.video.android.core.call.state.ToggleHifiAudio
 import io.getstream.video.android.core.call.state.ToggleMicrophone
 import io.getstream.video.android.core.call.state.ToggleSpeakerphone
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import stream.video.sfu.models.AudioBitrateProfile
 
@@ -122,9 +120,9 @@ public object DefaultOnCallActionHandler {
                 } else {
                     AudioBitrateProfile.AUDIO_BITRATE_PROFILE_VOICE_STANDARD_UNSPECIFIED
                 }
-                // Launch in a coroutine scope since setAudioBitrateProfile is suspend
-                // Using SupervisorJob to prevent cancellation of other coroutines on failure
-                CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+                // Launch in the call's scope on Dispatchers.Main so the work is cancelled with the
+                // call without moving orchestration off the main thread.
+                call.state.scope.launch(Dispatchers.Main) {
                     call.microphone.setAudioBitrateProfile(newProfile)
                 }
             }
