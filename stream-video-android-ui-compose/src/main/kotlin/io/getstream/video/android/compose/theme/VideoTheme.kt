@@ -40,50 +40,40 @@ import io.getstream.video.android.core.mapper.ReactionMapper
 
 /**
  * Local providers for various properties we connect to our components, for styling.
+ *
+ * Every local has a safe default, so Stream components render with the default theme even when
+ * they are used outside a [VideoTheme]. Wrap your UI in [VideoTheme] to customize them.
+ * The design-system locals default to `null` because their defaults are `@Composable` and are
+ * resolved lazily by [StreamTheme].
  */
-private val LocalColors = compositionLocalOf<StreamColors> {
-    error("No colors provided! Make sure to wrap all usages of Stream components in a VideoTheme.")
-}
+private val LocalColors = compositionLocalOf<StreamColors?> { null }
 
-private val LocalDimens = compositionLocalOf<StreamDimens> {
-    error("No dimens provided! Make sure to wrap all usages of Stream components in a VideoTheme.")
-}
-private val LocalTypography = compositionLocalOf<StreamTypography> {
-    error(
-        "No typography provided! Make sure to wrap all usages of Stream components in a VideoTheme.",
-    )
-}
-private val LocalShapes = compositionLocalOf<StreamShapes> {
-    error("No shapes provided! Make sure to wrap all usages of Stream components in a VideoTheme.")
-}
+private val LocalDimens = compositionLocalOf<StreamDimens?> { null }
+
+private val LocalTypography = compositionLocalOf<StreamTypography?> { null }
+
+private val LocalShapes = compositionLocalOf<StreamShapes?> { null }
+
 private val LocalReactionMapper = compositionLocalOf<ReactionMapper> {
-    error(
-        "No reaction mapper provided! Make sure to wrap all usages of Stream components in a VideoTheme.",
-    )
+    ReactionMapper.defaultReactionMapper()
 }
 
 private val LocalStyles = compositionLocalOf<CompositeStyleProvider> {
-    error(
-        "No styles provided! Make sure to wrap all usages of Stream components in a VideoTheme.",
-    )
+    CompositeStyleProvider()
 }
 
 /**
  * The local composition containing the current [VideoComponentFactory].
  */
 public val LocalComponentFactory: ProvidableCompositionLocal<VideoComponentFactory> =
-    compositionLocalOf {
-        error(
-            "No component factory provided! Make sure to wrap all usages of Stream components " +
-                "in a VideoTheme.",
-        )
-    }
+    compositionLocalOf { DefaultVideoComponentFactory }
 
 /**
  * Our theme that provides all the important properties for styling to the user.
  *
- * @param isInDarkMode If we're currently in the dark mode or not. Affects only the default color palette that's
- * provided. If you customize [colors], make sure to add your own logic for dark/light colors.
+ * @param isInDarkMode Retained for source compatibility. It does not affect the default palette, which
+ * follows the system `values-night` resources. If you customize [colors], make sure to add your own
+ * logic for dark/light colors.
  * @param colors The set of colors we provide, wrapped in [StreamColors].
  * @param dimens The set of dimens we provide, wrapped in [StreamDimens].
  * @param typography The set of typography styles we provide, wrapped in [StreamTypography].
@@ -138,28 +128,33 @@ public interface StreamTheme {
      */
     public val colors: StreamColors
         @Composable @ReadOnlyComposable
-        get() = LocalColors.current
+        get() = LocalColors.current ?: StreamColors.defaultColors()
 
     /**
      * Retrieves the current [StreamDimens] at the call site's position in the hierarchy.
      */
     public val dimens: StreamDimens
         @Composable @ReadOnlyComposable
-        get() = LocalDimens.current
+        get() = LocalDimens.current ?: StreamDimens.defaultDimens()
 
     /**
      * Retrieves the current [StreamTypography] at the call site's position in the hierarchy.
      */
     public val typography: StreamTypography
         @Composable @ReadOnlyComposable
-        get() = LocalTypography.current
+        get() = LocalTypography.current ?: StreamTypography.defaultTypography(
+            colors = LocalColors.current ?: StreamColors.defaultColors(),
+            dimens = LocalDimens.current ?: StreamDimens.defaultDimens(),
+        )
 
     /**
      * Retrieves the current [StreamShapes] at the call site's position in the hierarchy.
      */
     public val shapes: StreamShapes
         @Composable @ReadOnlyComposable
-        get() = LocalShapes.current
+        get() = LocalShapes.current ?: StreamShapes.defaultShapes(
+            LocalDimens.current ?: StreamDimens.defaultDimens(),
+        )
 
     /**
      * Retrieves the current [RippleConfiguration] at the call site's position in the hierarchy.
@@ -176,7 +171,7 @@ public interface StreamTheme {
         get() = LocalReactionMapper.current
 
     /**
-     * Retrieves the current [ReactionMapper] at the call site's position in the hierarchy.
+     * Retrieves the current [CompositeStyleProvider] at the call site's position in the hierarchy.
      */
     public val styles: CompositeStyleProvider
         @Composable @ReadOnlyComposable

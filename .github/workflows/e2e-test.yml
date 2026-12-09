@@ -43,8 +43,8 @@ jobs:
     outputs:
       required: ${{ steps.scope.outputs.required }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: GetStream/android-ci-actions/actions/setup-ruby@43fd2c3ad51daa8cfe12a2cd4b30a71645372c62
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: GetStream/android-ci-actions/actions/setup-ruby@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
       - name: Decide whether the E2E tests run
         id: scope
         run: bundle exec fastlane e2e_scope
@@ -70,9 +70,9 @@ jobs:
     outputs:
       launch_id: ${{ env.LAUNCH_ID }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: GetStream/android-ci-actions/actions/setup-ruby@43fd2c3ad51daa8cfe12a2cd4b30a71645372c62
-      - uses: GetStream/android-ci-actions/actions/allure-launch@43fd2c3ad51daa8cfe12a2cd4b30a71645372c62
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: GetStream/android-ci-actions/actions/setup-ruby@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
+      - uses: GetStream/android-ci-actions/actions/allure-launch@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
         if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         with:
           allure-token: ${{ secrets.ALLURE_TOKEN }}
@@ -103,16 +103,16 @@ jobs:
       GITHUB_PR_NUM: ''
       GIT_BRANCH: ${{ github.head_ref || github.ref_name }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: apks
-      - uses: GetStream/android-ci-actions/actions/setup-java@43fd2c3ad51daa8cfe12a2cd4b30a71645372c62
-      - uses: GetStream/android-ci-actions/actions/enable-kvm@43fd2c3ad51daa8cfe12a2cd4b30a71645372c62
-      - uses: GetStream/android-ci-actions/actions/setup-ruby@43fd2c3ad51daa8cfe12a2cd4b30a71645372c62
+      - uses: GetStream/android-ci-actions/actions/setup-java@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
+      - uses: GetStream/android-ci-actions/actions/enable-kvm@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
+      - uses: GetStream/android-ci-actions/actions/setup-ruby@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
       - name: Run tests
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         timeout-minutes: 45
         env:
           # Passed through the environment and expanded quoted, so the value cannot
@@ -138,7 +138,7 @@ jobs:
           ALLURE_TOKEN: ${{ secrets.ALLURE_TOKEN }}
           LAUNCH_ID: ${{ env.LAUNCH_ID }}
       - name: Upload test results
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         timeout-minutes: 10
         with:

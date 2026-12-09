@@ -36,17 +36,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.getstream.log.StreamLog
 import io.getstream.video.android.compose.lifecycle.MediaPiPLifecycle
 import io.getstream.video.android.compose.permission.VideoPermissionsState
 import io.getstream.video.android.compose.permission.rememberMicrophonePermissionState
-import io.getstream.video.android.compose.pip.enterPictureInPicture
+import io.getstream.video.android.compose.pip.handlePictureInPictureBackPress
 import io.getstream.video.android.compose.pip.rememberIsInPipMode
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.core.Call
-import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.ParticipantState
-import io.getstream.video.android.core.SdkCause
 import io.getstream.video.android.core.pip.PictureInPictureConfiguration
 
 /**
@@ -131,21 +128,13 @@ public fun AudioRoomContent(
     )
 
     BackHandler {
-        if (pictureInPictureConfiguration.enable) {
-            try {
-                enterPictureInPicture(context = context, call = call, pictureInPictureConfiguration)
-            } catch (e: Exception) {
-                StreamLog.e(tag = "AudioRoomContent") { e.stackTraceToString() }
-                call.leave(
-                    CallLeaveReason.SdkDriven(
-                        SdkCause.PIP_ERROR,
-                        "Error in Pip: ${e.message}",
-                    ),
-                )
-            }
-        } else {
-            onBackPressed.invoke()
-        }
+        handlePictureInPictureBackPress(
+            context = context,
+            call = call,
+            pictureInPictureConfiguration = pictureInPictureConfiguration,
+            tag = "AudioRoomContent",
+            onBackPressed = onBackPressed,
+        )
     }
 
     if (isInPictureInPicture && pictureInPictureConfiguration.enable) {

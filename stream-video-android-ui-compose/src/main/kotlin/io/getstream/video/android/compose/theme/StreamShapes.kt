@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
@@ -54,6 +55,7 @@ public data class StreamShapes(
          * @return A [StreamShapes] that holds our default shapes.
          */
         @Composable
+        @ReadOnlyComposable
         public fun defaultShapes(dimens: StreamDimens): StreamShapes = StreamShapes(
             circle = CircleShape,
             button = RoundedCornerShape(dimens.roundnessXl),
