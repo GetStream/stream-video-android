@@ -149,7 +149,7 @@ internal class CallLifecycleManager(
             }
             // Must complete before cleanup() cancels the session's supervisor job.
             safeCall { sessionManager.session.value?.sendLeaveEvent(leaveReason) }
-            cleanup(audioRoutingAlreadyReleased = shouldReleaseAudioRouting)
+            cleanup()
         }
     }
 
@@ -168,17 +168,12 @@ internal class CallLifecycleManager(
     }
 
     fun cleanup() {
-        cleanup(audioRoutingAlreadyReleased = false)
-    }
-
-    private fun cleanup(audioRoutingAlreadyReleased: Boolean) {
         // monitor.stop()
         state.cleanup()
         sessionManager.session.value?.cleanup()
         shutDownJobs()
         statsReporter.stop()
-        val releaseAudioRouting = !audioRoutingAlreadyReleased && ownsAudioRouting()
-        media.cleanup(releaseAudioRouting = releaseAudioRouting)
+        media.cleanup(releaseAudioRouting = ownsAudioRouting())
         sessionManager.setActiveSession(null)
         clearPlayback()
         // Cleanup the call's scope provider

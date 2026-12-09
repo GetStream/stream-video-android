@@ -233,7 +233,7 @@ class CallLifecycleManagerTest {
             coVerifyOrder {
                 session.sendCallStats(any(), any())
                 session.sendLeaveEvent(any())
-                media.cleanup(releaseAudioRouting = false)
+                media.cleanup(releaseAudioRouting = true)
             }
             verify(exactly = 1) { media.releaseAudioRouting() }
         }
@@ -263,7 +263,7 @@ class CallLifecycleManagerTest {
                 media.disableLocalCapture()
                 media.releaseAudioRouting()
                 callRegistry.detach()
-                media.cleanup(releaseAudioRouting = false)
+                media.cleanup(releaseAudioRouting = true)
             }
             verify(exactly = 1) { media.releaseAudioRouting() }
         }
