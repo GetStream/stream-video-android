@@ -130,7 +130,9 @@ class JoinRetryPolicyTest {
         assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(20_000, 500, budget)).isTrue()
         assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(29_500, 500, budget)).isFalse()
         assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(budget, 0, budget)).isFalse()
-        assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(budget + 1, 0, 0)).isTrue()
+        assertThat(
+            JoinRetryPolicy.hasTimeForAnotherAttempt(1_000, Long.MAX_VALUE, budget),
+        ).isFalse()
     }
 
     @Test
@@ -207,28 +209,9 @@ class JoinRetryPolicyTest {
     }
 
     @Test
-    fun `retry-after delay is read from 429 responses in seconds`() {
-        val withRetryAfter = http(429, headers = Headers.headersOf("retry-after", "5"))
-        val withZero = http(429, headers = Headers.headersOf("Retry-After", "0"))
-        val withHttpDate =
-            http(429, headers = Headers.headersOf("Retry-After", "Wed, 18 Nov 2026 12:00:00 GMT"))
-        val withNegative = http(429, headers = Headers.headersOf("Retry-After", "-3"))
-        val withoutHeader = http(429)
-        val non429 = http(503, headers = Headers.headersOf("Retry-After", "5"))
-
-        assertThat(JoinRetryPolicy.isRateLimited(withRetryAfter)).isTrue()
-        assertThat(JoinRetryPolicy.isRateLimited(non429)).isFalse()
-        assertThat(JoinRetryPolicy.retryAfterDelayMs(withRetryAfter)).isEqualTo(5_000L)
-        assertThat(JoinRetryPolicy.retryAfterDelayMs(withZero)).isEqualTo(0L)
-        assertThat(JoinRetryPolicy.retryAfterDelayMs(withHttpDate)).isNull()
-        assertThat(JoinRetryPolicy.retryAfterDelayMs(withNegative)).isNull()
-        assertThat(JoinRetryPolicy.retryAfterDelayMs(withoutHeader)).isNull()
-        assertThat(JoinRetryPolicy.retryAfterDelayMs(non429)).isNull()
-
-        val random = Random(seed = 42)
-        assertThat(JoinRetryPolicy.retryDelayMs(withRetryAfter, 1, random)).isEqualTo(5_000L)
-        assertDelayIn(JoinRetryPolicy.retryDelayMs(withoutHeader, 1, random), 250L, 500L)
-        assertDelayIn(JoinRetryPolicy.retryDelayMs(non429, 1, random), 250L, 500L)
+    fun `isRateLimited identifies HTTP 429 responses`() {
+        assertThat(JoinRetryPolicy.isRateLimited(http(429))).isTrue()
+        assertThat(JoinRetryPolicy.isRateLimited(http(503))).isFalse()
     }
 
     private fun assertDelayIn(delayMs: Long, min: Long, maxExclusive: Long) {

@@ -45,15 +45,12 @@ internal object JoinRetryPolicy {
 
     /**
      * Time allowed for one join, including its retries. The attempt in flight is cancelled when
-     * this elapses. Same duration as the iOS join deadline, and like that one it is not
-     * configurable.
+     * this elapses. Not configurable.
      */
     const val MAX_JOIN_DURATION_MS = 30_000L
 
     private const val HTTP_REQUEST_TIMEOUT = 408
     private const val HTTP_TOO_MANY_REQUESTS = 429
-    private const val RETRY_AFTER_HEADER = "Retry-After"
-    private const val MILLIS_PER_SECOND = 1_000L
     private const val MIN_RETRY_DELAY_MS = 250L
     private const val FIRST_RETRY_MAX_DELAY_MS = 500L
     private const val RETRY_DELAY_STEP_MS = 2_000L
@@ -107,21 +104,6 @@ internal object JoinRetryPolicy {
         return AnalyticsCallAbortReason.SERVER_ERROR.name
     }
 
-    /**
-     * The deadline cancellation, when [error] is that cancellation wrapped by the safe call.
-     * The safe call turns it into a [Error.ThrowableError], which would otherwise look like a
-     * permanent failure.
-     */
-    fun deadlineCancellation(error: Error): TimeoutCancellationException? {
-        val cause = when (error) {
-            is Error.ThrowableError -> error.cause
-            is Error.NetworkError -> error.cause
-            else -> null
-        } ?: return null
-        return cause.causeChain().firstOrNull { it is TimeoutCancellationException }
-            as? TimeoutCancellationException
-    }
-
     /** True when the client gave up waiting, rather than receiving an HTTP response. */
     fun isClientTimeout(error: Error): Boolean {
         val cause = when (error) {
@@ -134,12 +116,11 @@ internal object JoinRetryPolicy {
 
     /**
      * True when the next attempt can start after [delayMs], [elapsedMs] into a join whose
-     * deadline is [budgetMs]. A non-positive budget is no deadline. The attempt itself runs
-     * until that deadline and is cancelled then, so it does not have to fit a full request
-     * timeout.
+     * deadline is [budgetMs]. The attempt itself runs until that deadline and is cancelled then,
+     * so it does not have to fit a full request timeout.
      */
     fun hasTimeForAnotherAttempt(elapsedMs: Long, delayMs: Long, budgetMs: Long): Boolean =
-        budgetMs <= 0L || elapsedMs + delayMs < budgetMs
+        delayMs < budgetMs - elapsedMs
 
     /**
      * True when [error] came from the transport rather than from a server response. The
@@ -159,42 +140,9 @@ internal object JoinRetryPolicy {
     fun isRateLimited(error: Error): Boolean = httpStatus(error) == HTTP_TOO_MANY_REQUESTS
 
     /**
-     * Parses a non-negative integer `Retry-After` header (in seconds) from a 429 response into
-     * milliseconds, matching the JS SDK's `buildRequestMetadata`. Returns null when the error is
-     * not a 429 or the header is missing or not a number of seconds.
-     */
-    fun retryAfterDelayMs(error: Error): Long? {
-        if (!isRateLimited(error)) return null
-        val cause = when (error) {
-            is Error.ThrowableError -> error.cause
-            is Error.NetworkError -> error.cause
-            else -> null
-        } ?: return null
-        val header = cause.causeChain()
-            .firstNotNullOfOrNull { it as? HttpException }
-            ?.response()
-            ?.headers()
-            ?.get(RETRY_AFTER_HEADER)
-            ?.trim()
-            ?: return null
-        val seconds = header.toLongOrNull()?.takeIf { it >= 0L } ?: return null
-        return seconds.coerceAtMost(Long.MAX_VALUE / MILLIS_PER_SECOND) * MILLIS_PER_SECOND
-    }
-
-    /**
-     * Delay before the next attempt for [error]. Uses `Retry-After` when a 429 provides one;
-     * otherwise falls back to [retryDelayMs] randomized backoff.
-     */
-    fun retryDelayMs(
-        error: Error,
-        failedAttempts: Int,
-        random: Random = Random.Default,
-    ): Long = retryAfterDelayMs(error) ?: retryDelayMs(failedAttempts, random)
-
-    /**
      * Delay before the next attempt once [failedAttempts] attempts have failed, randomized to
-     * spread retries from many clients. Matches the JS SDK: 250–500 ms after the first failure,
-     * then a window that moves up by 2 s per failure, capped at 5 s.
+     * spread retries from many clients: 250–500 ms after the first failure, then a window that
+     * moves up by 2 s per failure, capped at 5 s.
      */
     fun retryDelayMs(failedAttempts: Int, random: Random = Random.Default): Long {
         val failedAttemptIndex = (failedAttempts - 1).coerceAtLeast(0)
@@ -207,6 +155,9 @@ internal object JoinRetryPolicy {
 
     private fun isRetryableCause(cause: Throwable): Boolean {
         val chain = cause.causeChain()
+        // A nested withTimeout inside an attempt produces a TimeoutCancellationException while the
+        // outer join coroutine stays active (the join's own deadline is rethrown by ensureActive).
+        if (chain.any { it is TimeoutCancellationException }) return true
         if (chain.any { it is CancellationException }) return false
         chain.firstNotNullOfOrNull { it as? HttpException }?.let {
             return isRetryableStatus(

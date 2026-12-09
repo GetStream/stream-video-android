@@ -33,6 +33,9 @@ import io.getstream.video.android.core.analytics.reporting.model.AnalyticsCallAb
 import io.getstream.video.android.core.call.FastReconnectResult
 import io.getstream.video.android.core.call.SfuConnectionResult
 import io.getstream.video.android.core.model.toIceServer
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import stream.video.sfu.event.ReconnectDetails
@@ -96,6 +99,21 @@ internal class CallReconnector(
 
     private val reconnectMutex = Mutex()
 
+    @Volatile
+    private var activeReconnectJob: Job? = null
+
+    /**
+     * Cancels any in-flight reconnect loop and waits for it to unwind and release [reconnectMutex].
+     * Called when an initial join is cancelled (for example by the join deadline) so a recovery
+     * REJOIN launched on the call scope cannot install a session after `join()` has failed.
+     */
+    internal suspend fun cancelActiveReconnect() {
+        val job = activeReconnectJob ?: return
+        if (job !== currentCoroutineContext()[Job]) {
+            job.cancelAndJoin()
+        }
+    }
+
     /**
      * SFU IDs (edge names) we failed to connect to (e.g. SFU_FULL). Sent in migrating_from_list
      * when requesting new credentials so the coordinator can exclude them.
@@ -149,6 +167,7 @@ internal class CallReconnector(
         }
         var currentStrategy = strategy
         try {
+            activeReconnectJob = currentCoroutineContext()[Job]
             // Re-check after acquiring the lock — bail only if the user left.
             // We deliberately allow reconnect from Connected (SFU/network may
             // request it) and from ReconnectingFailed (fresh trigger like
@@ -293,9 +312,22 @@ internal class CallReconnector(
                     }
 
                     is ReconnectOutcome.Unrecoverable -> {
-                        logger.w { "[reconnect] Join refused as unrecoverable — giving up: ${outcome.reason}" }
+                        val message =
+                            "[reconnect] Join refused as unrecoverable — leaving call (${outcome.reason})"
+                        logger.w { message }
                         state._connection.value = RealtimeConnection.ReconnectingFailed
-                        break
+                        callAnalytics.joinAnalytics.onJoinRequestPermanentError(
+                            loopIteration,
+                            AnalyticsCallAbortReason.SERVER_ERROR.name,
+                            message,
+                        )
+                        lifecycle.leave(
+                            CallLeaveReason.Backend(
+                                BackendCause.JOIN_UNRECOVERABLE,
+                                message,
+                            ),
+                        )
+                        return
                     }
 
                     is ReconnectOutcome.PeerConnectionStale -> {
@@ -345,8 +377,9 @@ internal class CallReconnector(
                 )
             }
         } finally {
-            // Always release the mutex — even on exceptions or coroutine
-            // cancellation — so future reconnect() calls aren't permanently blocked.
+            // Always clear the job reference and release the mutex — even on exceptions or
+            // coroutine cancellation — so future reconnect() calls aren't permanently blocked.
+            activeReconnectJob = null
             reconnectMutex.unlock()
             logger.d {
                 "[reconnect] Free reconnectMutex, initialStrategy: $strategy, finalStrategy: $currentStrategy"
