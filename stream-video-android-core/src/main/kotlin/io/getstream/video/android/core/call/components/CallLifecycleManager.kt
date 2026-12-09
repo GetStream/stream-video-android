@@ -127,10 +127,16 @@ internal class CallLifecycleManager(
 
         sfuSocketReconnectionTime = null
 
-        /**
-         * TODO Rahul, need to check which call has owned the media at the moment(probably use active call)
-         */
+        // Check audio ownership before detaching from the client registry so we can release
+        // process-wide audio routing immediately without waiting for sendCallStats/sendLeaveEvent
+        // and without disturbing a newer active call.
+        val shouldReleaseAudioRouting = ownsAudioRouting()
+
         media.disableLocalCapture()
+
+        if (shouldReleaseAudioRouting) {
+            media.releaseAudioRouting()
+        }
 
         callRegistry.detach()
 
@@ -143,7 +149,7 @@ internal class CallLifecycleManager(
             }
             // Must complete before cleanup() cancels the session's supervisor job.
             safeCall { sessionManager.session.value?.sendLeaveEvent(leaveReason) }
-            cleanup()
+            cleanup(audioRoutingAlreadyReleased = shouldReleaseAudioRouting)
         }
     }
 
@@ -162,16 +168,32 @@ internal class CallLifecycleManager(
     }
 
     fun cleanup() {
+        cleanup(audioRoutingAlreadyReleased = false)
+    }
+
+    private fun cleanup(audioRoutingAlreadyReleased: Boolean) {
         // monitor.stop()
         state.cleanup()
         sessionManager.session.value?.cleanup()
         shutDownJobs()
         statsReporter.stop()
-        media.cleanup() // TODO Rahul, Verify Later: need to check which call has owned the media at the moment(probably use active call)
+        val releaseAudioRouting = !audioRoutingAlreadyReleased && ownsAudioRouting()
+        media.cleanup(releaseAudioRouting = releaseAudioRouting)
         sessionManager.setActiveSession(null)
         clearPlayback()
         // Cleanup the call's scope provider
         scopeProvider.cleanup()
+    }
+
+    /**
+     * Returns true when this call owns (or may own) process-wide audio routing: either it is the
+     * client's active call, or no call is active (e.g. pre-join preview or failed join). When a
+     * different call is currently active, that call owns [android.media.AudioManager] mode and
+     * audio focus, so this call must not release audio routing on its behalf.
+     */
+    private fun ownsAudioRouting(): Boolean {
+        val activeCall = clientImpl.state.activeCall.value
+        return activeCall == null || activeCall.cid == cid
     }
 
     private fun clearPlayback() {
