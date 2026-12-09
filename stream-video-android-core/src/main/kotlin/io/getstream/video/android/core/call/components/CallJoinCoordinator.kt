@@ -51,13 +51,17 @@ import io.getstream.video.android.core.utils.StreamRefCountedSingleFlightProcess
 import io.getstream.video.android.core.utils.safeCall
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import stream.video.sfu.models.WebsocketReconnectStrategy
 
@@ -93,6 +97,8 @@ internal class CallJoinCoordinator(
     // HlsStatsConfig.from.
     private val createHlsStatsReporter: (HlsPlayer, JoinCallResponse) -> HlsStatsReporter? =
         { _, _ -> null },
+    // Monotonic milliseconds, for the join time budget.
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private companion object {
         const val JOIN_FLIGHT_KEY = "join"
@@ -286,83 +292,123 @@ internal class CallJoinCoordinator(
         // Ensure factory is created with the current audioBitrateProfile before joining
         media.ensureFactoryMatchesAudioProfile()
 
-        // Up to JoinRetryPolicy.MAX_ATTEMPTS attempts; a permanent error fails at once.
+        // Up to JoinRetryPolicy.MAX_ATTEMPTS attempts, inside JoinRetryPolicy.MAX_JOIN_DURATION_MS.
+        // A permanent error fails at once. The deadline cancels the attempt in flight, so a slow
+        // request uses whatever time is left.
         state._connection.value = RealtimeConnection.InProgress
-        var retryCount = 0
 
         // Read once, outside the loop: the source is one-shot, so consuming it per attempt would
         // leave every retry - and therefore the attempt that actually succeeds - unattributed.
         // Retries are the flaky-network case, which is exactly the population this measures.
         val joinSource = consumeJoinSource()
+        val budgetMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS
+        val joinStartMs = clockMs()
+        var attemptsStarted = 0
 
-        var result: Result<RtcSession>
-
-        while (retryCount < JoinRetryPolicy.MAX_ATTEMPTS) {
-            result = joinInternal(
-                create,
-                createOptions,
-                ring,
-                notify,
-                hintHighScaleLivestreamPublisher,
-                enableHlsPlayback,
-                JoinAnalyticsModel(retryCount, JoinReason.FirstAttempt, joinSource),
-            )
-            if (result is Success) {
-                // An HLS viewer publishes nothing, so local capture stays as it is.
-                if (state._playbackType.value is PlaybackType.Hls) {
-                    return result
-                }
-                // we initialise the camera, mic and other according to local + backend settings
-                // only when the call is joined to make sure we don't switch and override
-                // the settings during a call.
-                val settings = state.settings.value
-                if (settings != null) {
-                    media.updateMediaManagerFromSettings(settings)
-                } else {
-                    logger.w {
-                        "[join] Call settings were null - this should never happen after a call" +
-                            "is joined. MediaManager will not be initialised with server settings."
-                    }
-                }
-                return result
-            }
-            if (result is Failure) {
-                // Leave wins over the join that was in flight. Setting Failed here would
-                // overwrite the Disconnected state leave just published.
-                if (lifecycle.hasLeaveStarted()) {
-                    logger.i { "[join] Leave started during join — discarding the result" }
-                    return result
-                }
-                sessionManager.setActiveSession(null)
-                logger.e { "Join failed with error $result" }
-                if (isPermanentError(result.value)) {
-                    state._connection.value = RealtimeConnection.Failed(result.value)
-                    callAnalytics.joinAnalytics.onJoinRequestPermanentError(
-                        retryCount,
-                        AnalyticsCallAbortReason.SERVER_ERROR.name,
-                        result.value.message,
-                    )
-                    return result
-                }
-                retryCount += 1
-                if (retryCount < JoinRetryPolicy.MAX_ATTEMPTS) {
-                    if (JoinRetryPolicy.isTransportFailure(result.value)) {
-                        clientImpl.evictIdleCoordinatorConnections()
-                    }
-                    delay(JoinRetryPolicy.retryDelayMs(retryCount))
-                    if (lifecycle.hasLeaveStarted()) {
-                        logger.i { "[join] Leave started before the retry — not retrying" }
+        suspend fun runAttempts(): Result<RtcSession> {
+            var result: Result<RtcSession>
+            while (attemptsStarted < JoinRetryPolicy.MAX_ATTEMPTS) {
+                val attemptIndex = attemptsStarted
+                attemptsStarted += 1
+                result = joinInternal(
+                    create,
+                    createOptions,
+                    ring,
+                    notify,
+                    hintHighScaleLivestreamPublisher,
+                    enableHlsPlayback,
+                    JoinAnalyticsModel(attemptIndex, JoinReason.FirstAttempt, joinSource),
+                )
+                if (result is Success) {
+                    // An HLS viewer publishes nothing, so local capture stays as it is.
+                    if (state._playbackType.value is PlaybackType.Hls) {
                         return result
                     }
-                    logger.w { "[join] Retrying join (attempt ${retryCount + 1})" }
+                    // we initialise the camera, mic and other according to local + backend settings
+                    // only when the call is joined to make sure we don't switch and override
+                    // the settings during a call.
+                    val settings = state.settings.value
+                    if (settings != null) {
+                        media.updateMediaManagerFromSettings(settings)
+                    } else {
+                        logger.w {
+                            "[join] Call settings were null - this should never happen after a call" +
+                                "is joined. MediaManager will not be initialised with server settings."
+                        }
+                    }
+                    return result
+                }
+                if (result is Failure) {
+                    // Leave wins over the join that was in flight. Setting Failed here would
+                    // overwrite the Disconnected state leave just published.
+                    if (lifecycle.hasLeaveStarted()) {
+                        logger.i { "[join] Leave started during join — discarding the result" }
+                        return result
+                    }
+                    sessionManager.setActiveSession(null)
+                    logger.e { "Join failed with error $result" }
+                    if (isPermanentError(result.value)) {
+                        state._connection.value = RealtimeConnection.Failed(result.value)
+                        callAnalytics.joinAnalytics.onJoinRequestPermanentError(
+                            attemptIndex,
+                            AnalyticsCallAbortReason.SERVER_ERROR.name,
+                            result.value.message,
+                        )
+                        return result
+                    }
+                    if (attemptsStarted < JoinRetryPolicy.MAX_ATTEMPTS) {
+                        val retryDelayMs = JoinRetryPolicy.retryDelayMs(attemptsStarted)
+                        val elapsedMs = clockMs() - joinStartMs
+                        if (!JoinRetryPolicy.hasTimeForAnotherAttempt(
+                                elapsedMs,
+                                retryDelayMs,
+                                budgetMs,
+                            )
+                        ) {
+                            logger.w { "[join] No time left for another attempt after ${elapsedMs}ms" }
+                            break
+                        }
+                        if (JoinRetryPolicy.isTransportFailure(result.value)) {
+                            clientImpl.evictIdleCoordinatorConnections()
+                        }
+                        delay(retryDelayMs)
+                        if (lifecycle.hasLeaveStarted()) {
+                            logger.i { "[join] Leave started before the retry — not retrying" }
+                            return result
+                        }
+                        logger.w { "[join] Retrying join (attempt ${attemptsStarted + 1})" }
+                    }
                 }
             }
+            return failJoinAfterAttempts(
+                attemptsStarted,
+                "Join failed after $attemptsStarted attempts",
+            )
+        }
+
+        return try {
+            withTimeout(budgetMs) { runAttempts() }
+        } catch (e: TimeoutCancellationException) {
+            // The deadline cancelled the attempt in flight. joinInternal already discarded a
+            // session it had installed; this records the failure.
+            logger.w { "[join] Join deadline of ${budgetMs}ms elapsed during attempt $attemptsStarted" }
+            failJoinAfterAttempts(attemptsStarted, "Join timed out after $attemptsStarted attempts")
+        }
+    }
+
+    /**
+     * Records a join that used up its attempts or its deadline. A leave that already started
+     * keeps the state it published.
+     */
+    private fun failJoinAfterAttempts(attempts: Int, errorMessage: String): Failure {
+        if (lifecycle.hasLeaveStarted()) {
+            logger.i { "[join] Leave started before the join failure was recorded" }
+            return Failure(Error.GenericError(errorMessage))
         }
         sessionManager.setActiveSession(null)
-        val errorMessage = "Join failed after 3 retries"
         state._connection.value = RealtimeConnection.Failed(errorMessage)
         callAnalytics.joinAnalytics.onJoinRequestRetryExhausted(
-            retryCount,
+            attempts,
             AnalyticsCallAbortReason.RETRY_EXHAUSTED.name,
             errorMessage,
         )
@@ -538,8 +584,11 @@ internal class CallJoinCoordinator(
                 logger.w {
                     "[joinInternal] Join cancelled after session install — discarding session"
                 }
+                reconnector.cancelActiveReconnect()
                 discardFailedSession(localSession)
-                if (state._connection.value is RealtimeConnection.Joined) {
+                if (state._connection.value is RealtimeConnection.Joined ||
+                    state._connection.value is RealtimeConnection.Reconnecting
+                ) {
                     state._connection.value = RealtimeConnection.Disconnected
                 }
             }
@@ -742,6 +791,7 @@ internal class CallJoinCoordinator(
         when (sfuConnectionResult) {
             is SfuConnectionResult.Success -> Unit
             is SfuConnectionResult.Failure -> {
+                var rejoinJob: Job? = null
                 when (sfuConnectionResult.cause) {
                     SfuConnectFailureCause.SocketStateObservationTimeout -> {
                         // REJOIN (not FAST) on purpose: a connect timeout means the initial
@@ -753,7 +803,7 @@ internal class CallJoinCoordinator(
                         logger.w {
                             "[_join] SFU socket state observation timed out with no recovery started — triggering REJOIN"
                         }
-                        scope.launch {
+                        rejoinJob = scope.launch {
                             reconnector.reconnect(
                                 WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
                                 "join-recoverable-connect-failure",
@@ -781,7 +831,16 @@ internal class CallJoinCoordinator(
 
                 // A terminal failure already returned above, so only recoverable causes
                 // reach this point and the recovery outcome is the only condition left.
-                if (!didReconnectSucceed()) {
+                val recovered = try {
+                    didReconnectSucceed()
+                } catch (ce: CancellationException) {
+                    withContext(NonCancellable) {
+                        rejoinJob?.cancelAndJoin()
+                        reconnector.cancelActiveReconnect()
+                    }
+                    throw ce
+                }
+                if (!recovered) {
                     logger.e { "[_join] Could not recover. Error : $sfuConnectionResult" }
                     sendJoinErrorAnalytics(sfuConnectionResult)
                     discardFailedSession(localSession)
