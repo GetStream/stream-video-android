@@ -1472,7 +1472,13 @@ public class CallState(
             client.state.ringingCall.value != null && client.state.ringingCall.value?.id == call.id
         val userIsParticipant =
             _session.value?.participants?.find { it.user.id == client.userId } != null
-        val outgoingMembersCount = _members.value.filter { it.value.user.id != client.userId }.size
+        val outgoingMemberIds = _members.value.keys.filter { it != client.userId }
+        val isCreator = createdBy?.id == client.userId
+        val allOutgoingMembersRejected =
+            isCreator &&
+                outgoingMemberIds.isNotEmpty() &&
+                outgoingMemberIds.all { it in rejectedBy } &&
+                acceptedBy.isEmpty()
         val isCallEnded: Boolean = _endedAt.value != null
 
         ringingLogger.d { "Current: ${_ringingState.value}, call_id: ${call.cid}" }
@@ -1512,7 +1518,7 @@ public class CallState(
             // The local auto-drop rejects as this user with reason "timeout". That used to
             // take this branch and report RejectedByAll before the timeout reason was read.
             timeoutOrRejected(rejectReason)
-        } else if ((rejectedBy.isNotEmpty() && rejectedBy.size >= outgoingMembersCount) ||
+        } else if (allOutgoingMembersRejected ||
             (rejectedBy.contains(createdBy?.id) && hasRingingCall)
         ) {
             call.leave(CallLeaveReason.SdkDriven(cause = SdkCause.REJECTED_BY_ALL))
@@ -1870,22 +1876,23 @@ public class CallState(
         return participantState
     }
 
-    internal fun getOrCreateMembers(members: List<MemberResponse>) {
+    internal fun getOrCreateMembers(
+        members: List<MemberResponse>,
+        updateRingingState: Boolean = true,
+    ) {
         val memberMap = _members.value.toSortedMap()
 
-        val memberStates = members.map {
+        members.forEach {
             val userId = it.user.id
-            val memberState = if (memberMap.contains(userId)) {
-                memberMap[userId]!!
-            } else {
-                val member = it.toMemberState()
-                memberMap[userId] = member
-                member
+            if (!memberMap.contains(userId)) {
+                memberMap[userId] = it.toMemberState()
             }
         }
         _members.value = memberMap
 
-        updateRingingState()
+        if (updateRingingState) {
+            updateRingingState()
+        }
     }
 
     fun getParticipantBySessionId(sessionId: String): ParticipantState? {
@@ -1954,8 +1961,7 @@ public class CallState(
     }
 
     fun updateFromResponse(response: GetOrCreateCallResponse) {
-        val members = response.members
-        updateFromResponse(members)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
         applyCallResponse(response.call)
         publishServerSnapshot()
@@ -1966,22 +1972,22 @@ public class CallState(
     }
 
     fun updateFromResponse(response: UpdateCallResponse) {
-        applyCallResponse(response.call)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
-        updateFromResponse(response.members)
+        applyCallResponse(response.call)
         publishServerSnapshot()
     }
 
     fun updateFromResponse(response: GetCallResponse) {
-        applyCallResponse(response.call)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
-        updateFromResponse(response.members)
+        applyCallResponse(response.call)
         publishServerSnapshot()
     }
 
     fun updateFromResponse(response: JoinCallResponse) {
         _ownCapabilities.value = response.ownCapabilities
-        updateFromResponse(response.members)
+        getOrCreateMembers(response.members, updateRingingState = false)
         applyCallResponse(response.call)
         publishServerSnapshot()
     }
@@ -1991,9 +1997,9 @@ public class CallState(
     }
 
     fun updateFromResponse(callData: CallStateResponseFields) {
-        applyCallResponse(callData.call)
+        getOrCreateMembers(callData.members, updateRingingState = false)
         _ownCapabilities.value = callData.ownCapabilities
-        updateFromResponse(callData.members)
+        applyCallResponse(callData.call)
         publishServerSnapshot()
     }
 

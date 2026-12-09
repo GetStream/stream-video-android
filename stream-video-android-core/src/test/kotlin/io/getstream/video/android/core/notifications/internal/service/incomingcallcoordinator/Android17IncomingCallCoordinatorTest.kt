@@ -22,6 +22,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import io.getstream.result.Error
+import io.getstream.result.Result
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.ClientState
@@ -102,6 +104,7 @@ class Android17IncomingCallCoordinatorTest {
         every { client.enableCallNotificationUpdates } returns false
         every { call.state } returns callState
         every { call.scope } returns callScope
+        coEvery { call.get() } returns Result.Failure(Error.GenericError("not fetched"))
         every { callState.jetpackTelecomRepository } returns null
         every { repositoryProvider.get(callId) } returns repository
         every { presenter.showIncomingCallNotification(any(), any(), any()) } returns
