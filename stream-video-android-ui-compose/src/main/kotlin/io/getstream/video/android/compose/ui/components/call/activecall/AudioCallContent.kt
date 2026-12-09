@@ -113,8 +113,8 @@ public fun AudioCallContent(
         headerContent = headerContent,
         call = call,
         isVideoType = false,
-        detailsContent = detailsContent ?: { members, topPadding ->
-            Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
+        detailsContent = detailsContent ?: { members, _ ->
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
                 ParticipantAvatars(members = members)
                 Spacer(modifier = Modifier.height(VideoTheme.dimens.spacingM))
                 ParticipantInformation(
@@ -193,7 +193,7 @@ public fun AudioOnlyCallContent(
             .background(color = VideoTheme.colors.baseSheetTertiary),
     ) {
         Column(
-            modifier = modifier
+            modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.Center),
             verticalArrangement = Arrangement.Center,

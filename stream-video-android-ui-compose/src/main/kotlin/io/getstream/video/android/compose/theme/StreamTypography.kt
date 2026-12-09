@@ -18,6 +18,7 @@ package io.getstream.video.android.compose.theme
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +65,7 @@ public data class StreamTypography(
          * @return [StreamTypography] that holds all the default text styles that we support.
          */
         @Composable
+        @ReadOnlyComposable
         public fun defaultTypography(
             colors: StreamColors,
             dimens: StreamDimens,
