@@ -654,7 +654,7 @@ class MicrophoneManager(
     // Internal data
     private val logger by taggedLogger("Media:MicrophoneManager")
 
-    private lateinit var audioHandler: AudioSwitchDecorator
+    private var audioHandler: AudioSwitchDecorator? = null
 
     private var setupCompleted = AtomicBoolean(false)
     private val telecomEndpointSwitchCoordinator = TelecomEndpointSwitchCoordinator()
@@ -789,6 +789,18 @@ class MicrophoneManager(
             }
             mediaManager.runOnAudioTrackIfAvailable { it.trySetEnabled(false) }
         }
+    }
+
+    /**
+     * Disables the microphone state and any already-created audio track without running [setup].
+     * Used on call leave so leaving a call that never initialized audio routing does not start
+     * AudioSwitch or lazily build a new native track.
+     */
+    internal fun disableWithoutSetup(fromUser: Boolean = true) {
+        if (fromUser) {
+            _status.value = DeviceStatus.Disabled
+        }
+        mediaManager.disableAudioTrackIfCreated()
     }
 
     /**
@@ -1399,84 +1411,132 @@ class MicrophoneManager(
         return applied
     }
 
+    /**
+     * Stops audio routing (AudioSwitch / audio focus / communication audio mode), cancels any
+     * pending Telecom endpoint switch, and unregisters USB audio device detection.
+     *
+     * Idempotent: subsequent calls after routing has already been stopped do not invoke
+     * [AudioSwitchDecorator.stop] again. Must only be invoked when this call owns process-wide
+     * audio routing.
+     */
+    internal fun stopAudioRouting() {
+        synchronized(this) {
+            telecomEndpointSwitchCoordinator.cancel()
+            val handler = audioHandler
+            audioHandler = null
+            handler?.stop()
+            cleanupUsbDeviceDetection()
+            setupCompleted.set(false)
+        }
+    }
+
     fun cleanup() {
-        telecomEndpointSwitchCoordinator.cancel()
-        ifAudioHandlerInitialized { it.stop() }
-        cleanupUsbDeviceDetection()
+        cleanup(releaseAudioRouting = true)
+    }
+
+    internal fun cleanup(releaseAudioRouting: Boolean) {
+        if (releaseAudioRouting) {
+            stopAudioRouting()
+        } else {
+            synchronized(this) {
+                telecomEndpointSwitchCoordinator.cancel()
+                val handler = audioHandler
+                audioHandler = null
+                handler?.stop(releaseActiveAudioRouting = false)
+                cleanupUsbDeviceDetection()
+                setupCompleted.set(false)
+            }
+        }
         // Dropped with the call that captured it, so a value remembered from a call that ended in
         // music cannot be put back onto the next one.
         noiseCancellationBeforeMusic = null
-        setupCompleted.set(false)
     }
 
     fun canHandleDeviceSwitch() = audioUsageProvider.invoke() != AudioAttributes.USAGE_MEDIA
 
     // Internal logic
     internal fun setup(preferSpeaker: Boolean = false, onAudioDevicesUpdate: (() -> Unit)? = null) {
+        var immediateCallback: (() -> Unit)? = null
         synchronized(this) {
-            var capturedOnAudioDevicesUpdate = onAudioDevicesUpdate
-
             if (setupCompleted.get()) {
-                capturedOnAudioDevicesUpdate?.invoke()
-                capturedOnAudioDevicesUpdate = null
+                immediateCallback = onAudioDevicesUpdate
+            } else {
+                var capturedOnAudioDevicesUpdate = onAudioDevicesUpdate
 
-                return
-            }
-
-            audioManager = mediaManager.context.getSystemService()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                audioManager?.allowedCapturePolicy = AudioAttributes.ALLOW_CAPTURE_BY_ALL
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                setupUsbDeviceDetection()
-            }
-
-            if (canHandleDeviceSwitch() && !::audioHandler.isInitialized) {
-                audioHandler = AudioSwitchDecorator(
-                    AudioSwitchController(
-                        context = mediaManager.context,
-                        preferredDeviceList = listOf(
-                            AudioDevice.BluetoothHeadset::class.java,
-                            AudioDevice.WiredHeadset::class.java,
-                        ) + if (preferSpeaker) {
-                            listOf(
-                                AudioDevice.Speakerphone::class.java,
-                                AudioDevice.Earpiece::class.java,
-                            )
-                        } else {
-                            listOf(
-                                AudioDevice.Earpiece::class.java,
-                                AudioDevice.Speakerphone::class.java,
-                            )
-                        },
-                        audioDeviceChangeListener = { devices, selected ->
-                            logger.i { "[audioSwitch] audio devices. selected $selected, available devices are $devices" }
-
-                            _devices.value = devices.map { it.fromAudio() }
-                            _selectedDevice.value = selected?.fromAudio()
-
-                            setupCompleted.set(true)
-                            capturedOnAudioDevicesUpdate?.invoke()
-                            capturedOnAudioDevicesUpdate = null
-                        },
-                    ),
-                )
-
-                // A mode chosen before routing existed was reported but never applied. Hand it to
-                // the handler that can now hold it, rather than leaving the flow claiming a state
-                // the device is not in. Set before starting so the handler re-applies it over the
-                // communication mode it enters when it activates a device.
-                if (!_communicationAudioModeEnabled.value) {
-                    audioHandler.setCommunicationModeEnabled(false)
+                audioManager = mediaManager.context.getSystemService()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    audioManager?.allowedCapturePolicy = AudioAttributes.ALLOW_CAPTURE_BY_ALL
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    setupUsbDeviceDetection()
                 }
 
-                logger.d { "[setup] Calling start on instance $audioHandler" }
-                audioHandler.start()
-            } else {
-                logger.d { "[MediaManager#setup] Usage is MEDIA or audioHandle is already initialized" }
-                capturedOnAudioDevicesUpdate?.invoke()
+                if (canHandleDeviceSwitch() && audioHandler == null) {
+                    lateinit var createdHandler: AudioSwitchDecorator
+                    createdHandler = AudioSwitchDecorator(
+                        AudioSwitchController(
+                            context = mediaManager.context,
+                            preferredDeviceList = listOf(
+                                AudioDevice.BluetoothHeadset::class.java,
+                                AudioDevice.WiredHeadset::class.java,
+                            ) + if (preferSpeaker) {
+                                listOf(
+                                    AudioDevice.Speakerphone::class.java,
+                                    AudioDevice.Earpiece::class.java,
+                                )
+                            } else {
+                                listOf(
+                                    AudioDevice.Earpiece::class.java,
+                                    AudioDevice.Speakerphone::class.java,
+                                )
+                            },
+                            audioDeviceChangeListener = { devices, selected ->
+                                var pendingCallback: (() -> Unit)? = null
+                                val shouldInvoke = synchronized(this@MicrophoneManager) {
+                                    if (audioHandler !== createdHandler) {
+                                        logger.d {
+                                            "[audioSwitch] Ignoring audio devices update for stopped audio handler"
+                                        }
+                                        false
+                                    } else {
+                                        logger.i {
+                                            "[audioSwitch] audio devices. selected $selected, available devices are $devices"
+                                        }
+
+                                        _devices.value = devices.map { it.fromAudio() }
+                                        _selectedDevice.value = selected?.fromAudio()
+
+                                        setupCompleted.set(true)
+                                        pendingCallback = capturedOnAudioDevicesUpdate
+                                        capturedOnAudioDevicesUpdate = null
+                                        true
+                                    }
+                                }
+                                if (shouldInvoke) {
+                                    pendingCallback?.invoke()
+                                }
+                            },
+                        ),
+                    )
+                    audioHandler = createdHandler
+
+                    // A mode chosen before routing existed was reported but never applied. Hand it to
+                    // the handler that can now hold it, rather than leaving the flow claiming a state
+                    // the device is not in. Set before starting so the handler re-applies it over the
+                    // communication mode it enters when it activates a device.
+                    if (!_communicationAudioModeEnabled.value) {
+                        createdHandler.setCommunicationModeEnabled(false)
+                    }
+
+                    logger.d { "[setup] Calling start on instance $createdHandler" }
+                    createdHandler.start()
+                } else {
+                    logger.d { "[MediaManager#setup] Usage is MEDIA or audioHandler is already initialized" }
+                    immediateCallback = capturedOnAudioDevicesUpdate
+                }
             }
         }
+        immediateCallback?.invoke()
     }
 
     internal fun enforceSetup(preferSpeaker: Boolean = false, actual: () -> Unit) = setup(
@@ -1484,11 +1544,16 @@ class MicrophoneManager(
         onAudioDevicesUpdate = actual,
     )
 
-    private fun ifAudioHandlerInitialized(then: (audioHandler: AudioSwitchDecorator) -> Unit) {
-        if (this::audioHandler.isInitialized) {
-            then(this.audioHandler)
-        } else {
-            logger.e { "Audio handler not initialized. Ensure calling setup(), before using the handler." }
+    private inline fun ifAudioHandlerInitialized(
+        then: (audioHandler: AudioSwitchDecorator) -> Unit,
+    ) {
+        synchronized(this) {
+            val handler = audioHandler
+            if (handler != null) {
+                then(handler)
+            } else {
+                logger.e { "Audio handler not initialized. Ensure calling setup(), before using the handler." }
+            }
         }
     }
 }
@@ -2199,7 +2264,29 @@ class MediaManagerImpl(
         _screenShareVideoSource = null
     }
 
+    /**
+     * Disables the audio track only if one has already been created. Avoids lazily constructing a
+     * peer connection factory and native track during leave teardown.
+     */
+    internal fun disableAudioTrackIfCreated() {
+        synchronized(mediaLock) {
+            if (released) return
+            _audioTrack?.trySetEnabled(false)
+        }
+    }
+
+    /**
+     * Releases process-wide audio routing immediately without disposing WebRTC tracks or sources.
+     */
+    internal fun releaseAudioRouting() {
+        microphone.stopAudioRouting()
+    }
+
     fun cleanup() {
+        cleanup(releaseAudioRouting = true)
+    }
+
+    internal fun cleanup(releaseAudioRouting: Boolean) {
         // Terminal teardown: dispose tracks/sources and mark released so the mic/camera mute paths
         // ([runOnAudioTrackIfAvailable]/[runOnVideoTrackIfAvailable]) no-op afterwards instead of
         // lazily recreating native tracks/sources that nothing would dispose (leak).
@@ -2209,7 +2296,7 @@ class MediaManagerImpl(
         }
         // Cleanup camera and microphone infrastructure
         camera.cleanup()
-        microphone.cleanup()
+        microphone.cleanup(releaseAudioRouting = releaseAudioRouting)
     }
 }
 

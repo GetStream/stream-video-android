@@ -87,7 +87,8 @@ internal class StreamWebSocket<V, T : GenericParser<V>>(
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            if (code != CLOSE_SOCKET_CODE) {
+            logger.d { "[onClosed] code: $code, reason: $reason" }
+            if (code != CLOSE_SOCKET_CODE && code != DISPOSE_SOCKET_RECONNECT) {
                 // Treat as failure and reconnect, socket shouldn't be closed by server
                 eventFlow.tryEmit(
                     StreamWebSocketEvent.Error(

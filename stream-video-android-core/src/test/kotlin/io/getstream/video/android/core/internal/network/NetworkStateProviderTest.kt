@@ -43,13 +43,18 @@ internal class NetworkStateProviderTest {
     private val callback = slot<ConnectivityManager.NetworkCallback>()
     private val listener: NetworkStateProvider.NetworkStateListener = mockk(relaxed = true)
     private var activeNetwork: Network? = wifi
+    private var isValidated: Boolean = true
+
+    private val networkCapabilities: NetworkCapabilities = mockk {
+        every { hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } returns true
+        every { hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) } answers {
+            this@NetworkStateProviderTest.isValidated
+        }
+    }
 
     private val connectivityManager: ConnectivityManager = mockk(relaxed = true) {
         every { activeNetwork } answers { this@NetworkStateProviderTest.activeNetwork }
-        every { getNetworkCapabilities(any()) } returns mockk {
-            every { hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } returns true
-            every { hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) } returns true
-        }
+        every { getNetworkCapabilities(any()) } returns networkCapabilities
         every { activeNetworkInfo } answers {
             val connected = this@NetworkStateProviderTest.activeNetwork != null
             mockk<NetworkInfo> { every { isConnected } returns connected }
@@ -84,5 +89,36 @@ internal class NetworkStateProviderTest {
         callback.captured.onLost(mobile)
 
         coVerify(exactly = 1) { listener.onDisconnected() }
+    }
+
+    @Test
+    fun `validation drop followed by onLost only disconnects once`() {
+        isValidated = false
+        callback.captured.onCapabilitiesChanged(wifi, networkCapabilities)
+        activeNetwork = null
+        callback.captured.onLost(wifi)
+
+        coVerify(exactly = 1) { listener.onDisconnected() }
+    }
+
+    @Test
+    fun `repeated onLost calls while already offline only disconnect once`() {
+        callback.captured.onLost(wifi)
+        activeNetwork = null
+        callback.captured.onLost(mobile)
+
+        coVerify(exactly = 1) { listener.onDisconnected() }
+    }
+
+    @Test
+    fun `reconnecting after disconnect allows a subsequent onLost to disconnect again`() {
+        isValidated = false
+        callback.captured.onCapabilitiesChanged(wifi, networkCapabilities)
+        isValidated = true
+        callback.captured.onCapabilitiesChanged(wifi, networkCapabilities)
+        callback.captured.onLost(wifi)
+
+        coVerify(exactly = 1) { listener.onConnected() }
+        coVerify(exactly = 2) { listener.onDisconnected() }
     }
 }
