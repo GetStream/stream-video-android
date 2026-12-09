@@ -51,9 +51,13 @@ import io.getstream.video.android.core.utils.StreamRefCountedSingleFlightProcess
 import io.getstream.video.android.core.utils.safeCall
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -97,8 +101,6 @@ internal class CallJoinCoordinator(
         { _, _ -> null },
     // Monotonic milliseconds, for the join time budget.
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
-    // JoinRetryPolicy.MAX_JOIN_DURATION_MS in production. Tests that hold a join open pass 0.
-    private val joinTimeoutMs: Long = JoinRetryPolicy.MAX_JOIN_DURATION_MS,
 ) {
     private companion object {
         const val JOIN_FLIGHT_KEY = "join"
@@ -301,7 +303,7 @@ internal class CallJoinCoordinator(
         // leave every retry - and therefore the attempt that actually succeeds - unattributed.
         // Retries are the flaky-network case, which is exactly the population this measures.
         val joinSource = consumeJoinSource()
-        val budgetMs = joinTimeoutMs
+        val budgetMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS
         val joinStartMs = clockMs()
         var attemptsStarted = 0
         var lastFailure: Error? = null
@@ -346,17 +348,15 @@ internal class CallJoinCoordinator(
                         logger.i { "[join] Leave started during join — discarding the result" }
                         return result
                     }
-                    // The safe call wraps the deadline cancellation as a failure. Reporting it
-                    // here would send SERVER_ERROR and close the analytics stage, so the handler
-                    // outside this loop could no longer record the timeout. Only the join
-                    // deadline counts: another withTimeout in the attempt is retried instead.
-                    val deadlineCancellation = JoinRetryPolicy.deadlineCancellation(result.value)
-                    val deadlineReached = budgetMs > 0L && clockMs() - joinStartMs >= budgetMs
-                    if (deadlineCancellation != null && deadlineReached) throw deadlineCancellation
+                    // safeSuspendingCallWithResult catches CancellationException (including the
+                    // join deadline's TimeoutCancellationException) and returns it as a Failure.
+                    // Rethrow here so a cancelled coroutine exits to the outer handler instead of
+                    // reporting SERVER_ERROR.
+                    currentCoroutineContext().ensureActive()
                     sessionManager.setActiveSession(null)
                     logger.e { "Join failed with error $result" }
                     lastFailure = result.value
-                    if (deadlineCancellation == null && isPermanentError(result.value)) {
+                    if (isPermanentError(result.value)) {
                         state._connection.value = RealtimeConnection.Failed(result.value)
                         callAnalytics.joinAnalytics.onJoinRequestPermanentError(
                             attemptIndex,
@@ -397,7 +397,7 @@ internal class CallJoinCoordinator(
         }
 
         return try {
-            if (budgetMs > 0L) withTimeout(budgetMs) { runAttempts() } else runAttempts()
+            withTimeout(budgetMs) { runAttempts() }
         } catch (e: TimeoutCancellationException) {
             // The deadline cancelled the attempt in flight. joinInternal already discarded a
             // session it had installed; this records the failure.
@@ -413,15 +413,16 @@ internal class CallJoinCoordinator(
     /**
      * The code follows the last failed attempt. A last attempt that timed out is
      * [AnalyticsCallAbortReason.REQUEST_TIMEOUT], including when earlier attempts received a
-     * response. A last attempt that received a response, such as a 503, stays
-     * [AnalyticsCallAbortReason.RETRY_EXHAUSTED].
+     * response. A last attempt that was rate-limited (HTTP 429) is reported as `"429"`. Other
+     * exhausted responses, such as 503, stay [AnalyticsCallAbortReason.RETRY_EXHAUSTED].
      */
-    private fun exhaustedFailureCode(error: Error?): String =
-        if (error != null && JoinRetryPolicy.isClientTimeout(error)) {
+    private fun exhaustedFailureCode(error: Error?): String = when {
+        error != null && JoinRetryPolicy.isClientTimeout(error) ->
             AnalyticsCallAbortReason.REQUEST_TIMEOUT.name
-        } else {
-            AnalyticsCallAbortReason.RETRY_EXHAUSTED.name
-        }
+        error != null && JoinRetryPolicy.isRateLimited(error) ->
+            JoinRetryPolicy.failureCode(error)
+        else -> AnalyticsCallAbortReason.RETRY_EXHAUSTED.name
+    }
 
     /**
      * Records a join that used up its attempts or its deadline. A leave that already started
@@ -615,8 +616,11 @@ internal class CallJoinCoordinator(
                 logger.w {
                     "[joinInternal] Join cancelled after session install — discarding session"
                 }
+                reconnector.cancelActiveReconnect()
                 discardFailedSession(localSession)
-                if (state._connection.value is RealtimeConnection.Joined) {
+                if (state._connection.value is RealtimeConnection.Joined ||
+                    state._connection.value is RealtimeConnection.Reconnecting
+                ) {
                     state._connection.value = RealtimeConnection.Disconnected
                 }
             }
@@ -819,6 +823,7 @@ internal class CallJoinCoordinator(
         when (sfuConnectionResult) {
             is SfuConnectionResult.Success -> Unit
             is SfuConnectionResult.Failure -> {
+                var rejoinJob: Job? = null
                 when (sfuConnectionResult.cause) {
                     SfuConnectFailureCause.SocketStateObservationTimeout -> {
                         // REJOIN (not FAST) on purpose: a connect timeout means the initial
@@ -830,7 +835,7 @@ internal class CallJoinCoordinator(
                         logger.w {
                             "[_join] SFU socket state observation timed out with no recovery started — triggering REJOIN"
                         }
-                        scope.launch {
+                        rejoinJob = scope.launch {
                             reconnector.reconnect(
                                 WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
                                 "join-recoverable-connect-failure",
@@ -858,7 +863,16 @@ internal class CallJoinCoordinator(
 
                 // A terminal failure already returned above, so only recoverable causes
                 // reach this point and the recovery outcome is the only condition left.
-                if (!didReconnectSucceed()) {
+                val recovered = try {
+                    didReconnectSucceed()
+                } catch (ce: CancellationException) {
+                    withContext(NonCancellable) {
+                        rejoinJob?.cancelAndJoin()
+                        reconnector.cancelActiveReconnect()
+                    }
+                    throw ce
+                }
+                if (!recovered) {
                     logger.e { "[_join] Could not recover. Error : $sfuConnectionResult" }
                     sendJoinErrorAnalytics(sfuConnectionResult)
                     discardFailedSession(localSession)
