@@ -1198,7 +1198,7 @@ class RtcSessionTest2 {
         }
         every {
             mockCall.peerConnectionFactory.makeSubscriber(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } returns subscriberMock
         val mockModule = mockk<SfuConnectionModule>(relaxed = true) {
@@ -1547,6 +1547,7 @@ class RtcSessionTest2 {
             fastReconnect = {},
             onIceCandidateRequest = null,
             sfuConnectionModule = mockModule,
+            incomingAudioPreference = io.getstream.video.android.core.call.components.IncomingAudioPreference(),
         )
         val rtcSession = RtcSession(
             client = mockStreamVideo,

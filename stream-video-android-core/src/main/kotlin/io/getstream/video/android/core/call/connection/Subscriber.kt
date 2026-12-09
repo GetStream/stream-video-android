@@ -86,7 +86,7 @@ internal class Subscriber(
     /** Resolves the user a session belongs to. Keys are per user, so this must be exact. */
     private val userIdForSession: (String) -> String? = { null },
     /** Persisted incoming audio mute preference shared with [CallSessionManager]. */
-    private val incomingAudioPreference: IncomingAudioPreference = IncomingAudioPreference(),
+    private val incomingAudioPreference: IncomingAudioPreference,
 ) : StreamPeerConnection(
     type = StreamPeerType.SUBSCRIBER,
     mediaConstraints = MediaConstraints(),

@@ -23,32 +23,44 @@ import kotlin.concurrent.thread
 
 class IncomingAudioPreferenceTest {
 
+    private fun IncomingAudioPreference.appliedFor(sessionId: String): Boolean {
+        var applied = false
+        applyFor(sessionId) { applied = it }
+        return applied
+    }
+
+    private fun IncomingAudioPreference.appliedForUnresolved(): Boolean {
+        var applied = false
+        applyForUnresolvedSession { applied = it }
+        return applied
+    }
+
     @Test
     fun `defaults to enabled for all sessions and unresolved streams`() {
         val preference = IncomingAudioPreference()
 
         assertThat(preference.isDefaultEnabled()).isTrue()
-        assertThat(preference.isEnabledFor("s1")).isTrue()
-        assertThat(preference.isEnabledForUnresolvedSession()).isTrue()
+        assertThat(preference.appliedFor("s1")).isTrue()
+        assertThat(preference.appliedForUnresolved()).isTrue()
     }
 
     @Test
     fun `call-wide update disables all sessions and clears prior per-session overrides`() {
         val preference = IncomingAudioPreference()
         preference.update(enabled = false, sessionIds = listOf("s1"))
-        assertThat(preference.isEnabledFor("s1")).isFalse()
-        assertThat(preference.isEnabledFor("s2")).isTrue()
+        assertThat(preference.appliedFor("s1")).isFalse()
+        assertThat(preference.appliedFor("s2")).isTrue()
 
         preference.update(enabled = true, sessionIds = null)
-        assertThat(preference.isEnabledFor("s1")).isTrue()
-        assertThat(preference.isEnabledFor("s2")).isTrue()
-        assertThat(preference.isEnabledForUnresolvedSession()).isTrue()
+        assertThat(preference.appliedFor("s1")).isTrue()
+        assertThat(preference.appliedFor("s2")).isTrue()
+        assertThat(preference.appliedForUnresolved()).isTrue()
 
         preference.update(enabled = true, sessionIds = listOf("s1"))
         preference.update(enabled = false, sessionIds = null)
-        assertThat(preference.isEnabledFor("s1")).isFalse()
-        assertThat(preference.isEnabledFor("s2")).isFalse()
-        assertThat(preference.isEnabledForUnresolvedSession()).isFalse()
+        assertThat(preference.appliedFor("s1")).isFalse()
+        assertThat(preference.appliedFor("s2")).isFalse()
+        assertThat(preference.appliedForUnresolved()).isFalse()
     }
 
     @Test
@@ -58,9 +70,9 @@ class IncomingAudioPreferenceTest {
         preference.update(enabled = false, sessionIds = listOf("s1"))
 
         assertThat(preference.isDefaultEnabled()).isTrue()
-        assertThat(preference.isEnabledFor("s1")).isFalse()
-        assertThat(preference.isEnabledFor("s2")).isTrue()
-        assertThat(preference.isEnabledForUnresolvedSession()).isFalse()
+        assertThat(preference.appliedFor("s1")).isFalse()
+        assertThat(preference.appliedFor("s2")).isTrue()
+        assertThat(preference.appliedForUnresolved()).isFalse()
     }
 
     @Test

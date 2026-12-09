@@ -707,7 +707,7 @@ public class StreamPeerConnectionFactory(
         sfuConnectionModule: SfuConnectionModule,
         e2eeManager: E2EEManager? = null,
         userIdForSession: (String) -> String? = { null },
-        incomingAudioPreference: IncomingAudioPreference = IncomingAudioPreference(),
+        incomingAudioPreference: IncomingAudioPreference,
     ): Subscriber {
         val peerConnection = Subscriber(
             sessionId = sessionId,

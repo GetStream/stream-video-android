@@ -126,6 +126,7 @@ class SubscriberTest {
                 fastReconnect = {},
                 onIceCandidateRequest = null,
                 sfuConnectionModule = mockSfuConnectionModule,
+                incomingAudioPreference = IncomingAudioPreference(),
             ),
             recordPrivateCalls = true,
         ) {

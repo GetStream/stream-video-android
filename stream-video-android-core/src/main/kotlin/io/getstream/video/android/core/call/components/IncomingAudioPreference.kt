@@ -56,25 +56,6 @@ internal class IncomingAudioPreference {
     fun isDefaultEnabled(): Boolean = synchronized(lock) { defaultEnabled }
 
     /**
-     * Returns whether incoming audio should be enabled for [sessionId], honoring any per-session
-     * override first and falling back to the call-wide default.
-     */
-    fun isEnabledFor(sessionId: String): Boolean = synchronized(lock) {
-        sessionOverrides[sessionId] ?: defaultEnabled
-    }
-
-    /**
-     * Returns whether incoming audio should be enabled for a stream whose owning participant
-     * session is not yet resolved (for example, while queued before track lookup prefixes arrive).
-     *
-     * Returns `false` whenever the call-wide default is disabled or any per-session mute override
-     * is active so muted audio cannot leak before the session is identified.
-     */
-    fun isEnabledForUnresolvedSession(): Boolean = synchronized(lock) {
-        defaultEnabled && sessionOverrides.values.all { it }
-    }
-
-    /**
      * Applies the current incoming audio preference for [sessionId] via [apply], retrying if
      * [update] runs concurrently while [apply] executes.
      */
