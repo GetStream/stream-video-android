@@ -31,6 +31,7 @@ import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.CallJoinInterceptor
 import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.CallState
+import io.getstream.video.android.core.MISSING_LOCATION
 import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.analytics.call.CallAnalytics
@@ -65,13 +66,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.threeten.bp.OffsetDateTime
 import org.threeten.bp.ZoneOffset
+import retrofit2.HttpException
+import retrofit2.Response
+import java.io.InterruptedIOException
+import java.net.UnknownHostException
 import kotlin.test.assertFailsWith
 
 /**
@@ -429,10 +436,7 @@ class CallJoinCoordinatorTest {
     fun `join retries transient errors and gives up after three attempts`() = runTest(
         testDispatcher,
     ) {
-        // "Unable to resolve host" is treated as transient, so the loop retries.
-        stubJoinCall(
-            Failure(Error.ThrowableError("Unable to resolve host \"sfu\"", Exception("dns"))),
-        )
+        stubJoinCall(dnsFailure())
 
         val result = coordinator().join()
         advanceUntilIdle()
@@ -519,30 +523,207 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
-    fun `join fails when the location cannot be resolved`() = runTest(testDispatcher) {
+    fun `a failed location lookup joins with the fallback location`() = runTest(testDispatcher) {
         coEvery { clientImpl.getCachedLocation() } returns
             Failure(Error.GenericError("no location"))
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
 
-        val result = coordinator().joinInternal(
-            joinAnalyticsModel = JoinAnalyticsModel(0, JoinReason.FirstAttempt),
-        )
+        val result = coordinator().join()
+        advanceUntilIdle()
 
-        assertThat(result).isInstanceOf(Failure::class.java)
+        assertThat(result).isInstanceOf(Success::class.java)
+        verifyJoinLocation(MISSING_LOCATION, times = 1)
     }
 
     @Test
-    fun `isPermanentError treats host-resolution failures as transient`() = runTest(
+    fun `a retry after a failed location lookup looks the location up again`() = runTest(
+        testDispatcher,
+    ) {
+        coEvery { clientImpl.getCachedLocation() } returnsMany listOf(
+            Failure(Error.GenericError("no location")),
+            Success("AMS"),
+        )
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returnsMany listOf(timeoutFailure(), Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        stubJoinAnalytics()
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Success::class.java)
+        coVerify(exactly = 2) { clientImpl.getCachedLocation() }
+        verifyJoinLocation(MISSING_LOCATION, times = 1)
+        verifyJoinLocation("AMS", times = 1)
+    }
+
+    private fun verifyJoinLocation(expected: String, times: Int) {
+        coVerify(exactly = times) {
+            apiClient.joinRequest(
+                create = any(),
+                location = expected,
+                migratingFrom = any(),
+                migratingFromList = any(),
+                ring = any(),
+                notify = any(),
+                hintHighScaleLivestreamPublisher = any(),
+                joinAnalyticsModel = any(),
+                e2ee = any(),
+                playbackCapabilities = any(),
+            )
+        }
+    }
+
+    @Test
+    fun `isPermanentError treats transport failures as transient`() = runTest(
         testDispatcher,
     ) {
         val coordinator = coordinator()
-        val transient = Error.ThrowableError("Unable to resolve host", Exception("dns"))
-        val permanentThrowable = Error.ThrowableError("socket reset", Exception("io"))
-        val permanent = Error.GenericError("server error")
 
-        assertThat(coordinator.isPermanentError(transient)).isFalse()
-        assertThat(coordinator.isPermanentError(permanentThrowable)).isTrue()
-        assertThat(coordinator.isPermanentError(permanent)).isTrue()
+        assertThat(coordinator.isPermanentError(dnsFailure().value)).isFalse()
+        assertThat(coordinator.isPermanentError(timeoutFailure().value)).isFalse()
+        assertThat(coordinator.isPermanentError(httpFailure(503).value)).isFalse()
+        assertThat(coordinator.isPermanentError(httpFailure(403).value)).isTrue()
+        assertThat(
+            coordinator.isPermanentError(
+                Error.ThrowableError("bad state", IllegalStateException()),
+            ),
+        ).isTrue()
+        assertThat(coordinator.isPermanentError(Error.GenericError("server error"))).isTrue()
     }
+
+    @Test
+    fun `a timed out join is retried on a fresh connection and succeeds`() = runTest(
+        testDispatcher,
+    ) {
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returnsMany listOf(timeoutFailure(), Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        val joinAnalytics = stubJoinAnalytics()
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Success::class.java)
+        coVerify(exactly = 2) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        coVerify(exactly = 1) { clientImpl.evictIdleCoordinatorConnections() }
+        verify(exactly = 0) { joinAnalytics.onJoinRequestPermanentError(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a 5xx join is retried without dropping pooled connections`() = runTest(testDispatcher) {
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returnsMany listOf(httpFailure(500), Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Success::class.java)
+        coVerify(exactly = 2) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        coVerify(exactly = 0) { clientImpl.evictIdleCoordinatorConnections() }
+    }
+
+    @Test
+    fun `a 4xx join fails at once without retrying`() = runTest(testDispatcher) {
+        stubJoinCall(httpFailure(403))
+        val joinAnalytics = stubJoinAnalytics()
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Failure::class.java)
+        assertThat(connectionFlow.value).isInstanceOf(RealtimeConnection.Failed::class.java)
+        coVerify(exactly = 1) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        verify(exactly = 1) { joinAnalytics.onJoinRequestPermanentError(0, "SERVER_ERROR", any()) }
+    }
+
+    @Test
+    fun `a join that keeps timing out stops after the last attempt without waiting`() = runTest(
+        testDispatcher,
+    ) {
+        stubJoinCall(timeoutFailure())
+        val joinAnalytics = stubJoinAnalytics()
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Failure::class.java)
+        coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS - 1) {
+            clientImpl.evictIdleCoordinatorConnections()
+        }
+        verify(exactly = 1) {
+            joinAnalytics.onJoinRequestRetryExhausted(
+                JoinRetryPolicy.MAX_ATTEMPTS,
+                "RETRY_EXHAUSTED",
+                any(),
+            )
+        }
+        // Two retry delays at most (500 ms + 2.5 s); none after the last attempt.
+        assertThat(currentTime).isAtMost(3_000L)
+    }
+
+    @Test
+    fun `a leave during the retry delay stops the join without another attempt`() = runTest(
+        testDispatcher,
+    ) {
+        var leaveStarted = false
+        every { lifecycle.hasLeaveStarted() } answers { leaveStarted }
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers { timeoutFailure() }
+        coEvery { clientImpl.evictIdleCoordinatorConnections() } answers { leaveStarted = true }
+        val joinAnalytics = stubJoinAnalytics()
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Failure::class.java)
+        coVerify(exactly = 1) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        verify(exactly = 0) { joinAnalytics.onJoinRequestRetryExhausted(any(), any(), any()) }
+    }
+
+    private fun stubJoinAnalytics(): JoinAnalytics {
+        val joinAnalytics = mockk<JoinAnalytics>(relaxed = true)
+        every { callAnalytics.joinAnalytics } returns joinAnalytics
+        return joinAnalytics
+    }
+
+    private fun dnsFailure() = Failure(
+        Error.ThrowableError(
+            "Safe call failed with Unable to resolve host",
+            UnknownHostException("Unable to resolve host"),
+        ),
+    )
+
+    private fun timeoutFailure() = Failure(
+        Error.ThrowableError(
+            "Safe call failed with POST video.stream-io-api.com/join failed: request timed out",
+            InterruptedIOException("timeout"),
+        ),
+    )
+
+    private fun httpFailure(code: Int) = Failure(
+        Error.ThrowableError(
+            "Safe call failed with HTTP $code",
+            HttpException(Response.error<Any>(code, "{}".toResponseBody())),
+        ),
+    )
 
     @Test
     fun `concurrent joins issue a single coordinator join and share one session`() = runTest(

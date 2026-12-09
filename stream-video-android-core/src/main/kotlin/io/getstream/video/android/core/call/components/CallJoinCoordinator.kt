@@ -31,6 +31,7 @@ import io.getstream.video.android.core.CallJoinInterceptor
 import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.CreateCallOptions
+import io.getstream.video.android.core.MISSING_LOCATION
 import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.analytics.call.CallAnalytics
@@ -285,9 +286,7 @@ internal class CallJoinCoordinator(
         // Ensure factory is created with the current audioBitrateProfile before joining
         media.ensureFactoryMatchesAudioProfile()
 
-        // the join flow should retry up to 3 times
-        // if the error is not permanent
-        // and fail immediately on permanent errors
+        // Up to JoinRetryPolicy.MAX_ATTEMPTS attempts; a permanent error fails at once.
         state._connection.value = RealtimeConnection.InProgress
         var retryCount = 0
 
@@ -298,7 +297,7 @@ internal class CallJoinCoordinator(
 
         var result: Result<RtcSession>
 
-        while (retryCount < 3) {
+        while (retryCount < JoinRetryPolicy.MAX_ATTEMPTS) {
             result = joinInternal(
                 create,
                 createOptions,
@@ -344,11 +343,20 @@ internal class CallJoinCoordinator(
                         result.value.message,
                     )
                     return result
-                } else {
-                    retryCount += 1
+                }
+                retryCount += 1
+                if (retryCount < JoinRetryPolicy.MAX_ATTEMPTS) {
+                    if (JoinRetryPolicy.isTransportFailure(result.value)) {
+                        clientImpl.evictIdleCoordinatorConnections()
+                    }
+                    delay(JoinRetryPolicy.retryDelayMs(retryCount))
+                    if (lifecycle.hasLeaveStarted()) {
+                        logger.i { "[join] Leave started before the retry — not retrying" }
+                        return result
+                    }
+                    logger.w { "[join] Retrying join (attempt ${retryCount + 1})" }
                 }
             }
-            delay((retryCount - 1) * 1000L)
         }
         sessionManager.setActiveSession(null)
         val errorMessage = "Join failed after 3 retries"
@@ -400,12 +408,24 @@ internal class CallJoinCoordinator(
         }
     }
 
-    fun isPermanentError(error: Any): Boolean {
-        if (error is Error.ThrowableError && error.message.contains("Unable to resolve host")) {
-            return false
+    fun isPermanentError(error: Any): Boolean =
+        !(error is Error && JoinRetryPolicy.isRetryable(error))
+
+    /**
+     * The coordinator picks an SFU without a location hint, so a failed lookup falls back to
+     * [MISSING_LOCATION] instead of failing the join. A successful lookup is cached by
+     * [StreamVideoClient.getCachedLocation]; after a failed one, the next attempt looks up again.
+     */
+    private suspend fun resolveLocation(): String =
+        when (val result = clientImpl.getCachedLocation()) {
+            is Success -> result.value
+            is Failure -> {
+                logger.w {
+                    "[joinInternal] Location lookup failed, joining without a hint: ${result.value.message}"
+                }
+                MISSING_LOCATION
+            }
         }
-        return true
-    }
 
     /**
      * Performs one join attempt: coordinator round-trip, [RtcSession] creation and SFU connect.
@@ -445,11 +465,8 @@ internal class CallJoinCoordinator(
         sessionManager.connectStartTime = System.currentTimeMillis()
 
         // step 1. call the join endpoint to get a list of SFUs
-        val locationResult = clientImpl.getCachedLocation()
-        if (locationResult !is Success) {
-            return locationResult as Failure
-        }
-        sessionManager.location = locationResult.value
+        val location = resolveLocation()
+        sessionManager.location = location
 
         val options = createOptions
             ?: if (create) {
@@ -468,7 +485,7 @@ internal class CallJoinCoordinator(
         val result =
             apiClient.joinRequest(
                 options,
-                locationResult.value,
+                location,
                 ring = ring,
                 notify = notify,
                 hintHighScaleLivestreamPublisher = hintHighScaleLivestreamPublisher,
