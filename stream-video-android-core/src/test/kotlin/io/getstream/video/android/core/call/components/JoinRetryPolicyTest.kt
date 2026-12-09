@@ -21,6 +21,9 @@ import io.getstream.result.Error
 import io.getstream.video.android.core.analytics.reporting.model.AnalyticsCallAbortReason
 import io.getstream.video.android.core.utils.peekErrorBody
 import kotlinx.coroutines.CancellationException
+import okhttp3.Headers
+import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 import retrofit2.HttpException
@@ -34,13 +37,22 @@ import java.security.cert.CertificateException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.random.Random
+import okhttp3.Response as OkHttpResponse
 
 class JoinRetryPolicyTest {
 
     private fun throwable(cause: Throwable) = Error.ThrowableError("Safe call failed", cause)
 
-    private fun http(code: Int, body: String = "{}") =
-        throwable(HttpException(Response.error<Any>(code, body.toResponseBody())))
+    private fun http(code: Int, body: String = "{}", headers: Headers = Headers.headersOf()): Error.ThrowableError {
+        val raw = OkHttpResponse.Builder()
+            .code(code)
+            .message("HTTP $code")
+            .protocol(Protocol.HTTP_1_1)
+            .request(Request.Builder().url("https://video.stream-io-api.com/join").build())
+            .headers(headers)
+            .build()
+        return throwable(HttpException(Response.error<Any>(body.toResponseBody(), raw)))
+    }
 
     private val unrecoverableBody =
         """{"code":17,"message":"call has ended","StatusCode":403,"unrecoverable":true}"""
@@ -118,7 +130,9 @@ class JoinRetryPolicyTest {
         assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(20_000, 500, budget)).isTrue()
         assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(29_500, 500, budget)).isFalse()
         assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(budget, 0, budget)).isFalse()
-        assertThat(JoinRetryPolicy.hasTimeForAnotherAttempt(budget + 1, 0, 0)).isTrue()
+        assertThat(
+            JoinRetryPolicy.hasTimeForAnotherAttempt(1_000, Long.MAX_VALUE, budget),
+        ).isFalse()
     }
 
     @Test
@@ -192,6 +206,12 @@ class JoinRetryPolicyTest {
             assertDelayIn(JoinRetryPolicy.retryDelayMs(3, random), 2_000L, 4_500L)
         }
         assertThat(JoinRetryPolicy.retryDelayMs(10, random)).isEqualTo(5_000L)
+    }
+
+    @Test
+    fun `isRateLimited identifies HTTP 429 responses`() {
+        assertThat(JoinRetryPolicy.isRateLimited(http(429))).isTrue()
+        assertThat(JoinRetryPolicy.isRateLimited(http(503))).isFalse()
     }
 
     private fun assertDelayIn(delayMs: Long, min: Long, maxExclusive: Long) {
