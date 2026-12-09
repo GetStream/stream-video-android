@@ -43,13 +43,12 @@ internal enum class HandledRingReason(val value: String) {
 internal object HandledRingCallResolver {
 
     /**
+     * Resolves directly from the fresh [GetCallResponse] returned by `call.get()`, avoiding any
+     * stale state merged into [io.getstream.video.android.core.CallState] from an earlier session.
+     *
      * @return the reason the ring is already handled, or `null` when the call is live and this
      * user has not responded to it. Checks call-ended first, then current-user response, then
      * creator rejection.
-     */
-    /**
-     * Resolves directly from the fresh [GetCallResponse] returned by `call.get()`, avoiding any
-     * stale state merged into [io.getstream.video.android.core.CallState] from an earlier session.
      */
     fun resolve(
         response: GetCallResponse,
@@ -70,6 +69,11 @@ internal object HandledRingCallResolver {
         )
     }
 
+    /**
+     * @return the reason the ring is already handled, or `null` when the call is live and this
+     * user has not responded to it. Checks call-ended first, then current-user response, then
+     * creator rejection.
+     */
     fun resolve(call: Call, currentUserId: String): HandledRingReason? {
         val state = call.state
         val session = state.session.value
