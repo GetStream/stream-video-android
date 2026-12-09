@@ -3,6 +3,8 @@
 Cross-platform reference for the unified reconnection flow used by the Android SDK.
 iOS and React Native SDKs should implement equivalent behavior.
 
+The first join, before a session exists, is a different machine. See [join-logic.md](join-logic.md).
+
 ---
 
 ## Reconnection Strategies
@@ -66,13 +68,13 @@ Once triggered, the reconnect loop runs with the following logic:
               │ strategy       │
               └───────┬────────┘
                       │
-            ┌─────────┼──────────────┬──────────────────┐
-            ▼         ▼              ▼                   ▼
-         Success   PeerConn      Precon-              Failed
-            │      Stale         dition                  │
-            │         │          Not Met                  │
-            ▼         ▼             ▼                     ▼
-          EXIT    Escalate     GIVE UP            Decide next
+            ┌─────────┼──────────────┬──────────────────┬─────────────┐
+            ▼         ▼              ▼                   ▼              ▼
+         Success   PeerConn      Precon-              Failed      Unrecoverable
+            │      Stale         dition                  │              │
+            │         │          Not Met                  │              │
+            ▼         ▼             ▼                     ▼              ▼
+          EXIT    Escalate     GIVE UP            Decide next        GIVE UP
                   to REJOIN                       strategy
                                                      │
                                           ┌──────────┼──────────┐
@@ -80,8 +82,7 @@ Once triggered, the reconnect loop runs with the following logic:
                                    Escalate to            Keep current
                                    REJOIN if:             strategy
                                    • was MIGRATE OR
-                                   • past SFU deadline OR
-                                   • FAST attempts >= 3
+                                   • past SFU deadline
                                           │                     │
                                           └──────────┬──────────┘
                                                      │
@@ -101,9 +102,10 @@ Strategies only escalate upward, never downward:
 
 ### Escalation from FAST to REJOIN happens when ANY of these is true:
 
-1. The loop has run **3 or more iterations** (`MAX_FAST_RECONNECT_ATTEMPTS`)
-2. The elapsed time exceeds the **SFU's fast-reconnect deadline** (`fastReconnectDeadlineSeconds`, provided in `JoinCallResponse`)
-3. A peer connection is in **CLOSED** state (the underlying object is disposed and cannot be restarted with ICE — only a full REJOIN with new peer connections can recover)
+1. The elapsed time exceeds the **SFU's fast-reconnect deadline** (`fastReconnectDeadlineSeconds`, provided in `JoinCallResponse`). The loop checks this before the attempt, and again after a failure.
+2. A peer connection is in **CLOSED** state (the underlying object is disposed and cannot be restarted with ICE — only a full REJOIN with new peer connections can recover)
+
+`MAX_FAST_RECONNECT_ATTEMPTS` (3) is declared on `CallReconnector` and named in its KDoc. The loop does not read it, so three FAST failures do not by themselves escalate.
 
 ---
 
@@ -111,7 +113,17 @@ Strategies only escalate upward, never downward:
 
 ### Give Up → Leave
 
-When the reconnect loop exhausts all attempts or times out, it sets the connection state to `ReconnectingFailed` and **leaves the call**. This ensures no zombie calls remain.
+When the reconnect loop exhausts all attempts, times out, hits a missing precondition, or is refused with `unrecoverable`, it sets the connection state to `ReconnectingFailed` and **leaves the call**. This ensures no zombie calls remain.
+
+### Coordinator marks the join unrecoverable
+
+REJOIN and MIGRATE each call the coordinator join. A response with `unrecoverable: true` (for example a join of an ended single-use call) is terminal: `ReconnectingFailed`, then leave. The loop does not try another strategy. Any other join failure stays a normal failure and the loop retries it.
+
+That join request is a single call. The initial-join retry policy (3 attempts inside 30 seconds) does not run inside this loop. See [join-logic.md](join-logic.md).
+
+### Location used by rejoin and migrate
+
+Both read the location stored by the join that created the session. A lookup that failed is stored as `missing-location`, and that value is sent again. The reconnect does not look the location up again, and it does not treat `missing-location` as "no location". A null location is still `PreconditionNotMet`, and the loop gives up.
 
 ### Network-Down Safety Net
 
@@ -123,7 +135,7 @@ If the network drops and the reconnect loop was never started (because the trigg
 
 | Constant | Default Value | Source | Purpose |
 |----------|--------------|--------|---------|
-| `MAX_FAST_RECONNECT_ATTEMPTS` | 3 | Client | Max FAST attempts before escalating to REJOIN |
+| `MAX_FAST_RECONNECT_ATTEMPTS` | 3 | Client | Declared on the reconnector. The loop does not count FAST failures against it. FAST escalates when the SFU deadline passes or a peer connection is closed. |
 | `MAX_RECONNECT_ATTEMPTS` | 10 | Client | Absolute cap on total loop iterations (all strategies combined) |
 | `RECONNECT_DELAY_MS` | 500 ms | Client | Delay between consecutive reconnect attempts |
 | `fastReconnectDeadlineSeconds` | ~10 s (default) | SFU (via `JoinCallResponse`) | Time window in which the SFU preserves session state for fast reconnect |
