@@ -56,7 +56,8 @@ change them.
 Examples:
 
 ```bash
-# The first JoinCall times out, the retry succeeds
+# The first JoinCall times out. A later attempt only succeeds once coordinator
+# join retries are on develop. Until then the call stays down after the timeout.
 mitmdump -s delay_join.py --listen-host 127.0.0.1 -p 8080
 
 # Every JoinCall times out
@@ -72,7 +73,7 @@ HINT_DELAY_S=3 mitmdump -s delay_join.py --listen-host 127.0.0.1 -p 8080
 ## Watching the result
 
 ```bash
-adb logcat | rg -i "request timed out|Join failed|Retrying join|Location lookup failed|SfuSocket.*state: Connected"
+adb logcat | grep -iE "request timed out|Join failed|Retrying join|Location lookup failed|SfuSocket.*state: Connected"
 ```
 
 mitmdump prints a `[join-delay]` or `[hint-delay]` line for every request it holds or
