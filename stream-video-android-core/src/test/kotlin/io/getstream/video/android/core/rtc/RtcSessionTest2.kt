@@ -38,6 +38,7 @@ import io.getstream.video.android.core.call.SfuConnectionResult
 import io.getstream.video.android.core.call.components.CallSessionManager
 import io.getstream.video.android.core.call.connection.Publisher
 import io.getstream.video.android.core.call.connection.Subscriber
+import io.getstream.video.android.core.dispatchers.DispatcherProvider
 import io.getstream.video.android.core.errors.VideoErrorCode
 import io.getstream.video.android.core.events.ICETrickleEvent
 import io.getstream.video.android.core.events.JoinCallResponseEvent
@@ -67,6 +68,7 @@ import junit.framework.TestCase.assertNotNull
 import junit.framework.TestCase.assertNull
 import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -1437,45 +1439,60 @@ class RtcSessionTest2 {
     @Test
     fun `setMuteState before SFU join records local state and skips updateMuteStates until connectRtc`() =
         runTest(dispatcherRule.testDispatcher) {
-            val signalService = mockk<SignalServerService>(relaxed = true)
-            coEvery { signalService.updateMuteStates(any()) } returns UpdateMuteStatesResponse()
-            ownCapabilitiesFlow.value = listOf(OwnCapability.SendAudio)
-            every { mockMediaManager.camera.status } returns MutableStateFlow(DeviceStatus.Disabled)
-            every { mockMediaManager.microphone.status } returns MutableStateFlow(DeviceStatus.Disabled)
-            every { mockMediaManager.screenShare.status } returns MutableStateFlow(DeviceStatus.Disabled)
+            DispatcherProvider.Default = dispatcherRule.testDispatcher
+            try {
+                val signalService = mockk<SignalServerService>(relaxed = true)
+                coEvery { signalService.updateMuteStates(any()) } returns UpdateMuteStatesResponse()
+                ownCapabilitiesFlow.value = listOf(OwnCapability.SendAudio)
+                every { mockMediaManager.camera.status } returns MutableStateFlow(DeviceStatus.Disabled)
+                every { mockMediaManager.microphone.status } returns MutableStateFlow(DeviceStatus.Enabled)
+                every { mockMediaManager.screenShare.status } returns MutableStateFlow(DeviceStatus.Disabled)
 
-            val (rtcSession, socketStateFlow, _) = preJoinSession(signalService, backgroundScope)
-            val publisherMock = mockk<Publisher>(relaxed = true) {
-                every { iceState } returns MutableStateFlow(org.webrtc.PeerConnection.IceConnectionState.CONNECTED)
+                val (rtcSession, socketStateFlow, _) = preJoinSession(
+                    signalService,
+                    backgroundScope,
+                )
+                val publisherMock = mockk<Publisher>(relaxed = true) {
+                    every { iceState } returns MutableStateFlow(org.webrtc.PeerConnection.IceConnectionState.CONNECTED)
+                }
+                val audioTrack = mockk<org.webrtc.AudioTrack>(relaxed = true)
+                coEvery {
+                    publisherMock.publishStream(any(), TrackType.TRACK_TYPE_AUDIO)
+                } returns audioTrack
+                rtcSession.publisher.value = publisherMock
+
+                // Gate starts closed before JoinCallResponseEvent / connectRtc().
+                assertEquals(false, muteSyncEnabled(rtcSession).get())
+
+                rtcSession.createAndPublishAudioTrack()
+                testScheduler.advanceUntilIdle()
+
+                assertEquals(true, rtcSession.muteState.value[TrackType.TRACK_TYPE_AUDIO])
+                coVerify(exactly = 0) { signalService.updateMuteStates(any()) }
+
+                // Join accepted -> connectRtc() opens mute sync and starts media collectors.
+                val joinEvent = realJoinResponseEvent()
+                socketStateFlow.value = SfuSocketState.Connected(joinEvent)
+                rtcSession.handleEvent(joinEvent)
+                testScheduler.advanceUntilIdle()
+
+                assertEquals(true, muteSyncEnabled(rtcSession).get())
+
+                // connectRtc() restarts listenToMediaChanges(), which replays the enabled microphone
+                // state and sends UpdateMuteStatesRequest without any extra caller trigger.
+                coVerify(atLeast = 1) {
+                    signalService.updateMuteStates(
+                        match { request ->
+                            request.mute_states.any {
+                                it.track_type == TrackType.TRACK_TYPE_AUDIO && !it.muted
+                            }
+                        },
+                    )
+                }
+                rtcSession.cleanup()
+            } finally {
+                DispatcherProvider.Default = Dispatchers.Default
             }
-            val audioTrack = mockk<org.webrtc.AudioTrack>(relaxed = true)
-            coEvery {
-                publisherMock.publishStream(any(), TrackType.TRACK_TYPE_AUDIO)
-            } returns audioTrack
-            rtcSession.publisher.value = publisherMock
-
-            // Gate starts closed before JoinCallResponseEvent / connectRtc().
-            assertEquals(false, muteSyncEnabled(rtcSession).get())
-
-            rtcSession.createAndPublishAudioTrack()
-            testScheduler.advanceUntilIdle()
-
-            assertEquals(true, rtcSession.muteState.value[TrackType.TRACK_TYPE_AUDIO])
-            coVerify(exactly = 0) { signalService.updateMuteStates(any()) }
-
-            // Join accepted -> connectRtc() opens mute sync and starts media collectors.
-            val joinEvent = realJoinResponseEvent()
-            socketStateFlow.value = SfuSocketState.Connected(joinEvent)
-            rtcSession.handleEvent(joinEvent)
-            testScheduler.advanceUntilIdle()
-
-            assertEquals(true, muteSyncEnabled(rtcSession).get())
-
-            // Subsequent mute state changes now reach the SFU.
-            rtcSession.createAndPublishAudioTrack()
-            testScheduler.advanceUntilIdle()
-            coVerify(atLeast = 1) { signalService.updateMuteStates(any()) }
-            rtcSession.cleanup()
         }
 
     private fun realJoinResponseEvent(

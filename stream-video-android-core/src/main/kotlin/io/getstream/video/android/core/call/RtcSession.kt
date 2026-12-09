@@ -1222,7 +1222,7 @@ public open class RtcSession internal constructor(
         listenToSfuSocket()
     }
 
-    internal val mediaScope = CoroutineScope(Dispatchers.Default)
+    internal val mediaScope = CoroutineScope(DispatcherProvider.Default)
     private var cameraStatusJob: Job? = null
     private var microphoneStatusJob: Job? = null
     private var screenShareStatusJob: Job? = null
