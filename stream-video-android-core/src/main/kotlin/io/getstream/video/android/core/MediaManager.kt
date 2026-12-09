@@ -320,6 +320,15 @@ class ScreenShareManager(
 
     /** Bumped on every enable/disable so a late service callback cannot start a cancelled share. */
     private var shareAttempt = 0
+
+    /** Replaced in tests so a cancelled start can be observed without a real capture. */
+    internal var screenCapturerFactory: (
+        Intent?,
+        MediaProjection.Callback,
+    ) -> ScreenCapturerAndroid =
+        { permissionData, callback ->
+            ScreenCapturerAndroid(permissionData, callback)
+        }
     private var boundShareAttempt = 0
     private var screenShareServiceBound = false
     private var shareRequestedByUser = true
@@ -354,6 +363,12 @@ class ScreenShareManager(
     }
 
     fun enable(mediaProjectionPermissionResultData: Intent, fromUser: Boolean = true, includeAudio: Boolean = false) {
+        // A second start would stop the foreground service, then bail because a share is
+        // already running, leaving capture going with no media-projection service.
+        if (isScreenSharing) {
+            logger.w { "Screen share is already running" }
+            return
+        }
         shareRequestedByUser = fromUser
         _audioEnabled.value = includeAudio
         setup()
@@ -387,17 +402,19 @@ class ScreenShareManager(
         }
 
         try {
-            screenCapturerAndroid =
-                ScreenCapturerAndroid(
-                    mediaProjectionPermissionResultData,
-                    object : MediaProjection.Callback() {
-                        override fun onStop() {
-                            super.onStop()
-                            // User can also disable screen sharing from the system menu
+            screenCapturerAndroid = screenCapturerFactory(
+                mediaProjectionPermissionResultData,
+                object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        super.onStop()
+                        // The system menu stops this projection. A stop of a capturer whose
+                        // attempt was already cancelled must not tear down a newer share.
+                        if (attempt == shareAttempt) {
                             disable()
                         }
-                    },
-                )
+                    }
+                },
+            )
             screenCapturerAndroid.initialize(
                 surfaceTextureHelper,
                 mediaManager.context,
@@ -409,7 +426,9 @@ class ScreenShareManager(
                 0,
             )
             // disable() can run from the projection callback before startCapture returns.
+            // isScreenSharing is still false then, so disable() does not stop this capturer.
             if (attempt != shareAttempt) {
+                runCatching { screenCapturerAndroid.stopCapture() }
                 return
             }
             mediaProjection = screenCapturerAndroid.mediaProjection
@@ -423,14 +442,15 @@ class ScreenShareManager(
             }
         } catch (t: Exception) {
             logger.e(t) { "Failed to start screen capture" }
+            if (::screenCapturerAndroid.isInitialized) {
+                runCatching { screenCapturerAndroid.stopCapture() }
+            }
+            // A newer attempt owns the service and the published status.
             if (attempt != shareAttempt) {
                 return
             }
             isScreenSharing = false
             mediaProjection = null
-            if (::screenCapturerAndroid.isInitialized) {
-                runCatching { screenCapturerAndroid.stopCapture() }
-            }
             _audioEnabled.value = false
             runCatching { mediaManager.screenShareTrack.setEnabled(false) }
             if (shareRequestedByUser) {
