@@ -20,6 +20,7 @@ import io.getstream.android.video.generated.models.CallEndedEvent
 import io.getstream.android.video.generated.models.CallRejectedEvent
 import io.getstream.android.video.generated.models.RejectCallResponse
 import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.log.Priority
 import io.getstream.result.Result
 import io.getstream.video.android.core.base.TestBase
 import io.getstream.video.android.core.base.toResponse
@@ -35,6 +36,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -204,6 +206,32 @@ internal class RingingStateTimeoutTest : TestBase() {
         callState.cancelTimeout()
     }
 
+    @Test
+    fun `a timeout that lands after the terminal check does not arm another timer`() {
+        val callState = ringingCall(localUser = caller, createdBy = caller)
+        val call = ringingCall.value!!
+        val outgoing = callState.ringingState.value
+        assertTrue(outgoing is RingingState.Outgoing)
+        verify(exactly = 1) { call.ringStatePoller.start(any(), any()) }
+
+        // Debug logs read _ringingState before the terminal check. Silence them so that read
+        // cannot observe the timeout ahead of currentRingingState().
+        setLogLevel(Priority.DEBUG)
+        val flow = TimeoutAfterSnapshotFlow(outgoing)
+        setInstanceField(callState, "_ringingState", flow)
+        try {
+            callState.updateRingingState()
+
+            assertEquals(outgoing, flow.terminalValue, "reads=${flow.reads}")
+            assertEquals(1, flow.terminalReads, "reads=${flow.reads}")
+            assertEquals(RingingState.TimeoutNoAnswer, flow.value)
+            verify(exactly = 1) { call.ringStatePoller.start(any(), any()) }
+        } finally {
+            callState.cancelTimeout()
+            setLogLevel(Priority.VERBOSE)
+        }
+    }
+
     private fun advanceRingTimer() {
         val scheduler = dispatcherRule.testDispatcher.scheduler
         scheduler.advanceTimeBy(31)
@@ -215,6 +243,34 @@ internal class RingingStateTimeoutTest : TestBase() {
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")
         (field.get(this) as MutableStateFlow<RingingState>).value = state
+    }
+
+    private fun setInstanceField(target: Any, fieldName: String, value: Any) {
+        val field = target.javaClass.getDeclaredField(fieldName)
+        field.isAccessible = true
+        try {
+            field.set(target, value)
+        } catch (exception: IllegalAccessException) {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val unsafeField = unsafeClass.getDeclaredField("theUnsafe")
+            unsafeField.isAccessible = true
+            val unsafe = unsafeField.get(null)
+            val offset = unsafeClass
+                .getMethod("objectFieldOffset", java.lang.reflect.Field::class.java)
+                .invoke(unsafe, field) as Long
+            val put = unsafeClass.getMethod(
+                "putObject",
+                Any::class.java,
+                java.lang.Long.TYPE,
+                Any::class.java,
+            )
+            try {
+                put.invoke(unsafe, target, offset, value)
+            } catch (failure: ReflectiveOperationException) {
+                failure.addSuppressed(exception)
+                throw failure
+            }
+        }
     }
 
     private fun ringingCall(
@@ -264,5 +320,62 @@ internal class RingingStateTimeoutTest : TestBase() {
             call = mockk<Call>(relaxed = true).toResponse(createdBy.toResponse()),
             type = "call.ended",
         )
+    }
+}
+
+/**
+ * Returns its initial state from `currentRingingState`, then [RingingState.TimeoutNoAnswer].
+ * That is the timer committing in the gap between the terminal check and a second read.
+ */
+private class TimeoutAfterSnapshotFlow(
+    initial: RingingState,
+) : MutableStateFlow<RingingState> {
+    private val backing = MutableStateFlow(initial)
+    val reads = mutableListOf<String>()
+    var terminalReads: Int = 0
+    var terminalValue: RingingState? = null
+
+    override var value: RingingState
+        get() {
+            val caller = Throwable().stackTrace.firstOrNull { element ->
+                element.className.startsWith("io.getstream.video.android.core.CallState")
+            }
+            reads += "${caller?.className?.substringAfterLast('.')}:${caller?.methodName}"
+            val current = backing.value
+            if (caller?.methodName == "currentRingingState") {
+                if (terminalReads == 0) {
+                    terminalValue = current
+                }
+                terminalReads++
+                backing.value = RingingState.TimeoutNoAnswer
+            }
+            return current
+        }
+        set(newValue) {
+            backing.value = newValue
+        }
+
+    override fun compareAndSet(expect: RingingState, update: RingingState): Boolean {
+        return backing.compareAndSet(expect, update)
+    }
+
+    override val replayCache: List<RingingState>
+        get() = backing.replayCache
+
+    override val subscriptionCount: StateFlow<Int>
+        get() = backing.subscriptionCount
+
+    override suspend fun collect(collector: FlowCollector<RingingState>): Nothing {
+        backing.collect(collector)
+    }
+
+    override suspend fun emit(value: RingingState) {
+        backing.emit(value)
+    }
+
+    override fun tryEmit(value: RingingState): Boolean = backing.tryEmit(value)
+
+    override fun resetReplayCache() {
+        backing.resetReplayCache()
     }
 }

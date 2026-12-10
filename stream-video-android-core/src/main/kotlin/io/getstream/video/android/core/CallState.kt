@@ -1527,6 +1527,17 @@ public class CallState(
         }
     }
 
+    /**
+     * Ringing state this recompute is allowed to act on.
+     *
+     * The auto-drop timer publishes [RingingState.TimeoutNoAnswer] on another thread. Read this
+     * once and keep the value for both the terminal-state return and the decision to arm another
+     * timer. A second read can observe that timeout after the first missed it, treat the ring as
+     * a new outgoing or incoming call, and start another timer until leave() runs after the
+     * reject round trip.
+     */
+    private fun currentRingingState(): RingingState = _ringingState.value
+
     internal fun updateRingingState(rejectReason: RejectReason? = null) {
         when (ringingState.value) {
             RingingState.TimeoutNoAnswer -> return
@@ -1646,18 +1657,17 @@ public class CallState(
             }
         }
 
-        // The auto-drop timer publishes TimeoutNoAnswer on another thread and can win while
-        // this recompute is still using the outgoing or incoming state it started with.
-        // That timeout is terminal: do not replace it or arm another timer.
-        if (_ringingState.value == RingingState.TimeoutNoAnswer &&
+        // One read for the terminal check and the arming decision. See currentRingingState.
+        val ringingNow = currentRingingState()
+        if (ringingNow == RingingState.TimeoutNoAnswer &&
             state != RingingState.TimeoutNoAnswer
         ) {
             activeStateGate.cleanup()
             return
         }
 
-        if (_ringingState.value != state) {
-            ringingLogger.d { "Updating ringing state ${_ringingState.value} -> $state" }
+        if (ringingNow != state) {
+            ringingLogger.d { "Updating ringing state $ringingNow -> $state" }
 
             // handle the auto-cancel for outgoing ringing calls
             if (state is RingingState.Outgoing && !state.acceptedByCallee) {
