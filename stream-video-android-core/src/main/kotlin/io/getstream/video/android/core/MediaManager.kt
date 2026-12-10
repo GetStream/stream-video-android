@@ -276,9 +276,13 @@ class SpeakerManager(
     }
 }
 
-class ScreenShareManager(
+class ScreenShareManager internal constructor(
     val mediaManager: MediaManagerImpl,
     val eglBaseContext: EglBase.Context,
+    private val screenCapturerFactory: (
+        Intent?,
+        MediaProjection.Callback,
+    ) -> ScreenCapturerAndroid,
 ) {
 
     companion object {
@@ -297,6 +301,20 @@ class ScreenShareManager(
         // Bits per sample (16-bit PCM)
         private const val INPUT_BITS_PER_SAMPLE = 16
     }
+
+    /**
+     * Production entry point. Tests pass a capturer through the internal constructor.
+     */
+    constructor(
+        mediaManager: MediaManagerImpl,
+        eglBaseContext: EglBase.Context,
+    ) : this(
+        mediaManager,
+        eglBaseContext,
+        { permissionData, callback ->
+            ScreenCapturerAndroid(permissionData, callback)
+        },
+    )
 
     private val logger by taggedLogger("Media:ScreenShareManager")
 
@@ -325,15 +343,6 @@ class ScreenShareManager(
      */
     @Volatile
     private var shareAttempt = 0
-
-    /** Replaced in tests so a cancelled start can be observed without a real capture. */
-    internal var screenCapturerFactory: (
-        Intent?,
-        MediaProjection.Callback,
-    ) -> ScreenCapturerAndroid =
-        { permissionData, callback ->
-            ScreenCapturerAndroid(permissionData, callback)
-        }
 
     /** The attempt that owns the in-flight bind. The service connection is shared. */
     @Volatile
@@ -369,7 +378,8 @@ class ScreenShareManager(
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
-            screenShareServiceBound = false
+            // BIND_AUTO_CREATE keeps this connection registered after a disconnect.
+            // The flag is cleared only next to unbindService.
         }
     }
 
@@ -636,11 +646,15 @@ class ScreenShareManager(
                 connection,
                 Context.BIND_AUTO_CREATE,
             )
-            // This connection is shared. A superseded start must not unbind a newer
-            // attempt's service. Publish the flag while this attempt still owns the
-            // bind, so disable() cannot observe it as unbound and skip unbindService.
+            // This connection is shared. A superseded start must not unbind a binding
+            // a newer attempt has already published. If this attempt bound and nobody
+            // has published one yet, unbind it so the binding does not outlive the share.
+            // Publish the flag while this attempt still owns the bind, so disable()
+            // cannot observe it as unbound and skip unbindService.
             if (boundShareAttempt == attempt) {
                 screenShareServiceBound = bound
+            } else if (bound && !screenShareServiceBound) {
+                runCatching { mediaManager.context.unbindService(connection) }
             }
             if (attempt != shareAttempt) {
                 if (boundShareAttempt == attempt) {

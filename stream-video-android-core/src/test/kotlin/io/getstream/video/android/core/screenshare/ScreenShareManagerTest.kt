@@ -123,6 +123,7 @@ class ScreenShareManagerTest {
             if (binds == 1) {
                 setField(fixture.manager, "shareAttempt", 2)
                 setField(fixture.manager, "boundShareAttempt", 2)
+                setField(fixture.manager, "screenShareServiceBound", true)
                 true
             } else {
                 secondArg<ServiceConnection>().onServiceConnected(
@@ -141,10 +142,53 @@ class ScreenShareManagerTest {
 
         fixture.manager.enable(Intent())
 
-        verify(exactly = 2) { fixture.context.stopService(any()) }
-        verify(exactly = 0) { fixture.context.unbindService(any()) }
         verify(exactly = 1) { fixture.track.setEnabled(true) }
         assertThat(fixture.status.value).isEqualTo(DeviceStatus.Enabled)
+    }
+
+    @Test
+    fun `a superseded start unbinds when a newer share has not bound yet`() {
+        val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
+        val fixture = fixture(capturer)
+        var binds = 0
+        every { fixture.context.bindService(any(), any(), any<Int>()) } answers {
+            binds++
+            if (binds == 1) {
+                setField(fixture.manager, "shareAttempt", 2)
+                setField(fixture.manager, "boundShareAttempt", 2)
+                true
+            } else {
+                secondArg<ServiceConnection>().onServiceConnected(
+                    ComponentName("app", "svc"),
+                    fixture.binder,
+                )
+                true
+            }
+        }
+
+        fixture.manager.enable(Intent())
+
+        verify(exactly = 1) { fixture.context.unbindService(any()) }
+        verify(exactly = 0) { capturer.startCapture(any(), any(), any()) }
+
+        fixture.manager.enable(Intent())
+
+        verify(exactly = 1) { fixture.track.setEnabled(true) }
+        assertThat(fixture.status.value).isEqualTo(DeviceStatus.Enabled)
+    }
+
+    @Test
+    fun `a service disconnect leaves the binding registered for the next stop`() {
+        val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
+        val fixture = fixture(capturer)
+        setField(fixture.manager, "screenShareServiceBound", true)
+        val connection = field(fixture.manager, "connection") as ServiceConnection
+
+        connection.onServiceDisconnected(ComponentName("app", "svc"))
+
+        assertThat(field(fixture.manager, "screenShareServiceBound")).isEqualTo(true)
+        fixture.manager.disable()
+        verify(exactly = 1) { fixture.context.unbindService(any()) }
     }
 
     @Test
@@ -203,10 +247,9 @@ class ScreenShareManagerTest {
             true
         }
 
-        val manager = ScreenShareManager(mediaManager, mockk(relaxed = true))
+        val manager = ScreenShareManager(mediaManager, mockk(relaxed = true)) { _, _ -> capturer }
         setField(manager, "setupCompleted", true)
         setField(manager, "surfaceTextureHelper", mockk<SurfaceTextureHelper>(relaxed = true))
-        manager.screenCapturerFactory = { _, _ -> capturer }
         val status = statusOf(manager)
         return Fixture(manager, context, track, status, binder)
     }
