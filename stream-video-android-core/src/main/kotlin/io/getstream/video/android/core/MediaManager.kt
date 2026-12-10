@@ -96,6 +96,7 @@ import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resumeWithException
+import kotlin.jvm.Volatile
 import kotlin.time.Duration.Companion.seconds
 
 sealed class DeviceStatus {
@@ -275,9 +276,13 @@ class SpeakerManager(
     }
 }
 
-class ScreenShareManager(
+class ScreenShareManager internal constructor(
     val mediaManager: MediaManagerImpl,
     val eglBaseContext: EglBase.Context,
+    private val screenCapturerFactory: (
+        Intent?,
+        MediaProjection.Callback,
+    ) -> ScreenCapturerAndroid,
 ) {
 
     companion object {
@@ -297,6 +302,20 @@ class ScreenShareManager(
         private const val INPUT_BITS_PER_SAMPLE = 16
     }
 
+    /**
+     * Production entry point. Tests pass a capturer through the internal constructor.
+     */
+    constructor(
+        mediaManager: MediaManagerImpl,
+        eglBaseContext: EglBase.Context,
+    ) : this(
+        mediaManager,
+        eglBaseContext,
+        { permissionData, callback ->
+            ScreenCapturerAndroid(permissionData, callback)
+        },
+    )
+
     private val logger by taggedLogger("Media:ScreenShareManager")
 
     private val _status = MutableStateFlow<DeviceStatus>(DeviceStatus.NotSelected)
@@ -312,92 +331,250 @@ class ScreenShareManager(
     private lateinit var screenCapturerAndroid: ScreenCapturerAndroid
     internal lateinit var surfaceTextureHelper: SurfaceTextureHelper
     private var setupCompleted = false
+
+    /** Written when a share is published and read from [disable] on the caller thread. */
+    @Volatile
     private var isScreenSharing = false
     private var mediaProjectionPermissionResultData: Intent? = null
     private var mediaProjection: MediaProjection? = null
     private var screenAudioRecord: AudioRecord? = null
     private val inputSampleRate = 48000 // Standard WebRTC sample rate
 
+    /**
+     * Bumped on every enable/disable so a late service callback cannot start a cancelled share.
+     * The start coroutine and the caller thread both write this.
+     */
+    @Volatile
+    private var shareAttempt = 0
+
+    /** The attempt that owns the in-flight bind. */
+    @Volatile
+    private var boundShareAttempt = 0
+
+    /** Written from the start coroutine and read from [disable] on the caller thread. */
+    @Volatile
+    private var screenShareServiceBound = false
+
+    /** The connection published for [boundShareAttempt]. Each attempt binds its own. */
+    @Volatile
+    private var boundConnection: ServiceConnection? = null
+
+    /**
+     * Covers ownership updates, [android.content.Context.bindService], publication of
+     * [screenShareServiceBound], and the unbind of a superseded attempt. Held across
+     * the bind so an older attempt cannot unbind a connection a newer attempt has
+     * already published.
+     */
+    private val screenShareBindLock = Any()
+    private var shareRequestedByUser = true
+
     // ByteBuffer for reading screen audio on demand
     private var screenAudioBuffer: ByteBuffer? = null
 
     /**
-     * The [ServiceConnection.onServiceConnected] is called when our [StreamScreenShareService]
-     * has started. At this point we can start screen-sharing. Starting the screen-sharing without
-     * waiting for the Service to start would throw an exception (
+     * Binding only means the service process is up. Capture starts from
+     * [StreamScreenShareService.LocalBinder.setForegroundListener], which fires after
+     * [android.app.Service.startForeground] has returned with the media-projection type.
+     *
+     * Each attempt gets its own connection. The bind, the flag publish, and a
+     * superseded unbind share [screenShareBindLock], so an older start cannot drop
+     * a newer attempt's binding.
      */
-    private val connection: ServiceConnection = object : ServiceConnection {
+    private fun connectionFor(attempt: Int): ServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
-            if (isScreenSharing) {
-                logger.w { "We are already screen-sharing - ignoring call to start another screenshare" }
-                return
+            val localBinder = service as StreamScreenShareService.LocalBinder
+            localBinder.setForegroundListener { started ->
+                if (attempt != shareAttempt) {
+                    return@setForegroundListener
+                }
+                if (started) {
+                    onMediaProjectionForegroundReady(attempt)
+                } else {
+                    onMediaProjectionForegroundFailed(attempt)
+                }
             }
-
-            // Create the ScreenCapturerAndroid from webrtc-android
-            screenCapturerAndroid =
-                ScreenCapturerAndroid(
-                    mediaProjectionPermissionResultData,
-                    object : MediaProjection.Callback() {
-                        override fun onStop() {
-                            super.onStop()
-                            // User can also disable screen sharing from the system menu
-                            disable()
-                        }
-                    },
-                )
-
-            // initialize it
-            screenCapturerAndroid.initialize(
-                surfaceTextureHelper,
-                mediaManager.context,
-                mediaManager.screenShareVideoSource.capturerObserver,
-            )
-
-            // start
-            screenCapturerAndroid.startCapture(
-                screenShareResolution.width,
-                screenShareResolution.height,
-                0,
-            )
-
-            // Get MediaProjection from ScreenCapturerAndroid
-            mediaProjection = screenCapturerAndroid.mediaProjection
-
-            // Start screen audio capture only if audio is enabled
-            if (_audioEnabled.value) {
-                startScreenAudioCapture()
-            }
-
-            isScreenSharing = true
         }
 
-        override fun onServiceDisconnected(name: ComponentName) {}
+        override fun onServiceDisconnected(name: ComponentName) {
+            // BIND_AUTO_CREATE keeps this connection registered after a disconnect.
+            // The flag is cleared only next to unbindService.
+        }
     }
 
     fun enable(mediaProjectionPermissionResultData: Intent, fromUser: Boolean = true, includeAudio: Boolean = false) {
-        mediaManager.screenShareTrack.setEnabled(true)
-        if (fromUser) {
-            _status.value = DeviceStatus.Enabled
+        // A second start would stop the foreground service, then bail because a share is
+        // already running, leaving capture going with no media-projection service.
+        if (isScreenSharing) {
+            logger.w { "Screen share is already running" }
+            return
         }
+        shareRequestedByUser = fromUser
         _audioEnabled.value = includeAudio
         setup()
         startScreenShare(mediaProjectionPermissionResultData)
     }
 
     fun disable(fromUser: Boolean = true) {
+        // The attempt bump and the sharing flag change together. A publish checks the
+        // attempt under this lock and sets the flag before it releases, so it cannot
+        // land after this disable has decided there is nothing to stop.
+        val wasSharing = synchronized(screenShareBindLock) {
+            shareAttempt++
+            val sharing = isScreenSharing
+            isScreenSharing = false
+            sharing
+        }
         if (fromUser) {
             _status.value = DeviceStatus.Disabled
         }
         _audioEnabled.value = false
 
-        if (isScreenSharing) {
+        if (wasSharing) {
             mediaManager.screenShareTrack.setEnabled(false)
-            screenCapturerAndroid.stopCapture()
+            runCatching { screenCapturerAndroid.stopCapture() }
             stopScreenAudioCapture()
+        }
+        stopScreenShareService()
+    }
+
+    /**
+     * Called only after the media-projection foreground service is running.
+     * The track and enabled status are published after [ScreenCapturerAndroid.startCapture] returns.
+     */
+    private fun onMediaProjectionForegroundReady(attempt: Int) {
+        if (isScreenSharing || attempt != shareAttempt) {
+            return
+        }
+
+        try {
+            screenCapturerAndroid = screenCapturerFactory(
+                mediaProjectionPermissionResultData,
+                object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        super.onStop()
+                        // The system menu stops this projection. A stop of a capturer whose
+                        // attempt was already cancelled must not tear down a newer share.
+                        if (attempt == shareAttempt) {
+                            disable()
+                        }
+                    }
+                },
+            )
+            screenCapturerAndroid.initialize(
+                surfaceTextureHelper,
+                mediaManager.context,
+                mediaManager.screenShareVideoSource.capturerObserver,
+            )
+            screenCapturerAndroid.startCapture(
+                screenShareResolution.width,
+                screenShareResolution.height,
+                0,
+            )
+            // disable() can run from the projection callback before startCapture returns.
+            // isScreenSharing is still false then, so disable() does not stop this capturer.
+            if (attempt != shareAttempt) {
+                runCatching { screenCapturerAndroid.stopCapture() }
+                return
+            }
+            val startedProjection = screenCapturerAndroid.mediaProjection
+            mediaProjection = startedProjection
+            if (_audioEnabled.value) {
+                startScreenAudioCapture()
+            }
+            val startedAudio = screenAudioRecord
+            // The check above is outside the lock. disable() can still run before the
+            // publish and stop the service while isScreenSharing is false. The last
+            // check and these writes share the lock with disable()'s attempt bump.
+            val published = synchronized(screenShareBindLock) {
+                if (attempt != shareAttempt) {
+                    false
+                } else {
+                    isScreenSharing = true
+                    try {
+                        mediaManager.screenShareTrack.setEnabled(true)
+                    } catch (t: Exception) {
+                        isScreenSharing = false
+                        throw t
+                    }
+                    if (attempt != shareAttempt) {
+                        isScreenSharing = false
+                        false
+                    } else {
+                        if (shareRequestedByUser) {
+                            _status.value = DeviceStatus.Enabled
+                        }
+                        true
+                    }
+                }
+            }
+            if (!published) {
+                runCatching { screenCapturerAndroid.stopCapture() }
+                val audioStillOurs = screenAudioRecord === startedAudio && startedAudio != null
+                if (attempt == shareAttempt || audioStillOurs) {
+                    runCatching { stopScreenAudioCapture() }
+                } else if (mediaProjection === startedProjection) {
+                    mediaProjection = null
+                }
+                return
+            }
+        } catch (t: Exception) {
+            logger.e(t) { "Failed to start screen capture" }
+            val startedAudio = screenAudioRecord
+            if (::screenCapturerAndroid.isInitialized) {
+                runCatching { screenCapturerAndroid.stopCapture() }
+            }
+            // Recording can be running before setEnabled throws. disable() does not
+            // stop it while isScreenSharing is still false, and stopCapture can
+            // re-enter disable() and bump the attempt. Release the record this
+            // attempt started unless a newer attempt has already replaced it.
+            val audioStillOurs = screenAudioRecord === startedAudio && startedAudio != null
+            if (attempt == shareAttempt || audioStillOurs) {
+                runCatching { stopScreenAudioCapture() }
+            }
+            // A newer attempt owns the service and the published status.
+            if (attempt != shareAttempt) {
+                return
+            }
+            isScreenSharing = false
+            mediaProjection = null
+            _audioEnabled.value = false
+            runCatching { mediaManager.screenShareTrack.setEnabled(false) }
+            if (shareRequestedByUser) {
+                _status.value = DeviceStatus.Disabled
+            }
+            synchronized(screenShareBindLock) {
+                if (attempt == shareAttempt) {
+                    stopScreenShareService()
+                }
+            }
+        }
+    }
+
+    private fun onMediaProjectionForegroundFailed(attempt: Int) {
+        synchronized(screenShareBindLock) {
+            if (attempt != shareAttempt) {
+                return
+            }
+            logger.e { "Screen share foreground service did not start" }
+            _audioEnabled.value = false
+            if (shareRequestedByUser) {
+                _status.value = DeviceStatus.Disabled
+            }
+            stopScreenShareService()
+        }
+    }
+
+    private fun stopScreenShareService() {
+        synchronized(screenShareBindLock) {
+            val connection = boundConnection
+            if (screenShareServiceBound && connection != null) {
+                runCatching { mediaManager.context.unbindService(connection) }
+                screenShareServiceBound = false
+                boundConnection = null
+            }
             mediaManager.context.stopService(
                 Intent(mediaManager.context, StreamScreenShareService::class.java),
             )
-            isScreenSharing = false
         }
     }
 
@@ -507,22 +684,69 @@ class ScreenShareManager(
     }
 
     private fun startScreenShare(mediaProjectionPermissionResultData: Intent) {
+        // Invalidate an in-flight start before stopping its service, so its callback cannot publish.
+        // The bump and the unbind share the lock so this cannot clear a binding that a newer
+        // attempt has already published.
+        val attempt = synchronized(screenShareBindLock) {
+            val next = ++shareAttempt
+            boundShareAttempt = next
+            stopScreenShareService()
+            next
+        }
         mediaManager.scope.launch {
+            if (attempt != shareAttempt) {
+                return@launch
+            }
             this@ScreenShareManager.mediaProjectionPermissionResultData =
                 mediaProjectionPermissionResultData
 
-            // Screen sharing requires a foreground service with foregroundServiceType "mediaProjection" to be started first.
-            // We can wait for the service to be ready by binding to it and then starting the
-            // media projection in onServiceConnected.
+            // Capture waits until the service reports that startForeground has returned.
             val intent = StreamScreenShareService.createIntent(
                 mediaManager.context,
                 mediaManager.call.cid,
             )
-            ContextCompat.startForegroundService(
-                mediaManager.context,
-                StreamScreenShareService.createIntent(mediaManager.context, mediaManager.call.cid),
-            )
-            mediaManager.context.bindService(intent, connection, 0)
+            ContextCompat.startForegroundService(mediaManager.context, intent)
+            val connection = connectionFor(attempt)
+            val failedToBind = synchronized(screenShareBindLock) {
+                if (attempt != shareAttempt) {
+                    if (boundShareAttempt == attempt) {
+                        stopScreenShareService()
+                    }
+                    return@synchronized false
+                }
+                val bound = mediaManager.context.bindService(
+                    intent,
+                    connection,
+                    Context.BIND_AUTO_CREATE,
+                )
+                // Another thread cannot change the attempt while this lock is held.
+                // bindService can still reenter on this thread, and that callback must
+                // not leave this attempt's connection published over the share it started.
+                // disable() takes the same lock, so it cannot observe the bind as
+                // unpublished and skip unbindService.
+                if (boundShareAttempt == attempt) {
+                    if (bound) {
+                        boundConnection = connection
+                    }
+                    screenShareServiceBound = bound
+                } else if (bound) {
+                    runCatching { mediaManager.context.unbindService(connection) }
+                }
+                if (attempt != shareAttempt) {
+                    if (boundShareAttempt == attempt) {
+                        if (bound) {
+                            stopScreenShareService()
+                        } else {
+                            mediaManager.context.stopService(intent)
+                        }
+                    }
+                    return@synchronized false
+                }
+                !bound
+            }
+            if (failedToBind) {
+                onMediaProjectionForegroundFailed(attempt)
+            }
         }
     }
 
