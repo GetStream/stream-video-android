@@ -719,9 +719,11 @@ class ScreenShareManager internal constructor(
                     connection,
                     Context.BIND_AUTO_CREATE,
                 )
-                // Publish while this attempt still owns the bind. disable() takes the same
-                // lock, so it cannot observe the bind as unpublished and skip unbindService.
-                // A superseded attempt unbinds only its own connection, still under the lock.
+                // Another thread cannot change the attempt while this lock is held.
+                // bindService can still reenter on this thread, and that callback must
+                // not leave this attempt's connection published over the share it started.
+                // disable() takes the same lock, so it cannot observe the bind as
+                // unpublished and skip unbindService.
                 if (boundShareAttempt == attempt) {
                     if (bound) {
                         boundConnection = connection

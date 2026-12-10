@@ -165,7 +165,7 @@ class ScreenShareManagerTest {
     }
 
     @Test
-    fun `a superseded start unbinds only its own connection and a later share still publishes`() {
+    fun `when bind reenters with another published connection the caller unbinds only itself`() {
         val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
         val fixture = fixture(capturer)
         val bound = mutableListOf<ServiceConnection>()
@@ -181,7 +181,8 @@ class ScreenShareManagerTest {
             val connection = secondArg<ServiceConnection>()
             bound += connection
             if (bound.size == 1) {
-                // A newer attempt has already bound its own connection and published it.
+                // bindService reenters on this thread and another connection is already
+                // published. Another thread cannot write these fields under the lock.
                 setField(fixture.manager, "shareAttempt", 2)
                 setField(fixture.manager, "boundShareAttempt", 2)
                 setField(fixture.manager, "boundConnection", newer)
@@ -207,7 +208,7 @@ class ScreenShareManagerTest {
     }
 
     @Test
-    fun `a start superseded during bind unbinds only its own connection`() {
+    fun `when bind reenters and starts another share the caller unbinds only itself`() {
         val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
         val fixture = fixture(capturer)
         val bound = mutableListOf<ServiceConnection>()
@@ -219,7 +220,7 @@ class ScreenShareManagerTest {
             val connection = secondArg<ServiceConnection>()
             bound += connection
             if (bound.size == 1) {
-                // The newer attempt binds and publishes before this bind returns.
+                // Same-thread reentry: enable() starts the next share before this bind returns.
                 fixture.manager.enable(Intent())
                 true
             } else {
@@ -239,13 +240,15 @@ class ScreenShareManagerTest {
     }
 
     @Test
-    fun `a superseded start unbinds when a newer share has not bound yet`() {
+    fun `when bind reenters and loses ownership the caller unbinds itself`() {
         val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
         val fixture = fixture(capturer)
         var binds = 0
         every { fixture.context.bindService(any(), any(), any<Int>()) } answers {
             binds++
             if (binds == 1) {
+                // bindService reenters on this thread and ownership moves before a new
+                // connection is published.
                 setField(fixture.manager, "shareAttempt", 2)
                 setField(fixture.manager, "boundShareAttempt", 2)
                 true
@@ -284,7 +287,7 @@ class ScreenShareManagerTest {
     }
 
     @Test
-    fun `disable during bind still unbinds and a later share publishes`() {
+    fun `when bind reenters and disables the caller unbinds and a later share publishes`() {
         val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
         val fixture = fixture(capturer)
         var binds = 0
