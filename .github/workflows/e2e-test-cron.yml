@@ -50,10 +50,10 @@ jobs:
         continue-on-error: true
         with:
           name: apks
-      - uses: GetStream/android-ci-actions/actions/setup-java@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
-      - uses: GetStream/android-ci-actions/actions/enable-kvm@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
-      - uses: GetStream/android-ci-actions/actions/setup-ruby@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
-      - uses: GetStream/android-ci-actions/actions/allure-launch@3fdd2bd39a7324d93d78d2e1ca33c429e6e1b1b7 # main
+      - uses: GetStream/android-ci-actions/actions/setup-java@f5f62b6a5de465905ac3ca92e42116cba1fd908f # main
+      - uses: GetStream/android-ci-actions/actions/enable-kvm@f5f62b6a5de465905ac3ca92e42116cba1fd908f # main
+      - uses: GetStream/android-ci-actions/actions/setup-ruby@f5f62b6a5de465905ac3ca92e42116cba1fd908f # main
+      - uses: GetStream/android-ci-actions/actions/allure-launch@f5f62b6a5de465905ac3ca92e42116cba1fd908f # main
         with:
           allure-token: ${{ secrets.ALLURE_TOKEN }}
           cron: true
