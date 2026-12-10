@@ -247,6 +247,15 @@ internal class LegacyAudioDeviceManager(
         clearDevice()
     }
 
+    override fun release() {
+        bluetoothScoTimeoutRunnable?.let {
+            bluetoothScoTimeoutHandler.removeCallbacks(it)
+            bluetoothScoTimeoutRunnable = null
+        }
+        unregisterLegacyListeners()
+        selectedDevice = null
+    }
+
     /**
      * Registers legacy listeners for API 24-30:
      * - BroadcastReceiver for ACTION_HEADSET_PLUG (wired headset)
