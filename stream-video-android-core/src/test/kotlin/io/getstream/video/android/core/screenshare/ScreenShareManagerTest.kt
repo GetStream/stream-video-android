@@ -70,6 +70,56 @@ class ScreenShareManagerTest {
     }
 
     @Test
+    fun `disabling after capture starts does not publish the share and a later share still publishes`() {
+        val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
+        val fixture = fixture(capturer)
+        var projections = 0
+        every { capturer.mediaProjection } answers {
+            projections++
+            if (projections == 1) fixture.manager.disable()
+            null
+        }
+
+        fixture.manager.enable(Intent())
+
+        verify(exactly = 1) { capturer.stopCapture() }
+        verify(exactly = 0) { fixture.track.setEnabled(true) }
+        assertThat(fixture.status.value).isEqualTo(DeviceStatus.Disabled)
+        assertThat(field(fixture.manager, "isScreenSharing")).isEqualTo(false)
+
+        fixture.manager.enable(Intent())
+
+        assertThat(projections).isEqualTo(2)
+        verify(exactly = 1) { fixture.track.setEnabled(true) }
+        assertThat(fixture.status.value).isEqualTo(DeviceStatus.Enabled)
+        assertThat(field(fixture.manager, "isScreenSharing")).isEqualTo(true)
+    }
+
+    @Test
+    fun `disabling during publish does not leave the share enabled and a later share still publishes`() {
+        val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
+        val fixture = fixture(capturer)
+        var publishes = 0
+        every { fixture.track.setEnabled(true) } answers {
+            publishes++
+            if (publishes == 1) fixture.manager.disable()
+            true
+        }
+
+        fixture.manager.enable(Intent())
+
+        verify(atLeast = 1) { capturer.stopCapture() }
+        assertThat(fixture.status.value).isEqualTo(DeviceStatus.Disabled)
+        assertThat(field(fixture.manager, "isScreenSharing")).isEqualTo(false)
+
+        fixture.manager.enable(Intent())
+
+        assertThat(publishes).isEqualTo(2)
+        assertThat(fixture.status.value).isEqualTo(DeviceStatus.Enabled)
+        assertThat(field(fixture.manager, "isScreenSharing")).isEqualTo(true)
+    }
+
+    @Test
     fun `enabling while a share is running leaves the foreground service in place`() {
         val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
         val fixture = fixture(capturer)

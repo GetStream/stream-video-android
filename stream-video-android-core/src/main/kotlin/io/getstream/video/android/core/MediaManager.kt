@@ -331,6 +331,9 @@ class ScreenShareManager internal constructor(
     private lateinit var screenCapturerAndroid: ScreenCapturerAndroid
     internal lateinit var surfaceTextureHelper: SurfaceTextureHelper
     private var setupCompleted = false
+
+    /** Written when a share is published and read from [disable] on the caller thread. */
+    @Volatile
     private var isScreenSharing = false
     private var mediaProjectionPermissionResultData: Intent? = null
     private var mediaProjection: MediaProjection? = null
@@ -412,16 +415,20 @@ class ScreenShareManager internal constructor(
     }
 
     fun disable(fromUser: Boolean = true) {
-        synchronized(screenShareBindLock) {
+        // The attempt bump and the sharing flag change together. A publish checks the
+        // attempt under this lock and sets the flag before it releases, so it cannot
+        // land after this disable has decided there is nothing to stop.
+        val wasSharing = synchronized(screenShareBindLock) {
             shareAttempt++
+            val sharing = isScreenSharing
+            isScreenSharing = false
+            sharing
         }
         if (fromUser) {
             _status.value = DeviceStatus.Disabled
         }
         _audioEnabled.value = false
 
-        val wasSharing = isScreenSharing
-        isScreenSharing = false
         if (wasSharing) {
             mediaManager.screenShareTrack.setEnabled(false)
             runCatching { screenCapturerAndroid.stopCapture() }
@@ -469,14 +476,46 @@ class ScreenShareManager internal constructor(
                 runCatching { screenCapturerAndroid.stopCapture() }
                 return
             }
-            mediaProjection = screenCapturerAndroid.mediaProjection
+            val startedProjection = screenCapturerAndroid.mediaProjection
+            mediaProjection = startedProjection
             if (_audioEnabled.value) {
                 startScreenAudioCapture()
             }
-            isScreenSharing = true
-            mediaManager.screenShareTrack.setEnabled(true)
-            if (shareRequestedByUser) {
-                _status.value = DeviceStatus.Enabled
+            val startedAudio = screenAudioRecord
+            // The check above is outside the lock. disable() can still run before the
+            // publish and stop the service while isScreenSharing is false. The last
+            // check and these writes share the lock with disable()'s attempt bump.
+            val published = synchronized(screenShareBindLock) {
+                if (attempt != shareAttempt) {
+                    false
+                } else {
+                    isScreenSharing = true
+                    try {
+                        mediaManager.screenShareTrack.setEnabled(true)
+                    } catch (t: Exception) {
+                        isScreenSharing = false
+                        throw t
+                    }
+                    if (attempt != shareAttempt) {
+                        isScreenSharing = false
+                        false
+                    } else {
+                        if (shareRequestedByUser) {
+                            _status.value = DeviceStatus.Enabled
+                        }
+                        true
+                    }
+                }
+            }
+            if (!published) {
+                runCatching { screenCapturerAndroid.stopCapture() }
+                val audioStillOurs = screenAudioRecord === startedAudio && startedAudio != null
+                if (attempt == shareAttempt || audioStillOurs) {
+                    runCatching { stopScreenAudioCapture() }
+                } else if (mediaProjection === startedProjection) {
+                    mediaProjection = null
+                }
+                return
             }
         } catch (t: Exception) {
             logger.e(t) { "Failed to start screen capture" }
