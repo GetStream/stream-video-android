@@ -157,6 +157,38 @@ class ScreenShareManagerTest {
     }
 
     @Test
+    fun `a start superseded during bind unbinds only its own connection`() {
+        val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
+        val fixture = fixture(capturer)
+        val bound = mutableListOf<ServiceConnection>()
+        val unbound = mutableListOf<ServiceConnection>()
+        every { fixture.context.unbindService(any()) } answers {
+            unbound.add(firstArg())
+        }
+        every { fixture.context.bindService(any(), any(), any<Int>()) } answers {
+            val connection = secondArg<ServiceConnection>()
+            bound += connection
+            if (bound.size == 1) {
+                // The newer attempt binds and publishes before this bind returns.
+                fixture.manager.enable(Intent())
+                true
+            } else {
+                connection.onServiceConnected(ComponentName("app", "svc"), fixture.binder)
+                true
+            }
+        }
+
+        fixture.manager.enable(Intent())
+
+        assertThat(bound).hasSize(2)
+        assertThat(unbound).containsExactly(bound[0])
+        assertThat(field(fixture.manager, "boundConnection")).isSameInstanceAs(bound[1])
+        assertThat(field(fixture.manager, "screenShareServiceBound")).isEqualTo(true)
+        verify(exactly = 1) { capturer.startCapture(any(), any(), any()) }
+        assertThat(fixture.status.value).isEqualTo(DeviceStatus.Enabled)
+    }
+
+    @Test
     fun `a superseded start unbinds when a newer share has not bound yet`() {
         val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
         val fixture = fixture(capturer)
