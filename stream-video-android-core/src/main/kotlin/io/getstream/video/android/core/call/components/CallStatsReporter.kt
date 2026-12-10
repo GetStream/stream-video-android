@@ -19,6 +19,8 @@ package io.getstream.video.android.core.call.components
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.CallStatsReport
+import io.getstream.video.android.core.call.stats.model.RtcStatsReport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -37,6 +39,10 @@ internal class CallStatsReporter(
     private val sessionManager: CallSessionManager,
     private val state: CallState,
 ) {
+    internal companion object {
+        const val DEFAULT_REPORTING_INTERVAL_MS: Long = 10_000L
+    }
+
     private val logger by taggedLogger("Call:StatsReporter:$type:$id")
 
     /** Contains stats events for observation. */
@@ -47,14 +53,20 @@ internal class CallStatsReporter(
 
     private var callStatsReportingJob: Job? = null
 
-    fun start(reportingIntervalMs: Long = 10_000) {
+    fun start(reportingIntervalMs: Long = DEFAULT_REPORTING_INTERVAL_MS) {
+        val intervalMs = reportingIntervalMs.takeIf { it > 0 } ?: DEFAULT_REPORTING_INTERVAL_MS
         callStatsReportingJob?.cancel()
+        state.stats.publisher.resetAudioBitrateBaseline()
+        state.stats.subscriber.resetAudioBitrateBaseline()
         callStatsReportingJob = scope.launch {
-            // Wait a bit before we start capturing stats
-            delay(reportingIntervalMs)
+            // Refresh local observers immediately so a rejoin or migration does not keep
+            // exposing the previous session's frozen report while waiting for the first
+            // interval tick. Connection-time stats are already reported on SFU connect, so
+            // periodic SFU reporting starts after one interval.
+            collectStats()
 
             while (isActive) {
-                delay(reportingIntervalMs)
+                delay(intervalMs)
                 // Still collected on every tick: it refreshes [statsReport],
                 // [statLatencyHistory] and [state.stats] for local observers.
                 collectStats()
@@ -65,17 +77,30 @@ internal class CallStatsReporter(
 
     fun stop() {
         callStatsReportingJob?.cancel()
+        callStatsReportingJob = null
     }
 
     suspend fun collectStats(): CallStatsReport {
         val currentSession = sessionManager.session.value
-        val publisherStats = runCatching { currentSession?.getPublisherStats() }.getOrNull()
-        val subscriberStats = runCatching { currentSession?.getSubscriberStats() }.getOrNull()
-        runCatching {
+        val publisherStats = fetchStats { currentSession?.getPublisherStats() }
+        val subscriberStats = fetchStats { currentSession?.getSubscriberStats() }
+        if (sessionManager.session.value !== currentSession) {
+            return CallStatsReport(
+                publisher = publisherStats,
+                subscriber = subscriberStats,
+                local = state.stats._local.value,
+                stateStats = state.stats,
+            )
+        }
+        try {
             state.stats.updateFromRTCStats(publisherStats, isPublisher = true)
             state.stats.updateFromRTCStats(subscriberStats, isPublisher = false)
             state.stats.updateLocalStats()
-        }.onFailure { logger.w { "[collectStats] Failed to update stats: ${it.message}" } }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            logger.w { "[collectStats] Failed to update stats: ${e.message}" }
+        }
         val local = state.stats._local.value
 
         val report = CallStatsReport(
@@ -93,4 +118,14 @@ internal class CallStatsReporter(
 
         return report
     }
+
+    private suspend fun fetchStats(block: suspend () -> RtcStatsReport?): RtcStatsReport? =
+        try {
+            block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            logger.w { "[collectStats] Failed to fetch stats: ${e.message}" }
+            null
+        }
 }

@@ -37,6 +37,7 @@ import io.getstream.video.android.core.utils.defaultConstraints
 import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.stringify
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.webrtc.AudioTrack
@@ -54,7 +55,6 @@ import org.webrtc.RtpTransceiver.RtpTransceiverInit
 import org.webrtc.SessionDescription
 import stream.video.sfu.models.TrackType
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 import org.webrtc.IceCandidate as RtcIceCandidate
 
 /**
@@ -575,25 +575,30 @@ open class StreamPeerConnection(
      * @return The [RtcStatsReport] for the active connection.
      */
     public suspend fun getStats(): RtcStatsReport? {
-        return suspendCoroutine { cont ->
+        return suspendCancellableCoroutine { cont ->
             connection.getStats { origin ->
-                if (DEBUG_STATS) {
-                    logger.v {
-                        "[getStats] #sfu; #$typeTag; " +
-                            "stats.keys: ${origin?.statsMap?.keys}"
-                    }
-                    origin?.statsMap?.values?.forEach {
+                if (cont.isActive) {
+                    if (DEBUG_STATS) {
                         logger.v {
                             "[getStats] #sfu; #$typeTag; " +
-                                "report.type: ${it.type}, report.members: $it"
+                                "stats.keys: ${origin?.statsMap?.keys}"
+                        }
+                        origin?.statsMap?.values?.forEach {
+                            logger.v {
+                                "[getStats] #sfu; #$typeTag; " +
+                                    "report.type: ${it.type}, report.members: $it"
+                            }
                         }
                     }
-                }
-                try {
-                    cont.resume(origin?.let { RtcStatsReport(it, it.toRtcStats()) })
-                } catch (e: Throwable) {
-                    logger.e(e) { "[getStats] #sfu; #$typeTag; failed: $e" }
-                    cont.resume(null)
+                    val report = try {
+                        origin?.let { RtcStatsReport(it, it.toRtcStats()) }
+                    } catch (e: Throwable) {
+                        logger.e(e) { "[getStats] #sfu; #$typeTag; failed: $e" }
+                        null
+                    }
+                    if (cont.isActive) {
+                        cont.resume(report)
+                    }
                 }
             }
         }
