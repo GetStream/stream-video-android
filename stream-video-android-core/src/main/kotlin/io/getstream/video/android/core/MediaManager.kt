@@ -344,13 +344,17 @@ class ScreenShareManager internal constructor(
     @Volatile
     private var shareAttempt = 0
 
-    /** The attempt that owns the in-flight bind. The service connection is shared. */
+    /** The attempt that owns the in-flight bind. */
     @Volatile
     private var boundShareAttempt = 0
 
     /** Written from the start coroutine and read from [disable] on the caller thread. */
     @Volatile
     private var screenShareServiceBound = false
+
+    /** The connection published for [boundShareAttempt]. Each attempt binds its own. */
+    @Volatile
+    private var boundConnection: ServiceConnection? = null
     private var shareRequestedByUser = true
 
     // ByteBuffer for reading screen audio on demand
@@ -360,10 +364,12 @@ class ScreenShareManager internal constructor(
      * Binding only means the service process is up. Capture starts from
      * [StreamScreenShareService.LocalBinder.setForegroundListener], which fires after
      * [android.app.Service.startForeground] has returned with the media-projection type.
+     *
+     * Each attempt gets its own connection, so unbinding a superseded start cannot
+     * drop a newer attempt that has already bound.
      */
-    private val connection: ServiceConnection = object : ServiceConnection {
+    private fun connectionFor(attempt: Int): ServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
-            val attempt = boundShareAttempt
             val localBinder = service as StreamScreenShareService.LocalBinder
             localBinder.setForegroundListener { started ->
                 if (attempt != shareAttempt) {
@@ -503,9 +509,11 @@ class ScreenShareManager internal constructor(
     }
 
     private fun stopScreenShareService() {
-        if (screenShareServiceBound) {
+        val connection = boundConnection
+        if (screenShareServiceBound && connection != null) {
             runCatching { mediaManager.context.unbindService(connection) }
             screenShareServiceBound = false
+            boundConnection = null
         }
         mediaManager.context.stopService(
             Intent(mediaManager.context, StreamScreenShareService::class.java),
@@ -641,19 +649,22 @@ class ScreenShareManager internal constructor(
                 }
                 return@launch
             }
+            val connection = connectionFor(attempt)
             val bound = mediaManager.context.bindService(
                 intent,
                 connection,
                 Context.BIND_AUTO_CREATE,
             )
-            // This connection is shared. A superseded start must not unbind a binding
-            // a newer attempt has already published. If this attempt bound and nobody
-            // has published one yet, unbind it so the binding does not outlive the share.
-            // Publish the flag while this attempt still owns the bind, so disable()
+            // Unbind only this attempt's connection. A newer attempt has its own, so
+            // this cannot drop a binding that attempt has already created. Publish
+            // the connection while this attempt still owns the bind, so disable()
             // cannot observe it as unbound and skip unbindService.
             if (boundShareAttempt == attempt) {
+                if (bound) {
+                    boundConnection = connection
+                }
                 screenShareServiceBound = bound
-            } else if (bound && !screenShareServiceBound) {
+            } else if (bound) {
                 runCatching { mediaManager.context.unbindService(connection) }
             }
             if (attempt != shareAttempt) {

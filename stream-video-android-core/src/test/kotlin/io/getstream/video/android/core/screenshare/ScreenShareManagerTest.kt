@@ -21,6 +21,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.media.AudioRecord
+import android.os.IBinder
 import com.google.common.truth.Truth.assertThat
 import io.getstream.video.android.core.DeviceStatus
 import io.getstream.video.android.core.MediaManagerImpl
@@ -114,36 +115,45 @@ class ScreenShareManagerTest {
     }
 
     @Test
-    fun `a superseded start does not unbind a newer share and a later share still publishes`() {
+    fun `a superseded start unbinds only its own connection and a later share still publishes`() {
         val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
         val fixture = fixture(capturer)
-        var binds = 0
+        val bound = mutableListOf<ServiceConnection>()
+        val unbound = mutableListOf<ServiceConnection>()
+        val newer = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, service: IBinder) = Unit
+            override fun onServiceDisconnected(name: ComponentName) = Unit
+        }
+        every { fixture.context.unbindService(any()) } answers {
+            unbound.add(firstArg<ServiceConnection>())
+        }
         every { fixture.context.bindService(any(), any(), any<Int>()) } answers {
-            binds++
-            if (binds == 1) {
+            val connection = secondArg<ServiceConnection>()
+            bound += connection
+            if (bound.size == 1) {
+                // A newer attempt has already bound its own connection and published it.
                 setField(fixture.manager, "shareAttempt", 2)
                 setField(fixture.manager, "boundShareAttempt", 2)
+                setField(fixture.manager, "boundConnection", newer)
                 setField(fixture.manager, "screenShareServiceBound", true)
                 true
             } else {
-                secondArg<ServiceConnection>().onServiceConnected(
-                    ComponentName("app", "svc"),
-                    fixture.binder,
-                )
+                connection.onServiceConnected(ComponentName("app", "svc"), fixture.binder)
                 true
             }
         }
 
         fixture.manager.enable(Intent())
 
-        verify(exactly = 1) { fixture.context.stopService(any()) }
-        verify(exactly = 0) { fixture.context.unbindService(any()) }
+        assertThat(unbound).containsExactly(bound[0])
+        assertThat(unbound).doesNotContain(newer)
         verify(exactly = 0) { capturer.startCapture(any(), any(), any()) }
 
         fixture.manager.enable(Intent())
 
         verify(exactly = 1) { fixture.track.setEnabled(true) }
         assertThat(fixture.status.value).isEqualTo(DeviceStatus.Enabled)
+        assertThat(unbound).doesNotContain(bound.last())
     }
 
     @Test
@@ -181,14 +191,14 @@ class ScreenShareManagerTest {
     fun `a service disconnect leaves the binding registered for the next stop`() {
         val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
         val fixture = fixture(capturer)
-        setField(fixture.manager, "screenShareServiceBound", true)
-        val connection = field(fixture.manager, "connection") as ServiceConnection
+        fixture.manager.enable(Intent())
+        val connection = field(fixture.manager, "boundConnection") as ServiceConnection
 
         connection.onServiceDisconnected(ComponentName("app", "svc"))
 
         assertThat(field(fixture.manager, "screenShareServiceBound")).isEqualTo(true)
         fixture.manager.disable()
-        verify(exactly = 1) { fixture.context.unbindService(any()) }
+        verify(exactly = 1) { fixture.context.unbindService(connection) }
     }
 
     @Test
