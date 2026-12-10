@@ -21,7 +21,6 @@ import io.getstream.android.video.api.generated.models.CallRejectedEvent
 import io.getstream.android.video.api.generated.models.CallRingEvent
 import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.video.android.core.Call
-import io.getstream.video.android.core.EventSubscription
 import io.getstream.video.android.core.RingingState
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.pages.CallDetailsPage
@@ -41,6 +40,13 @@ import io.getstream.video.android.robots.waitUntil
 import io.getstream.video.android.uiautomator.seconds
 import io.getstream.video.android.uiautomator.waitToAppear
 import io.qameta.allure.kotlin.Allure.step
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,22 +78,27 @@ class RingingScenariosTests : StreamTestCase() {
     private lateinit var deviceUserId: String
     private val callOwners = mutableMapOf<String, RingingPeer>()
     private val events = CopyOnWriteArrayList<VideoEvent>()
-    private var eventSubscription: EventSubscription? = null
+    private val eventScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var eventCollection: Job? = null
     private val devicePeer: RingingPeer by lazy { RingingPeer.forUser(deviceUserId) }
 
     @Before
     fun setUpRinging() {
         deviceUserId = userRobot.waitForLoggedInUser()
-        eventSubscription = StreamVideo.instance().subscribeFor(
-            CallRingEvent::class.java,
-            CallRejectedEvent::class.java,
-            CallEndedEvent::class.java,
-        ) { events.add(it) }
+        // Undispatched, so the collector is subscribed before the test sends its first ring.
+        eventCollection = eventScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            StreamVideo.instance().events.collect { event ->
+                if (event is CallRingEvent || event is CallRejectedEvent || event is CallEndedEvent) {
+                    events.add(event)
+                }
+            }
+        }
     }
 
     @After
     fun tearDownRinging() {
-        eventSubscription?.dispose()
+        eventCollection?.cancel()
+        eventScope.cancel()
         userRobot.leaveAllCallsQuietly()
         callOwners.forEach { (callId, owner) -> owner.endCallQuietly(callId) }
     }
