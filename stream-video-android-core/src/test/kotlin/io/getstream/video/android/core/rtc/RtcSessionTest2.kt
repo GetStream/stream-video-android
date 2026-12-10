@@ -64,6 +64,7 @@ import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import junit.framework.TestCase.assertEquals
+import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertNotNull
 import junit.framework.TestCase.assertNull
 import junit.framework.TestCase.assertTrue
@@ -688,6 +689,60 @@ class RtcSessionTest2 {
         }
 
     @Test
+    fun `isAwaitingSfuJoin clears once the SFU accepts the join and survives a temporary disconnect`() =
+        runTest(testDispatcher) {
+            val sfuSocketStateFlow = MutableStateFlow<SfuSocketState>(
+                SfuSocketState.Disconnected.Stopped,
+            )
+            val rtcSession = joinTrackingSession(sfuSocketStateFlow) {
+                sfuSocketStateFlow.value = SfuSocketState.Connected(mockk(relaxed = true))
+            }
+            assertTrue(rtcSession.isAwaitingSfuJoin)
+
+            assertEquals(SfuConnectionResult.Success, rtcSession.connectInternal())
+            assertFalse(rtcSession.isAwaitingSfuJoin)
+
+            sfuSocketStateFlow.value = SfuSocketState.Disconnected.DisconnectedTemporarily(
+                Error.NetworkError(message = "socket dropped", serverErrorCode = 0, statusCode = -1),
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+            )
+            testScope.testScheduler.advanceUntilIdle()
+
+            assertFalse(rtcSession.isAwaitingSfuJoin)
+
+            rtcSession.cleanup()
+
+            assertTrue(rtcSession.isAwaitingSfuJoin)
+        }
+
+    @Test
+    fun `isAwaitingSfuJoin stays true when the join response times out`() =
+        runTest(testDispatcher) {
+            val sfuSocketStateFlow = MutableStateFlow<SfuSocketState>(
+                SfuSocketState.Disconnected.Stopped,
+            )
+            val rtcSession = joinTrackingSession(sfuSocketStateFlow) {
+                sfuSocketStateFlow.value = SfuSocketState.Disconnected.DisconnectedTemporarily(
+                    Error.NetworkError(
+                        message = VideoErrorCode.SFU_JOIN_RESPONSE_TIMEOUT.description,
+                        serverErrorCode = VideoErrorCode.SFU_JOIN_RESPONSE_TIMEOUT.code,
+                        statusCode = -1,
+                    ),
+                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                )
+            }
+
+            val result = rtcSession.connectInternal()
+            testScope.testScheduler.advanceUntilIdle()
+
+            assertTrue(
+                "Expected SfuConnectionResult.Failure but got $result",
+                result is SfuConnectionResult.Failure,
+            )
+            assertTrue(rtcSession.isAwaitingSfuJoin)
+        }
+
+    @Test
     fun `handleSubscriberOffer sets remoteDescription, creates answer, sets localDescription`() =
         runTest(
             UnconfinedTestDispatcher(),
@@ -1280,6 +1335,43 @@ class RtcSessionTest2 {
                 StopNoiseCancellationRequest(session_id = "session-id"),
             )
         }
+    }
+
+    /**
+     * Builds a session whose socket connection publishes [sfuSocketStateFlow] and runs
+     * [onConnect] when [RtcSession.connectInternal] connects.
+     */
+    private fun joinTrackingSession(
+        sfuSocketStateFlow: MutableStateFlow<SfuSocketState>,
+        onConnect: () -> Unit,
+    ): RtcSession {
+        val mockSocketConnection = mockk<SfuSocketConnection>(relaxed = true)
+        every { mockSocketConnection.state() } returns sfuSocketStateFlow
+        coEvery { mockSocketConnection.connect(any()) } coAnswers { onConnect() }
+        val sfuSocketModule = mockk<SfuConnectionModule>(relaxed = true)
+        every { sfuSocketModule.socketConnection } returns mockSocketConnection
+        val rtcSession = spyk(
+            RtcSession(
+                client = mockStreamVideo,
+                powerManager = mockPowerManager,
+                call = mockCall,
+                sessionManager = CallSessionManager(),
+                sessionId = "test-session-id",
+                apiKey = "test-api-key",
+                lifecycle = mockLifecycle,
+                sfuUrl = "https://test-sfu.stream.com",
+                sfuWsUrl = "wss://test-sfu.stream.com",
+                sfuToken = "fake-sfu-token",
+                sfuName = "test-sfu-edge",
+                clientImpl = mockVideoClient,
+                coroutineScope = testScope,
+                remoteIceServers = emptyList(),
+                sfuConnectionModuleProvider = { sfuSocketModule },
+                sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+            ),
+        )
+        coJustRun { rtcSession.sendCallStats(any(), any()) }
+        return rtcSession
     }
 
     private fun muteSyncEnabled(rtcSession: RtcSession): AtomicBoolean {

@@ -156,6 +156,10 @@ internal class CallReconnector(
      *   running, [MAX_FAST_RECONNECT_ATTEMPTS] FAST/UNSPECIFIED attempts failed, the elapsed
      *   time exceeds the reconnect deadline, or the peer connections are closed.
      *   Only FAST/UNSPECIFIED failures count towards the limit.
+     * - **FAST** → **REJOIN** before any FAST attempt while the active session is still waiting
+     *   for the SFU to accept its join
+     *   ([io.getstream.video.android.core.call.RtcSession.isAwaitingSfuJoin]): there is no SFU
+     *   session to resume yet.
      * - **MIGRATE** → **REJOIN** if the migration attempt fails.
      * - **DISCONNECT** → leaves the call (server-initiated).
      * - **UNSPECIFIED** → treated as FAST (HealthMonitor already attempted the WS).
@@ -332,6 +336,21 @@ internal class CallReconnector(
                                     WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
                                     WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED,
                                     -> {
+                                        WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
+                                    }
+
+                                    else -> currentStrategy
+                                }
+                            }
+
+                            if (sessionManager.session.value?.isAwaitingSfuJoin == true) {
+                                currentStrategy = when (currentStrategy) {
+                                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED,
+                                    -> {
+                                        logger.w {
+                                            "[reconnect] SFU has not accepted the join yet — using REJOIN instead of $currentStrategy"
+                                        }
                                         WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
                                     }
 
