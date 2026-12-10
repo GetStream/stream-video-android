@@ -22,6 +22,8 @@ import io.getstream.video.android.core.CallStatsReport
 import io.getstream.video.android.core.call.stats.model.RtcStatsReport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -56,16 +58,22 @@ internal class CallStatsReporter(
 
     private var callStatsReportingJob: Job? = null
 
+    @OptIn(DelicateCoroutinesApi::class)
     fun start(reportingIntervalMs: Long = DEFAULT_REPORTING_INTERVAL_MS) {
         val intervalMs = reportingIntervalMs.takeIf { it > 0 } ?: DEFAULT_REPORTING_INTERVAL_MS
         val previousJob = callStatsReportingJob
         previousJob?.cancel()
-        callStatsReportingJob = scope.launch {
+        // ATOMIC: a start() cancelled before its first dispatch still enters this body
+        // and joins [previousJob]. DEFAULT completes that cancelled job without joining,
+        // and the next start() then clears the baseline while the pass is still writing.
+        callStatsReportingJob = scope.launch(start = CoroutineStart.ATOMIC) {
             // updateFromRTCStats does not suspend, so cancel() does not stop a pass that
             // is already past the session check. Wait for that pass to finish before
             // clearing the bitrate baseline, or it writes the previous session's counters
             // on top of the reset and the next sample is wrong.
             awaitCancelledReportingJob(previousJob)
+            // A cancelled restart must not clear the baseline after the join.
+            // CancellationException extends Exception, so it has to surface here.
             ensureActive()
             state.stats.publisher.resetAudioBitrateBaseline()
             state.stats.subscriber.resetAudioBitrateBaseline()
@@ -88,8 +96,10 @@ internal class CallStatsReporter(
     /**
      * Waits until [previousJob] has left its in-flight stats pass.
      *
-     * The wait stays on [NonCancellable] so a newer [start] that joins this job cannot
-     * clear the baseline while that pass is still writing.
+     * The wait stays on [NonCancellable] so a cancelled restart still joins. A plain
+     * [Job.join] throws [CancellationException] immediately when this start is already
+     * cancelled, which skips the wait. [start] calls [ensureActive] after this returns
+     * so that cancellation surfaces before the baseline reset.
      */
     private suspend fun awaitCancelledReportingJob(previousJob: Job?) {
         if (previousJob == null) return

@@ -28,11 +28,14 @@ import io.mockk.coJustRun
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -48,6 +51,9 @@ import org.webrtc.RTCStatsReport
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.resume
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallStatsReporterTest {
@@ -335,77 +341,227 @@ class CallStatsReporterTest {
     @Test
     fun `restart joins an in-flight stats pass before resetting the bitrate baseline`() =
         runBlocking {
-            val dispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
-            val scope = CoroutineScope(SupervisorJob() + dispatcher)
-            val enteredInFlightUpdate = CountDownLatch(1)
-            val releaseInFlightUpdate = CountDownLatch(1)
+            val harness = InFlightStatsHarness()
             try {
-                val sessionManager = CallSessionManager()
-                var statsPasses = 0
-                val oldSubscriber = mockk<Subscriber>(relaxed = true)
-                every { oldSubscriber.trackIdToParticipant() } answers {
-                    statsPasses += 1
-                    if (statsPasses == 2) {
-                        enteredInFlightUpdate.countDown()
-                        check(releaseInFlightUpdate.await(5, TimeUnit.SECONDS)) {
-                            "in-flight stats pass was not released"
-                        }
-                    }
-                    emptyMap()
-                }
-                val oldSession = mockSession()
-                every { oldSession.subscriber } returns MutableStateFlow<Subscriber?>(oldSubscriber)
-                coEvery { oldSession.getPublisherStats() } returns null
-                coEvery { oldSession.getSubscriberStats() } returns
-                    inboundAudioReport(bytesReceived = 1_000L, timestampUs = 1_000_000L)
-                sessionManager.setActiveSession(oldSession)
-
-                val call = mockk<Call>(relaxed = true)
-                every { call.session } returns sessionManager.session
-                every { call.camera.resolution } returns MutableStateFlow(null)
-                every { call.camera.availableResolutions } returns MutableStateFlow(emptyList())
-                val state = mockk<CallState>(relaxed = true)
-                every { state.stats } returns CallStats(call, scope)
-                val reporter = CallStatsReporter(
-                    type = "default",
-                    id = "call-1",
-                    scope = scope,
-                    sessionManager = sessionManager,
-                    state = state,
-                )
-
-                reporter.start(reportingIntervalMs = 20L)
-                check(enteredInFlightUpdate.await(5, TimeUnit.SECONDS)) {
-                    "in-flight stats pass did not reach the bitrate update"
-                }
+                val (reporter, state) = harness.startBlockedOnPreviousSample()
                 assertThat(state.stats.subscriber.lastAudioBytes).isEqualTo(1_000L)
 
-                val newSession = mockSession()
-                coEvery { newSession.getPublisherStats() } returns null
-                coEvery { newSession.getSubscriberStats() } returns
-                    inboundAudioReport(bytesReceived = 2_000L, timestampUs = 5_000_000L)
-                sessionManager.setActiveSession(newSession)
+                // Run the new loop on this thread until its first suspend. That suspend is
+                // the previous-job join, so the baseline is still the in-flight sample when
+                // start() returns. Without the join, this call resets and collects 2_000
+                // before returning. A single stats thread cannot show that, because the
+                // new loop cannot run until the old pass releases it.
+                harness.dispatcher.runInline = true
+                harness.installNewSession()
                 reporter.start(reportingIntervalMs = 20L)
+                harness.dispatcher.runInline = false
 
-                // start() only schedules the new loop. The previous pass still holds the
-                // single stats thread inside updateFromRTCStats, so the baseline reset must
-                // not have run yet. Resetting here is the race: that pass would then seed
-                // the new baseline with the previous session's counters.
+                assertThat(harness.releaseInFlightUpdate.count).isEqualTo(1L)
                 assertThat(state.stats.subscriber.lastAudioBytes).isEqualTo(1_000L)
+                assertThat(harness.newSessionFetches.get()).isEqualTo(0)
+                assertThat(subscriberBytes(reporter)).isEqualTo(1_000L)
 
-                releaseInFlightUpdate.countDown()
-                val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                while (System.nanoTime() < deadlineNs && subscriberBytes(reporter) != 2_000L) {
-                    Thread.sleep(10)
-                }
+                harness.releaseInFlightUpdate.countDown()
+                harness.awaitSubscriberBytes(reporter, 2_000L)
 
                 assertThat(subscriberBytes(reporter)).isEqualTo(2_000L)
                 assertThat(state.stats.subscriber.lastAudioBytes).isEqualTo(2_000L)
                 assertThat(state.stats.subscriber.audioBitrateKbps.value).isEqualTo(0F)
             } finally {
-                releaseInFlightUpdate.countDown()
-                scope.cancel()
-                dispatcher.close()
+                harness.close()
             }
         }
+
+    @Test
+    fun `cancelled restart still joins the in-flight stats pass before the next start resets`() =
+        runBlocking {
+            val harness = InFlightStatsHarness()
+            try {
+                val (reporter, state) = harness.startBlockedOnPreviousSample()
+                assertThat(state.stats.subscriber.lastAudioBytes).isEqualTo(1_000L)
+
+                // Queue the restarted loops instead of running them. The second start()
+                // cancels the first before its body is dispatched. Both bodies then run
+                // while the previous pass is still inside updateFromRTCStats.
+                harness.dispatcher.hold = true
+                harness.installNewSession()
+                reporter.start(reportingIntervalMs = 20L)
+                reporter.start(reportingIntervalMs = 20L)
+                val started = harness.dispatcher.startHeldTasks()
+
+                assertThat(started).isAtLeast(2)
+                assertThat(harness.releaseInFlightUpdate.count).isEqualTo(1L)
+                // The cancelled restart joined the in-flight pass, and the following
+                // start is waiting on that join. Resetting here would let the pass
+                // seed the new baseline with the previous session's counters.
+                assertThat(state.stats.subscriber.lastAudioBytes).isEqualTo(1_000L)
+                assertThat(harness.newSessionFetches.get()).isEqualTo(0)
+                assertThat(subscriberBytes(reporter)).isEqualTo(1_000L)
+
+                harness.dispatcher.hold = false
+                harness.releaseInFlightUpdate.countDown()
+                harness.awaitSubscriberBytes(reporter, 2_000L)
+
+                assertThat(subscriberBytes(reporter)).isEqualTo(2_000L)
+                assertThat(state.stats.subscriber.lastAudioBytes).isEqualTo(2_000L)
+                assertThat(state.stats.subscriber.audioBitrateKbps.value).isEqualTo(0F)
+            } finally {
+                harness.close()
+            }
+        }
+
+    /**
+     * Holds one stats pass inside [io.getstream.video.android.core.CallStats.updateFromRTCStats]
+     * on a two-thread pool so a restarted loop can run at the same time.
+     */
+    private inner class InFlightStatsHarness : AutoCloseable {
+        val dispatcher = GatedReportingDispatcher()
+        val releaseInFlightUpdate = CountDownLatch(1)
+        val newSessionFetches = AtomicInteger(0)
+
+        private val enteredInFlightUpdate = CountDownLatch(1)
+        private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        private val sessionManager = CallSessionManager()
+
+        fun startBlockedOnPreviousSample(): Pair<CallStatsReporter, CallState> {
+            var statsPasses = 0
+            val oldSubscriber = mockk<Subscriber>(relaxed = true)
+            every { oldSubscriber.trackIdToParticipant() } answers {
+                statsPasses += 1
+                if (statsPasses == 2) {
+                    enteredInFlightUpdate.countDown()
+                    check(releaseInFlightUpdate.await(5, TimeUnit.SECONDS)) {
+                        "in-flight stats pass was not released"
+                    }
+                }
+                emptyMap()
+            }
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            every { oldSession.subscriber } returns MutableStateFlow<Subscriber?>(oldSubscriber)
+            coEvery { oldSession.getPublisherStats() } returns null
+            coEvery { oldSession.getSubscriberStats() } returns inboundAudioReport(
+                bytesReceived = 1_000L,
+                timestampUs = 1_000_000L,
+            )
+            sessionManager.setActiveSession(oldSession)
+
+            val call = mockk<Call>(relaxed = true)
+            every { call.session } returns sessionManager.session
+            every { call.camera.resolution } returns MutableStateFlow(null)
+            every { call.camera.availableResolutions } returns MutableStateFlow(emptyList())
+            val state = mockk<CallState>(relaxed = true)
+            every { state.stats } returns CallStats(call, scope)
+            val reporter = CallStatsReporter(
+                type = "default",
+                id = "call-1",
+                scope = scope,
+                sessionManager = sessionManager,
+                state = state,
+            )
+            reporter.start(reportingIntervalMs = 20L)
+            check(enteredInFlightUpdate.await(5, TimeUnit.SECONDS)) {
+                "in-flight stats pass did not reach the bitrate update"
+            }
+            return reporter to state
+        }
+
+        fun installNewSession() {
+            val newSession = mockk<RtcSession>(relaxed = true)
+            every { newSession.subscriber } returns MutableStateFlow(null)
+            coEvery { newSession.getPublisherStats() } returns null
+            coEvery { newSession.getSubscriberStats() } answers {
+                newSessionFetches.incrementAndGet()
+                inboundAudioReport(bytesReceived = 2_000L, timestampUs = 5_000_000L)
+            }
+            sessionManager.setActiveSession(newSession)
+        }
+
+        fun awaitSubscriberBytes(reporter: CallStatsReporter, bytes: Long) {
+            val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (System.nanoTime() < deadlineNs && subscriberBytes(reporter) != bytes) {
+                Thread.sleep(10)
+            }
+        }
+
+        override fun close() {
+            releaseInFlightUpdate.countDown()
+            dispatcher.hold = false
+            dispatcher.runInline = false
+            scope.cancel()
+            dispatcher.close()
+        }
+    }
+}
+
+/**
+ * Two-thread dispatcher that can run a stats restart on the caller, or hold it until
+ * the test has cancelled that restart.
+ */
+@OptIn(InternalCoroutinesApi::class)
+private class GatedReportingDispatcher :
+    CoroutineDispatcher(),
+    Delay,
+    AutoCloseable {
+    @Volatile var runInline: Boolean = false
+
+    @Volatile var hold: Boolean = false
+
+    private val executor = Executors.newScheduledThreadPool(2) { runnable ->
+        Thread(runnable, "stats-reporter-test").apply { isDaemon = true }
+    }
+    private val lock = Any()
+    private val pending = ArrayDeque<Runnable>()
+
+    override fun isDispatchNeeded(context: CoroutineContext): Boolean = !runInline
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        if (runInline) {
+            block.run()
+            return
+        }
+        synchronized(lock) {
+            if (hold) {
+                pending.addLast(block)
+                return
+            }
+        }
+        executor.execute(block)
+    }
+
+    override fun scheduleResumeAfterDelay(
+        timeMillis: Long,
+        continuation: CancellableContinuation<Unit>,
+    ) {
+        val future = executor.schedule({
+            continuation.resume(Unit)
+        }, timeMillis, TimeUnit.MILLISECONDS)
+        continuation.invokeOnCancellation { future.cancel(false) }
+    }
+
+    fun startHeldTasks(): Int {
+        val done = CountDownLatch(1)
+        val started = AtomicInteger(0)
+        executor.execute {
+            try {
+                while (true) {
+                    val block = synchronized(lock) {
+                        if (pending.isEmpty()) null else pending.removeFirst()
+                    } ?: break
+                    started.incrementAndGet()
+                    block.run()
+                }
+            } finally {
+                done.countDown()
+            }
+        }
+        check(done.await(5, TimeUnit.SECONDS)) {
+            "held stats coroutines did not reach a suspend point"
+        }
+        return started.get()
+    }
+
+    override fun close() {
+        executor.shutdownNow()
+        executor.awaitTermination(5, TimeUnit.SECONDS)
+    }
 }
