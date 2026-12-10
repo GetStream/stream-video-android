@@ -67,5 +67,46 @@ public data class JoinCallRequest (
     public val migratingFromList: List<String>? = null,
 
     @Json(name = "data")
-    public val data: io.getstream.android.video.api.generated.models.CallRequest? = null
+    public val data: io.getstream.android.video.api.generated.models.CallRequest? = null,
+
+    @Json(name = "prefer")
+    public val prefer: Prefer? = null,
+
+    @Json(name = "playback_capabilities")
+    public val playbackCapabilities: List<String>? = emptyList(),
+
+    @Json(name = "unified_session_id")
+    public val unifiedSessionId: String? = null
 )
+{
+    
+    /**
+    * Prefer Enum
+    */
+    public sealed class Prefer(public val value: String) {
+            override fun toString(): String = value
+
+            public companion object {
+                public fun fromString(s: String): Prefer = when (s) {
+                    "hls" -> Hls
+                    else -> Unknown(s)
+                }
+            }
+            public object Hls : Prefer("hls")
+            public data class Unknown(val unknownValue: String) : Prefer(unknownValue)
+        
+
+        public class PreferAdapter : JsonAdapter<Prefer>() {
+            @FromJson
+            override fun fromJson(reader: JsonReader): Prefer? {
+                val s = reader.nextString() ?: return null
+                return Prefer.fromString(s)
+            }
+
+            @ToJson
+            override fun toJson(writer: JsonWriter, value: Prefer?) {
+                writer.value(value?.value)
+            }
+        }
+    }    
+}

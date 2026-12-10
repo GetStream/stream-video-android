@@ -276,6 +276,7 @@ class E2EEMediaAttachmentTest {
             sfuConnectionModule = mockSfuConnectionModule,
             e2eeManager = manager,
             userIdForSession = userIdForSession,
+            incomingAudioPreference = io.getstream.video.android.core.call.components.IncomingAudioPreference(),
         ),
         recordPrivateCalls = true,
     ) {

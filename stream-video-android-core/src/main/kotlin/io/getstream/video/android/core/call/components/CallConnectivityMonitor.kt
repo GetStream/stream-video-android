@@ -24,8 +24,10 @@ import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.internal.network.NetworkStateProvider
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import stream.video.sfu.models.WebsocketReconnectStrategy
 
@@ -53,65 +55,119 @@ internal class CallConnectivityMonitor(
 
     private val network by lazy { clientImpl.coordinatorConnectionModule.networkStateProvider }
 
+    // Guards [leaveTimeoutAfterDisconnect], [lastDisconnect], and [isUnsubscribed] across
+    // NetworkStateProvider callbacks (dispatched on separate coroutines) and lifecycle teardown.
+    private val lock = Any()
     private var leaveTimeoutAfterDisconnect: Job? = null
     private var lastDisconnect = 0L
+    private var isUnsubscribed = false
 
     private val listener = object : NetworkStateProvider.NetworkStateListener {
         override suspend fun onConnected() {
-            leaveTimeoutAfterDisconnect?.cancel()
-
-            val elapsedTimeMils = System.currentTimeMillis() - lastDisconnect
             val deadlineMillis = reconnectDeadlineMillis()
-            logger.d {
-                "[NetworkStateListener#onConnected] #network; no args, elapsedTimeMils:$elapsedTimeMils, lastDisconnect:$lastDisconnect, reconnectDeadlineMils:$deadlineMillis"
-            }
-            val strategy = if (lastDisconnect > 0 && elapsedTimeMils < deadlineMillis) {
-                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST
-            } else {
-                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
+            val strategy = synchronized(lock) {
+                cancelLeaveTimeoutLocked()
+                if (isUnsubscribed) {
+                    logger.d {
+                        "[NetworkStateListener#onConnected] #network; Monitor unsubscribed — ignoring"
+                    }
+                    return
+                }
+
+                val elapsedTimeMils = System.currentTimeMillis() - lastDisconnect
+                logger.d {
+                    "[NetworkStateListener#onConnected] #network; no args, elapsedTimeMils:$elapsedTimeMils, lastDisconnect:$lastDisconnect, reconnectDeadlineMils:$deadlineMillis"
+                }
+                if (lastDisconnect > 0 && elapsedTimeMils < deadlineMillis) {
+                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST
+                } else {
+                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN
+                }
             }
             reconnector.reconnect(strategy, "NetworkStateListener#onConnected")
         }
 
         override suspend fun onDisconnected() {
-            logger.d {
-                "[NetworkStateListener#onDisconnected] #network; old lastDisconnect:$lastDisconnect, clientImpl.leaveAfterDisconnectSeconds:${clientImpl.leaveAfterDisconnectSeconds}"
-            }
-            lastDisconnect = System.currentTimeMillis()
-            logger.d {
-                "[NetworkStateListener#onDisconnected] #network; new lastDisconnect:$lastDisconnect"
-            }
-            leaveTimeoutAfterDisconnect = scope.launch {
-                delay(clientImpl.leaveAfterDisconnectSeconds * 1000)
-                val conn = state.connection.value
-                if (conn is RealtimeConnection.Connected) {
+            val timeoutSeconds = clientImpl.leaveAfterDisconnectSeconds
+            val now = System.currentTimeMillis()
+            val timeoutJob = synchronized(lock) {
+                if (isUnsubscribed) {
                     logger.d {
-                        "[NetworkStateListener#onDisconnected] #network; Already reconnected ($conn) — not leaving"
+                        "[NetworkStateListener#onDisconnected] #network; Monitor unsubscribed — ignoring"
                     }
-                    return@launch
+                    return
                 }
-                val message = "Leaving after being disconnected for ${clientImpl.leaveAfterDisconnectSeconds}"
+
                 logger.d {
-                    "[NetworkStateListener#onDisconnected] #network; Leaving after being disconnected for ${clientImpl.leaveAfterDisconnectSeconds} (connection=$conn)"
+                    "[NetworkStateListener#onDisconnected] #network; old lastDisconnect:$lastDisconnect, clientImpl.leaveAfterDisconnectSeconds:$timeoutSeconds"
                 }
-                lifecycle.leave(
-                    CallLeaveReason.Backend(
-                        cause = BackendCause.LEAVE_TIMEOUT_AFTER_DISCONNECT,
-                        message = message,
-                    ),
-                )
+                lastDisconnect = now
+                logger.d {
+                    "[NetworkStateListener#onDisconnected] #network; new lastDisconnect:$lastDisconnect"
+                }
+                cancelLeaveTimeoutLocked()
+                scope.launch(start = CoroutineStart.LAZY) {
+                    delay(timeoutSeconds * 1000)
+                    val shouldLeave = synchronized(lock) {
+                        val currentJob = coroutineContext[Job]
+                        if (!isActive || isUnsubscribed || leaveTimeoutAfterDisconnect !== currentJob) {
+                            false
+                        } else {
+                            leaveTimeoutAfterDisconnect = null
+                            true
+                        }
+                    }
+                    if (!shouldLeave) return@launch
+
+                    val conn = state.connection.value
+                    if (conn is RealtimeConnection.Connected) {
+                        logger.d {
+                            "[NetworkStateListener#onDisconnected] #network; Already reconnected ($conn) — not leaving"
+                        }
+                        return@launch
+                    }
+                    val message = "Leaving after being disconnected for $timeoutSeconds"
+                    logger.d {
+                        "[NetworkStateListener#onDisconnected] #network; Leaving after being disconnected for $timeoutSeconds (connection=$conn)"
+                    }
+                    lifecycle.leave(
+                        CallLeaveReason.Backend(
+                            cause = BackendCause.LEAVE_TIMEOUT_AFTER_DISCONNECT,
+                            message = message,
+                        ),
+                    )
+                }.also { leaveTimeoutAfterDisconnect = it }
             }
-            logger.d { "[NetworkStateListener#onDisconnected] #network; at $lastDisconnect" }
+            timeoutJob.start()
+            logger.d { "[NetworkStateListener#onDisconnected] #network; at $now" }
         }
     }
 
-    fun subscribe() = network.subscribe(listener)
+    fun subscribe() {
+        synchronized(lock) {
+            isUnsubscribed = false
+        }
+        network.subscribe(listener)
+    }
 
-    fun unsubscribe() = network.unsubscribe(listener)
+    fun unsubscribe() {
+        synchronized(lock) {
+            isUnsubscribed = true
+            cancelLeaveTimeoutLocked()
+        }
+        network.unsubscribe(listener)
+    }
 
     fun isConnected(): Boolean = network.isConnected()
 
     fun cancelLeaveTimeout() {
+        synchronized(lock) {
+            cancelLeaveTimeoutLocked()
+        }
+    }
+
+    private fun cancelLeaveTimeoutLocked() {
         leaveTimeoutAfterDisconnect?.cancel()
+        leaveTimeoutAfterDisconnect = null
     }
 }

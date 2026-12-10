@@ -184,6 +184,17 @@ public interface ProductvideoApi {
     ): io.getstream.android.video.api.generated.models.SendCallEventResponse
     
     /**
+     * Report HLS playback stats
+     * Reports HLS player lifecycle and playback stats for a viewer that join call sent to HLS playback
+     */
+    @POST("/video/call/{type}/{id}/hls_stats")
+    public suspend fun reportHLSStats(
+        @Path("type") type: String,
+        @Path("id") id: String,
+        @Body reportHLSStatsRequest: io.getstream.android.video.api.generated.models.ReportHLSStatsRequest
+    ): io.getstream.android.video.api.generated.models.ReportHLSStatsResponse
+
+    /**
      * Collect user feedback
      * 
      */

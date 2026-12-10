@@ -5135,6 +5135,70 @@ public final class io/getstream/android/video/api/generated/models/GroupedStatsR
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/getstream/android/video/api/generated/models/HLSPlaybackStats {
+	public fun <init> (JIJJLjava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;)V
+	public synthetic fun <init> (JIJJLjava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component10 ()Ljava/lang/Integer;
+	public final fun component2 ()I
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()Ljava/lang/Integer;
+	public final fun component6 ()Ljava/lang/Integer;
+	public final fun component7 ()Ljava/lang/Integer;
+	public final fun component8 ()Ljava/lang/Integer;
+	public final fun component9 ()Ljava/lang/Integer;
+	public final fun copy (JIJJLjava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;)Lio/getstream/android/video/api/generated/models/HLSPlaybackStats;
+	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/HLSPlaybackStats;JIJJLjava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/HLSPlaybackStats;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBitrateKbps ()Ljava/lang/Integer;
+	public final fun getBufferLengthMs ()Ljava/lang/Integer;
+	public final fun getDroppedFrames ()Ljava/lang/Integer;
+	public final fun getHeight ()Ljava/lang/Integer;
+	public final fun getLiveLatencyMs ()Ljava/lang/Integer;
+	public final fun getMaxStallDurationMs ()J
+	public final fun getStallCount ()I
+	public final fun getStallDurationMs ()J
+	public final fun getWatchDurationMs ()J
+	public final fun getWidth ()Ljava/lang/Integer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/HLSPlaybackStatsJsonAdapter : com/squareup/moshi/JsonAdapter {
+	public fun <init> (Lcom/squareup/moshi/Moshi;)V
+	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/video/api/generated/models/HLSPlaybackStats;
+	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
+	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/video/api/generated/models/HLSPlaybackStats;)V
+	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/HLSPlayerEvent {
+	public fun <init> (Ljava/lang/String;JLjava/util/Map;)V
+	public synthetic fun <init> (Ljava/lang/String;JLjava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/util/Map;
+	public final fun copy (Ljava/lang/String;JLjava/util/Map;)Lio/getstream/android/video/api/generated/models/HLSPlayerEvent;
+	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/HLSPlayerEvent;Ljava/lang/String;JLjava/util/Map;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/HLSPlayerEvent;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getData ()Ljava/util/Map;
+	public final fun getTimestamp ()J
+	public final fun getType ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/HLSPlayerEventJsonAdapter : com/squareup/moshi/JsonAdapter {
+	public fun <init> (Lcom/squareup/moshi/Moshi;)V
+	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/video/api/generated/models/HLSPlayerEvent;
+	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
+	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/video/api/generated/models/HLSPlayerEvent;)V
+	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/getstream/android/video/api/generated/models/HLSSettingsRequest {
 	public fun <init> ()V
 	public fun <init> (Ljava/util/List;Ljava/lang/Boolean;Ljava/lang/Boolean;)V
@@ -5889,11 +5953,14 @@ public final class io/getstream/android/video/api/generated/models/IngressVideoL
 }
 
 public final class io/getstream/android/video/api/generated/models/JoinCallRequest {
-	public fun <init> (Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallRequest;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallRequest;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallRequest;Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallRequest;Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component10 ()Ljava/util/List;
 	public final fun component11 ()Lio/getstream/android/video/api/generated/models/CallRequest;
+	public final fun component12 ()Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer;
+	public final fun component13 ()Ljava/util/List;
+	public final fun component14 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/Boolean;
 	public final fun component3 ()Ljava/lang/Boolean;
 	public final fun component4 ()Ljava/lang/Boolean;
@@ -5902,8 +5969,8 @@ public final class io/getstream/android/video/api/generated/models/JoinCallReque
 	public final fun component7 ()Ljava/lang/Boolean;
 	public final fun component8 ()Ljava/lang/Boolean;
 	public final fun component9 ()Ljava/lang/Boolean;
-	public final fun copy (Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallRequest;)Lio/getstream/android/video/api/generated/models/JoinCallRequest;
-	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/JoinCallRequest;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallRequest;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/JoinCallRequest;
+	public final fun copy (Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallRequest;Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer;Ljava/util/List;Ljava/lang/String;)Lio/getstream/android/video/api/generated/models/JoinCallRequest;
+	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/JoinCallRequest;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallRequest;Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/JoinCallRequest;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCreate ()Ljava/lang/Boolean;
 	public final fun getData ()Lio/getstream/android/video/api/generated/models/CallRequest;
@@ -5914,8 +5981,45 @@ public final class io/getstream/android/video/api/generated/models/JoinCallReque
 	public final fun getMigratingFrom ()Ljava/lang/String;
 	public final fun getMigratingFromList ()Ljava/util/List;
 	public final fun getNotify ()Ljava/lang/Boolean;
+	public final fun getPlaybackCapabilities ()Ljava/util/List;
+	public final fun getPrefer ()Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer;
 	public final fun getRing ()Ljava/lang/Boolean;
+	public final fun getUnifiedSessionId ()Ljava/lang/String;
 	public final fun getVideo ()Ljava/lang/Boolean;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract class io/getstream/android/video/api/generated/models/JoinCallRequest$Prefer {
+	public static final field Companion Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getValue ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/JoinCallRequest$Prefer$Companion {
+	public final fun fromString (Ljava/lang/String;)Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer;
+}
+
+public final class io/getstream/android/video/api/generated/models/JoinCallRequest$Prefer$Hls : io/getstream/android/video/api/generated/models/JoinCallRequest$Prefer {
+	public static final field INSTANCE Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer$Hls;
+}
+
+public final class io/getstream/android/video/api/generated/models/JoinCallRequest$Prefer$PreferAdapter : com/squareup/moshi/JsonAdapter {
+	public fun <init> ()V
+	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer;
+	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
+	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer;)V
+	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
+}
+
+public final class io/getstream/android/video/api/generated/models/JoinCallRequest$Prefer$Unknown : io/getstream/android/video/api/generated/models/JoinCallRequest$Prefer {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer$Unknown;
+	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer$Unknown;Ljava/lang/String;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/JoinCallRequest$Prefer$Unknown;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getUnknownValue ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -5930,8 +6034,8 @@ public final class io/getstream/android/video/api/generated/models/JoinCallReque
 }
 
 public final class io/getstream/android/video/api/generated/models/JoinCallResponse {
-	public fun <init> (ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallResponse;Lio/getstream/android/video/api/generated/models/Credentials;Lio/getstream/android/video/api/generated/models/StatsOptions;Lio/getstream/android/video/api/generated/models/MemberResponse;)V
-	public synthetic fun <init> (ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallResponse;Lio/getstream/android/video/api/generated/models/Credentials;Lio/getstream/android/video/api/generated/models/StatsOptions;Lio/getstream/android/video/api/generated/models/MemberResponse;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallResponse;Lio/getstream/android/video/api/generated/models/Credentials;Lio/getstream/android/video/api/generated/models/StatsOptions;Lio/getstream/android/video/api/generated/models/MemberResponse;Lio/getstream/android/video/api/generated/models/PlaybackResponse;)V
+	public synthetic fun <init> (ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallResponse;Lio/getstream/android/video/api/generated/models/Credentials;Lio/getstream/android/video/api/generated/models/StatsOptions;Lio/getstream/android/video/api/generated/models/MemberResponse;Lio/getstream/android/video/api/generated/models/PlaybackResponse;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/util/List;
@@ -5940,8 +6044,9 @@ public final class io/getstream/android/video/api/generated/models/JoinCallRespo
 	public final fun component6 ()Lio/getstream/android/video/api/generated/models/Credentials;
 	public final fun component7 ()Lio/getstream/android/video/api/generated/models/StatsOptions;
 	public final fun component8 ()Lio/getstream/android/video/api/generated/models/MemberResponse;
-	public final fun copy (ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallResponse;Lio/getstream/android/video/api/generated/models/Credentials;Lio/getstream/android/video/api/generated/models/StatsOptions;Lio/getstream/android/video/api/generated/models/MemberResponse;)Lio/getstream/android/video/api/generated/models/JoinCallResponse;
-	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/JoinCallResponse;ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallResponse;Lio/getstream/android/video/api/generated/models/Credentials;Lio/getstream/android/video/api/generated/models/StatsOptions;Lio/getstream/android/video/api/generated/models/MemberResponse;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/JoinCallResponse;
+	public final fun component9 ()Lio/getstream/android/video/api/generated/models/PlaybackResponse;
+	public final fun copy (ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallResponse;Lio/getstream/android/video/api/generated/models/Credentials;Lio/getstream/android/video/api/generated/models/StatsOptions;Lio/getstream/android/video/api/generated/models/MemberResponse;Lio/getstream/android/video/api/generated/models/PlaybackResponse;)Lio/getstream/android/video/api/generated/models/JoinCallResponse;
+	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/JoinCallResponse;ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Lio/getstream/android/video/api/generated/models/CallResponse;Lio/getstream/android/video/api/generated/models/Credentials;Lio/getstream/android/video/api/generated/models/StatsOptions;Lio/getstream/android/video/api/generated/models/MemberResponse;Lio/getstream/android/video/api/generated/models/PlaybackResponse;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/JoinCallResponse;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCall ()Lio/getstream/android/video/api/generated/models/CallResponse;
 	public final fun getCreated ()Z
@@ -5950,6 +6055,7 @@ public final class io/getstream/android/video/api/generated/models/JoinCallRespo
 	public final fun getMembers ()Ljava/util/List;
 	public final fun getMembership ()Lio/getstream/android/video/api/generated/models/MemberResponse;
 	public final fun getOwnCapabilities ()Ljava/util/List;
+	public final fun getPlayback ()Lio/getstream/android/video/api/generated/models/PlaybackResponse;
 	public final fun getStatsOptions ()Lio/getstream/android/video/api/generated/models/StatsOptions;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -7404,6 +7510,105 @@ public final class io/getstream/android/video/api/generated/models/PinResponseJs
 	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/video/api/generated/models/PinResponse;
 	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
 	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/video/api/generated/models/PinResponse;)V
+	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/PlaybackResponse {
+	public fun <init> (Ljava/lang/String;Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason;Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason;Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason;
+	public final fun component3 ()Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason;Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type;Ljava/lang/String;)Lio/getstream/android/video/api/generated/models/PlaybackResponse;
+	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/PlaybackResponse;Ljava/lang/String;Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason;Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type;Ljava/lang/String;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/PlaybackResponse;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPlaylistUrl ()Ljava/lang/String;
+	public final fun getReason ()Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason;
+	public final fun getStatsToken ()Ljava/lang/String;
+	public final fun getType ()Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract class io/getstream/android/video/api/generated/models/PlaybackResponse$Reason {
+	public static final field Companion Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getValue ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/PlaybackResponse$Reason$Companion {
+	public final fun fromString (Ljava/lang/String;)Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason;
+}
+
+public final class io/getstream/android/video/api/generated/models/PlaybackResponse$Reason$Hint : io/getstream/android/video/api/generated/models/PlaybackResponse$Reason {
+	public static final field INSTANCE Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason$Hint;
+}
+
+public final class io/getstream/android/video/api/generated/models/PlaybackResponse$Reason$Percentage : io/getstream/android/video/api/generated/models/PlaybackResponse$Reason {
+	public static final field INSTANCE Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason$Percentage;
+}
+
+public final class io/getstream/android/video/api/generated/models/PlaybackResponse$Reason$ReasonAdapter : com/squareup/moshi/JsonAdapter {
+	public fun <init> ()V
+	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason;
+	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
+	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason;)V
+	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
+}
+
+public final class io/getstream/android/video/api/generated/models/PlaybackResponse$Reason$Unknown : io/getstream/android/video/api/generated/models/PlaybackResponse$Reason {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason$Unknown;
+	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason$Unknown;Ljava/lang/String;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/PlaybackResponse$Reason$Unknown;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getUnknownValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract class io/getstream/android/video/api/generated/models/PlaybackResponse$Type {
+	public static final field Companion Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getValue ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/PlaybackResponse$Type$Companion {
+	public final fun fromString (Ljava/lang/String;)Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type;
+}
+
+public final class io/getstream/android/video/api/generated/models/PlaybackResponse$Type$Hls : io/getstream/android/video/api/generated/models/PlaybackResponse$Type {
+	public static final field INSTANCE Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type$Hls;
+}
+
+public final class io/getstream/android/video/api/generated/models/PlaybackResponse$Type$TypeAdapter : com/squareup/moshi/JsonAdapter {
+	public fun <init> ()V
+	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type;
+	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
+	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type;)V
+	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
+}
+
+public final class io/getstream/android/video/api/generated/models/PlaybackResponse$Type$Unknown : io/getstream/android/video/api/generated/models/PlaybackResponse$Type {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type$Unknown;
+	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type$Unknown;Ljava/lang/String;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/PlaybackResponse$Type$Unknown;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getUnknownValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/PlaybackResponseJsonAdapter : com/squareup/moshi/JsonAdapter {
+	public fun <init> (Lcom/squareup/moshi/Moshi;)V
+	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/video/api/generated/models/PlaybackResponse;
+	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
+	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/video/api/generated/models/PlaybackResponse;)V
 	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
 	public fun toString ()Ljava/lang/String;
 }
@@ -8920,6 +9125,73 @@ public final class io/getstream/android/video/api/generated/models/ReportClientE
 	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/video/api/generated/models/ReportClientEventResponse;
 	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
 	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/video/api/generated/models/ReportClientEventResponse;)V
+	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/ReportHLSStatsRequest {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/getstream/android/video/api/generated/models/HLSPlaybackStats;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/getstream/android/video/api/generated/models/HLSPlaybackStats;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/lang/String;
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component12 ()Ljava/lang/String;
+	public final fun component13 ()Lio/getstream/android/video/api/generated/models/HLSPlaybackStats;
+	public final fun component14 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()J
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/getstream/android/video/api/generated/models/HLSPlaybackStats;Ljava/util/List;)Lio/getstream/android/video/api/generated/models/ReportHLSStatsRequest;
+	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/ReportHLSStatsRequest;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/getstream/android/video/api/generated/models/HLSPlaybackStats;Ljava/util/List;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/ReportHLSStatsRequest;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallSessionId ()Ljava/lang/String;
+	public final fun getEndReason ()Ljava/lang/String;
+	public final fun getErrorCode ()Ljava/lang/String;
+	public final fun getEvents ()Ljava/util/List;
+	public final fun getOs ()Ljava/lang/String;
+	public final fun getOsVersion ()Ljava/lang/String;
+	public final fun getSdk ()Ljava/lang/String;
+	public final fun getSdkVersion ()Ljava/lang/String;
+	public final fun getStats ()Lio/getstream/android/video/api/generated/models/HLSPlaybackStats;
+	public final fun getStatsToken ()Ljava/lang/String;
+	public final fun getTimestamp ()J
+	public final fun getType ()Ljava/lang/String;
+	public final fun getUnifiedSessionId ()Ljava/lang/String;
+	public final fun getUserSessionId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/ReportHLSStatsRequestJsonAdapter : com/squareup/moshi/JsonAdapter {
+	public fun <init> (Lcom/squareup/moshi/Moshi;)V
+	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/video/api/generated/models/ReportHLSStatsRequest;
+	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
+	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/video/api/generated/models/ReportHLSStatsRequest;)V
+	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/ReportHLSStatsResponse {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lio/getstream/android/video/api/generated/models/ReportHLSStatsResponse;
+	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/ReportHLSStatsResponse;Ljava/lang/String;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/ReportHLSStatsResponse;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDuration ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/android/video/api/generated/models/ReportHLSStatsResponseJsonAdapter : com/squareup/moshi/JsonAdapter {
+	public fun <init> (Lcom/squareup/moshi/Moshi;)V
+	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/video/api/generated/models/ReportHLSStatsResponse;
+	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
+	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/video/api/generated/models/ReportHLSStatsResponse;)V
 	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
 	public fun toString ()Ljava/lang/String;
 }
@@ -10651,13 +10923,18 @@ public final class io/getstream/android/video/api/generated/models/StartTranscri
 }
 
 public final class io/getstream/android/video/api/generated/models/StatsOptions {
-	public fun <init> (ZI)V
+	public fun <init> (ZILjava/lang/Boolean;Ljava/lang/Integer;)V
+	public synthetic fun <init> (ZILjava/lang/Boolean;Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
 	public final fun component2 ()I
-	public final fun copy (ZI)Lio/getstream/android/video/api/generated/models/StatsOptions;
-	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/StatsOptions;ZIILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/StatsOptions;
+	public final fun component3 ()Ljava/lang/Boolean;
+	public final fun component4 ()Ljava/lang/Integer;
+	public final fun copy (ZILjava/lang/Boolean;Ljava/lang/Integer;)Lio/getstream/android/video/api/generated/models/StatsOptions;
+	public static synthetic fun copy$default (Lio/getstream/android/video/api/generated/models/StatsOptions;ZILjava/lang/Boolean;Ljava/lang/Integer;ILjava/lang/Object;)Lio/getstream/android/video/api/generated/models/StatsOptions;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnableHlsStats ()Ljava/lang/Boolean;
 	public final fun getEnableRtcStats ()Z
+	public final fun getReportingHlsIntervalMs ()Ljava/lang/Integer;
 	public final fun getReportingIntervalMs ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -12922,6 +13199,7 @@ public abstract interface class io/getstream/android/video/internal/generated/ap
 	public abstract fun rejectCall (Ljava/lang/String;Ljava/lang/String;Lio/getstream/android/video/api/generated/models/RejectCallRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun rejectCall (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun reportClientCallEvent (Lio/getstream/android/video/api/generated/models/ReportClientEventRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun reportHLSStats (Ljava/lang/String;Ljava/lang/String;Lio/getstream/android/video/api/generated/models/ReportHLSStatsRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun requestPermission (Ljava/lang/String;Ljava/lang/String;Lio/getstream/android/video/api/generated/models/RequestPermissionRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun resolveSipAuth (Lio/getstream/android/video/api/generated/models/ResolveSipAuthRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun resolveSipInbound (Lio/getstream/android/video/api/generated/models/ResolveSipInboundRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -13042,6 +13320,7 @@ public final class io/getstream/video/android/core/Call {
 	public final fun getCamera ()Lio/getstream/video/android/core/CameraManager;
 	public final fun getCid ()Ljava/lang/String;
 	public final fun getEvents ()Lkotlinx/coroutines/flow/MutableSharedFlow;
+	public final fun getHlsPlaybackPaused ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getId ()Ljava/lang/String;
 	public final fun getLocalMicrophoneAudioLevel ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getMicrophone ()Lio/getstream/video/android/core/MicrophoneManager;
@@ -13066,8 +13345,8 @@ public final class io/getstream/video/android/core/Call {
 	public final fun isPinnedParticipant (Ljava/lang/String;)Z
 	public final fun isServerPin (Ljava/lang/String;)Z
 	public final fun isVideoEnabled ()Z
-	public final fun join (ZLio/getstream/video/android/core/CreateCallOptions;ZZLjava/lang/Boolean;Lio/getstream/video/android/core/CallJoinInterceptor;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun join$default (Lio/getstream/video/android/core/Call;ZLio/getstream/video/android/core/CreateCallOptions;ZZLjava/lang/Boolean;Lio/getstream/video/android/core/CallJoinInterceptor;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun join (ZLio/getstream/video/android/core/CreateCallOptions;ZZLjava/lang/Boolean;Lio/getstream/video/android/core/CallJoinInterceptor;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun join$default (Lio/getstream/video/android/core/Call;ZLio/getstream/video/android/core/CreateCallOptions;ZZLjava/lang/Boolean;Lio/getstream/video/android/core/CallJoinInterceptor;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun joinAndRing (Ljava/util/List;Lio/getstream/video/android/core/CreateCallOptions;ZLio/getstream/video/android/core/CallJoinInterceptor;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun joinAndRing$default (Lio/getstream/video/android/core/Call;Ljava/util/List;Lio/getstream/video/android/core/CreateCallOptions;ZLio/getstream/video/android/core/CallJoinInterceptor;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun kickUser (Ljava/lang/String;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -13104,6 +13383,7 @@ public final class io/getstream/video/android/core/Call {
 	public final fun setAudioFilter (Lio/getstream/video/android/core/call/audio/InputAudioFilter;)V
 	public final fun setAudioProcessingEnabled (Z)V
 	public final fun setE2EEManager-IoAF18A (Lio/getstream/video/android/core/e2ee/E2EEManager;)Ljava/lang/Object;
+	public final fun setHlsPlaybackPaused (Z)Z
 	public final fun setIncomingAudioEnabled (ZLjava/util/List;)V
 	public static synthetic fun setIncomingAudioEnabled$default (Lio/getstream/video/android/core/Call;ZLjava/util/List;ILjava/lang/Object;)V
 	public final fun setIncomingVideoEnabled (Ljava/lang/Boolean;Ljava/util/List;)V
@@ -13180,6 +13460,8 @@ public final class io/getstream/video/android/core/CallState {
 	public final fun getEndedAt ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getEndedByUser ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getErrors ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun getHlsPlaybackError ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun getHlsPlaybackState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getIndividualRecording ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getIngress ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getLive ()Lkotlinx/coroutines/flow/StateFlow;
@@ -13199,6 +13481,7 @@ public final class io/getstream/video/android/core/CallState {
 	public final fun getParticipants ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getPermissionRequests ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getPinnedParticipants ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun getPlaybackType ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getRawRecording ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getReactions ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getRecording ()Lkotlinx/coroutines/flow/StateFlow;
@@ -13881,7 +14164,8 @@ public final class io/getstream/video/android/core/StreamVideoBuilder {
 	public fun <init> (Landroid/content/Context;Ljava/lang/String;Lio/getstream/video/android/model/User;Ljava/lang/String;Lio/getstream/android/core/api/authentication/StreamTokenProvider;Lio/getstream/video/android/core/logging/LoggingLevel;Lio/getstream/video/android/core/notifications/NotificationConfig;Lkotlin/jvm/functions/Function1;JZLjava/lang/String;Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfigRegistry;Ljava/lang/String;Lio/getstream/video/android/core/sounds/RingingConfig;Lio/getstream/video/android/core/sounds/MutedRingingConfig;Lio/getstream/video/android/core/sounds/RingingCallVibrationConfig;ZLio/getstream/video/android/core/permission/android/StreamPermissionCheck;Ljava/lang/String;Lio/getstream/webrtc/ManagedAudioProcessingFactory;JZZZLio/getstream/video/android/core/notifications/internal/telecom/TelecomConfig;Z)V
 	public fun <init> (Landroid/content/Context;Ljava/lang/String;Lio/getstream/video/android/model/User;Ljava/lang/String;Lio/getstream/android/core/api/authentication/StreamTokenProvider;Lio/getstream/video/android/core/logging/LoggingLevel;Lio/getstream/video/android/core/notifications/NotificationConfig;Lkotlin/jvm/functions/Function1;JZLjava/lang/String;Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfigRegistry;Ljava/lang/String;Lio/getstream/video/android/core/sounds/RingingConfig;Lio/getstream/video/android/core/sounds/MutedRingingConfig;Lio/getstream/video/android/core/sounds/RingingCallVibrationConfig;ZLio/getstream/video/android/core/permission/android/StreamPermissionCheck;Ljava/lang/String;Lio/getstream/webrtc/ManagedAudioProcessingFactory;JZZZLio/getstream/video/android/core/notifications/internal/telecom/TelecomConfig;ZZ)V
 	public fun <init> (Landroid/content/Context;Ljava/lang/String;Lio/getstream/video/android/model/User;Ljava/lang/String;Lio/getstream/android/core/api/authentication/StreamTokenProvider;Lio/getstream/video/android/core/logging/LoggingLevel;Lio/getstream/video/android/core/notifications/NotificationConfig;Lkotlin/jvm/functions/Function1;JZLjava/lang/String;Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfigRegistry;Ljava/lang/String;Lio/getstream/video/android/core/sounds/RingingConfig;Lio/getstream/video/android/core/sounds/MutedRingingConfig;Lio/getstream/video/android/core/sounds/RingingCallVibrationConfig;ZLio/getstream/video/android/core/permission/android/StreamPermissionCheck;Ljava/lang/String;Lio/getstream/webrtc/ManagedAudioProcessingFactory;JZZZLio/getstream/video/android/core/notifications/internal/telecom/TelecomConfig;ZZLio/getstream/video/android/core/ringing/RingStatePollingConfig;)V
-	public synthetic fun <init> (Landroid/content/Context;Ljava/lang/String;Lio/getstream/video/android/model/User;Ljava/lang/String;Lio/getstream/android/core/api/authentication/StreamTokenProvider;Lio/getstream/video/android/core/logging/LoggingLevel;Lio/getstream/video/android/core/notifications/NotificationConfig;Lkotlin/jvm/functions/Function1;JZLjava/lang/String;Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfigRegistry;Ljava/lang/String;Lio/getstream/video/android/core/sounds/RingingConfig;Lio/getstream/video/android/core/sounds/MutedRingingConfig;Lio/getstream/video/android/core/sounds/RingingCallVibrationConfig;ZLio/getstream/video/android/core/permission/android/StreamPermissionCheck;Ljava/lang/String;Lio/getstream/webrtc/ManagedAudioProcessingFactory;JZZZLio/getstream/video/android/core/notifications/internal/telecom/TelecomConfig;ZZLio/getstream/video/android/core/ringing/RingStatePollingConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Landroid/content/Context;Ljava/lang/String;Lio/getstream/video/android/model/User;Ljava/lang/String;Lio/getstream/android/core/api/authentication/StreamTokenProvider;Lio/getstream/video/android/core/logging/LoggingLevel;Lio/getstream/video/android/core/notifications/NotificationConfig;Lkotlin/jvm/functions/Function1;JZLjava/lang/String;Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfigRegistry;Ljava/lang/String;Lio/getstream/video/android/core/sounds/RingingConfig;Lio/getstream/video/android/core/sounds/MutedRingingConfig;Lio/getstream/video/android/core/sounds/RingingCallVibrationConfig;ZLio/getstream/video/android/core/permission/android/StreamPermissionCheck;Ljava/lang/String;Lio/getstream/webrtc/ManagedAudioProcessingFactory;JZZZLio/getstream/video/android/core/notifications/internal/telecom/TelecomConfig;ZZLio/getstream/video/android/core/ringing/RingStatePollingConfig;Lio/getstream/video/android/core/call/hls/HlsPlayerFactory;)V
+	public synthetic fun <init> (Landroid/content/Context;Ljava/lang/String;Lio/getstream/video/android/model/User;Ljava/lang/String;Lio/getstream/android/core/api/authentication/StreamTokenProvider;Lio/getstream/video/android/core/logging/LoggingLevel;Lio/getstream/video/android/core/notifications/NotificationConfig;Lkotlin/jvm/functions/Function1;JZLjava/lang/String;Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfigRegistry;Ljava/lang/String;Lio/getstream/video/android/core/sounds/RingingConfig;Lio/getstream/video/android/core/sounds/MutedRingingConfig;Lio/getstream/video/android/core/sounds/RingingCallVibrationConfig;ZLio/getstream/video/android/core/permission/android/StreamPermissionCheck;Ljava/lang/String;Lio/getstream/webrtc/ManagedAudioProcessingFactory;JZZZLio/getstream/video/android/core/notifications/internal/telecom/TelecomConfig;ZZLio/getstream/video/android/core/ringing/RingStatePollingConfig;Lio/getstream/video/android/core/call/hls/HlsPlayerFactory;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun build ()Lio/getstream/video/android/core/StreamVideo;
 }
 
@@ -14126,6 +14410,40 @@ public final class io/getstream/video/android/core/call/connection/StreamPeerCon
 	public final fun setAudioSampleCallback (Lkotlin/jvm/functions/Function1;)V
 	public final fun setPreferredAudioInputDevice (Landroid/media/AudioDeviceInfo;)Z
 	public final fun toggleAudioProcessing ()Z
+}
+
+public final class io/getstream/video/android/core/call/hls/HlsPlaybackError {
+	public fun <init> (Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getReason ()Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/video/android/core/call/hls/HlsPlaybackError$Reason : java/lang/Enum {
+	public static final field Decoder Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public static final field Network Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public static final field Other Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public static final field Source Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+	public static fun values ()[Lio/getstream/video/android/core/call/hls/HlsPlaybackError$Reason;
+}
+
+public final class io/getstream/video/android/core/call/hls/HlsPlaybackState : java/lang/Enum {
+	public static final field Buffering Lio/getstream/video/android/core/call/hls/HlsPlaybackState;
+	public static final field Ended Lio/getstream/video/android/core/call/hls/HlsPlaybackState;
+	public static final field Loading Lio/getstream/video/android/core/call/hls/HlsPlaybackState;
+	public static final field Paused Lio/getstream/video/android/core/call/hls/HlsPlaybackState;
+	public static final field Playing Lio/getstream/video/android/core/call/hls/HlsPlaybackState;
+	public static final field Seeking Lio/getstream/video/android/core/call/hls/HlsPlaybackState;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/getstream/video/android/core/call/hls/HlsPlaybackState;
+	public static fun values ()[Lio/getstream/video/android/core/call/hls/HlsPlaybackState;
+}
+
+public abstract class io/getstream/video/android/core/call/hls/HlsPlayerFactory {
 }
 
 public final class io/getstream/video/android/core/call/signal/socket/RTCEventMapper {
@@ -17315,6 +17633,24 @@ public final class io/getstream/video/android/core/model/NetworkQuality$UnSpecif
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class io/getstream/video/android/core/model/PlaybackType {
+}
+
+public final class io/getstream/video/android/core/model/PlaybackType$Hls : io/getstream/video/android/core/model/PlaybackType {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPlaylistUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/getstream/video/android/core/model/PlaybackType$WebRtc : io/getstream/video/android/core/model/PlaybackType {
+	public static final field INSTANCE Lio/getstream/video/android/core/model/PlaybackType$WebRtc;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/getstream/video/android/core/model/PreferredVideoPublishOptions {
 	public fun <init> ()V
 	public fun <init> (Lio/getstream/video/android/core/model/VideoCodec;Ljava/lang/Integer;Ljava/lang/Integer;)V
@@ -18068,6 +18404,7 @@ public final class io/getstream/video/android/core/notifications/internal/servic
 public final class io/getstream/video/android/core/notifications/internal/service/DefaultCallConfigurations {
 	public static final field INSTANCE Lio/getstream/video/android/core/notifications/internal/service/DefaultCallConfigurations;
 	public final fun getAudioCall ()Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfig;
+	public final fun getAudioRoom ()Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfig;
 	public final fun getDefault ()Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfig;
 	public final fun getLivestream ()Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfig;
 	public final fun getLivestreamAudioCall ()Lio/getstream/video/android/core/notifications/internal/service/CallServiceConfig;

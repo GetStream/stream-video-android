@@ -16,18 +16,31 @@
 
 package io.getstream.video.android.core.call.components
 
+import com.google.common.truth.Truth.assertThat
+import io.getstream.video.android.core.api.SignalServerService
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.connection.Subscriber
+import io.getstream.video.android.core.call.hls.HlsPlayer
+import io.getstream.video.android.core.internal.module.SfuConnectionModule
 import io.getstream.video.android.core.model.AudioTrack
 import io.getstream.video.android.core.model.MediaTrack
 import io.getstream.video.android.core.model.PreferredVideoResolution
+import io.getstream.video.android.core.trace.Tracer
+import io.getstream.webrtc.MediaStream
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Test
 import stream.video.sfu.models.TrackType
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
+import io.getstream.webrtc.AudioTrack as RtcAudioTrack
 
 /**
  * Unit tests for [CallRenderer], which binds tracks to renderers and forwards
@@ -37,7 +50,10 @@ class CallRendererTest {
 
     private val sessionManager = CallSessionManager()
 
-    private fun renderer() = CallRenderer(
+    private fun renderer(
+        hasLeaveStarted: () -> Boolean = { false },
+        withLeaveLock: (() -> Unit) -> Unit = { it() },
+    ) = CallRenderer(
         type = "default",
         id = "call-id",
         scope = mockk(relaxed = true),
@@ -45,6 +61,8 @@ class CallRendererTest {
         callAnalytics = mockk(relaxed = true),
         eglBase = { mockk(relaxed = true) },
         callSessionId = { "call-id" },
+        hasLeaveStarted = hasLeaveStarted,
+        withLeaveLock = withLeaveLock,
     )
 
     @Test
@@ -162,6 +180,256 @@ class CallRendererTest {
 
         verify { audioTrack.enableAudio(true) }
     }
+
+    @Test
+    fun `setIncomingAudioEnabled mutes the hls player when there is no sfu session`() {
+        val player = mockk<HlsPlayer>(relaxed = true)
+        sessionManager.hlsPlayer.value = player
+
+        renderer().setIncomingAudioEnabled(enabled = false)
+
+        verify { player.setAudioEnabled(false) }
+        assertThat(sessionManager.hlsAudioEnabled).isFalse()
+    }
+
+    @Test
+    fun `setIncomingAudioEnabled stores the setting before an hls player exists`() {
+        renderer().setIncomingAudioEnabled(enabled = false)
+
+        assertThat(sessionManager.hlsAudioEnabled).isFalse()
+    }
+
+    @Test
+    fun `setIncomingAudioEnabled for specific sessions leaves the hls player alone`() {
+        val player = mockk<HlsPlayer>(relaxed = true)
+        sessionManager.hlsPlayer.value = player
+
+        renderer().setIncomingAudioEnabled(enabled = false, sessionIds = listOf("s1"))
+
+        verify(exactly = 0) { player.setAudioEnabled(any()) }
+        assertThat(sessionManager.hlsAudioEnabled).isTrue()
+    }
+
+    @Test
+    fun `setHlsPlaybackPaused pauses and resumes the hls player`() {
+        val player = mockk<HlsPlayer>(relaxed = true)
+        sessionManager.hlsPlayer.value = player
+
+        renderer().setHlsPlaybackPaused(true)
+        assertThat(sessionManager.hlsPaused.value).isTrue()
+        renderer().setHlsPlaybackPaused(false)
+
+        verifyOrder {
+            player.setPaused(true)
+            player.setPaused(false)
+        }
+        assertThat(sessionManager.hlsPaused.value).isFalse()
+    }
+
+    @Test
+    fun `setHlsPlaybackPaused stores the setting before an hls player exists`() {
+        renderer().setHlsPlaybackPaused(true)
+
+        assertThat(sessionManager.hlsPaused.value).isTrue()
+    }
+
+    @Test
+    fun `setHlsPlaybackPaused after leave does not carry into the next join`() {
+        renderer().setHlsPlaybackPaused(true)
+        sessionManager.hlsPaused.value = false
+
+        assertThat(renderer(hasLeaveStarted = { true }).setHlsPlaybackPaused(true)).isFalse()
+
+        assertThat(sessionManager.hlsPaused.value).isFalse()
+    }
+
+    @Test
+    fun `a pause that overlaps the leave reset cannot land after it`() {
+        val entered = CountDownLatch(1)
+        val reset = CountDownLatch(1)
+        var left = false
+        val pausing = renderer(
+            hasLeaveStarted = { left },
+            withLeaveLock = { block ->
+                entered.countDown()
+                reset.await()
+                block()
+            },
+        )
+
+        val writer = thread { pausing.setHlsPlaybackPaused(true) }
+        entered.await()
+        left = true
+        sessionManager.hlsPaused.value = false
+        reset.countDown()
+        writer.join()
+
+        assertThat(sessionManager.hlsPaused.value).isFalse()
+    }
+
+    @Test
+    fun `setIncomingAudioEnabled toggles both audio and screen share audio tracks`() {
+        val micAudioTrack = mockk<AudioTrack>(relaxed = true)
+        val screenShareAudioTrack = mockk<AudioTrack>(relaxed = true)
+        val innerTracks = ConcurrentHashMap<TrackType, MediaTrack>().apply {
+            put(TrackType.TRACK_TYPE_AUDIO, micAudioTrack)
+            put(TrackType.TRACK_TYPE_SCREEN_SHARE_AUDIO, screenShareAudioTrack)
+        }
+        val tracks = ConcurrentHashMap<String, ConcurrentHashMap<TrackType, MediaTrack>>().apply {
+            put("s1", innerTracks)
+        }
+        val subscriber = mockk<Subscriber>(relaxed = true) {
+            every { this@mockk.tracks } returns tracks
+        }
+        sessionManager.setActiveSession(
+            mockk<RtcSession>(relaxed = true).also {
+                every { it.subscriber } returns MutableStateFlow(subscriber)
+            },
+        )
+
+        renderer().setIncomingAudioEnabled(enabled = false)
+
+        verify { micAudioTrack.enableAudio(false) }
+        verify { screenShareAudioTrack.enableAudio(false) }
+    }
+
+    @Test
+    fun `setIncomingAudioEnabled persists across newly attached tracks and unmutes all when re-enabled`() {
+        val subscriber = realSubscriber(mapOf("p1" to "s1", "p2" to "s2", "p3" to "s3"))
+        sessionManager.setActiveSession(sessionWithSubscriber(subscriber))
+
+        val s1Track = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a1" }
+        subscriber.onNewStream(audioStream("p1:1", s1Track))
+        verify(exactly = 1) { s1Track.setEnabled(true) }
+
+        renderer().setIncomingAudioEnabled(enabled = false)
+        verify(exactly = 1) { s1Track.setEnabled(false) }
+
+        val s2Track = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a2" }
+        subscriber.onNewStream(audioStream("p2:1", s2Track))
+        verify(exactly = 1) { s2Track.setEnabled(false) }
+        verify(exactly = 0) { s2Track.setEnabled(true) }
+
+        renderer().setIncomingAudioEnabled(enabled = true)
+        verifyOrder {
+            s1Track.setEnabled(true)
+            s1Track.setEnabled(false)
+            s1Track.setEnabled(true)
+        }
+        verifyOrder {
+            s2Track.setEnabled(false)
+            s2Track.setEnabled(true)
+        }
+
+        val s3Track = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a3" }
+        subscriber.onNewStream(audioStream("p3:1", s3Track))
+        verify(exactly = 1) { s3Track.setEnabled(true) }
+        verify(exactly = 0) { s3Track.setEnabled(false) }
+    }
+
+    @Test
+    fun `per-session mute applies to future tracks for that session while leaving other sessions enabled`() {
+        val subscriber = realSubscriber(mapOf("p1" to "s1", "p2" to "s2"))
+        sessionManager.setActiveSession(sessionWithSubscriber(subscriber))
+
+        renderer().setIncomingAudioEnabled(enabled = false, sessionIds = listOf("s1"))
+
+        val s1Track = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a1" }
+        val s2Track = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a2" }
+        subscriber.onNewStream(audioStream("p1:1", s1Track))
+        subscriber.onNewStream(audioStream("p2:1", s2Track))
+
+        verify(exactly = 1) { s1Track.setEnabled(false) }
+        verify(exactly = 0) { s1Track.setEnabled(true) }
+        verify(exactly = 1) { s2Track.setEnabled(true) }
+        verify(exactly = 0) { s2Track.setEnabled(false) }
+    }
+
+    @Test
+    fun `call-wide unmute overrides prior per-session mute for existing and future tracks`() {
+        val subscriber = realSubscriber(mapOf("p1" to "s1"))
+        sessionManager.setActiveSession(sessionWithSubscriber(subscriber))
+
+        renderer().setIncomingAudioEnabled(enabled = false, sessionIds = listOf("s1"))
+        val initialTrack = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a1" }
+        subscriber.onNewStream(audioStream("p1:1", initialTrack))
+        verify(exactly = 1) { initialTrack.setEnabled(false) }
+        verify(exactly = 0) { initialTrack.setEnabled(true) }
+
+        renderer().setIncomingAudioEnabled(enabled = true)
+        verify(exactly = 1) { initialTrack.setEnabled(true) }
+
+        val replacedTrack = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a2" }
+        subscriber.onNewStream(audioStream("p1:1", replacedTrack))
+        verify(exactly = 1) { replacedTrack.setEnabled(true) }
+        verify(exactly = 0) { replacedTrack.setEnabled(false) }
+    }
+
+    @Test
+    fun `incoming audio mute survives rejoin with a new subscriber sharing CallSessionManager`() {
+        val firstSubscriber = realSubscriber(mapOf("p1" to "s1"))
+        sessionManager.setActiveSession(sessionWithSubscriber(firstSubscriber))
+
+        renderer().setIncomingAudioEnabled(enabled = false)
+
+        // Simulate rejoin / SFU migration replacing the session and subscriber.
+        val rejoinedSubscriber = realSubscriber(mapOf("p1" to "s1"))
+        sessionManager.setActiveSession(sessionWithSubscriber(rejoinedSubscriber))
+
+        val newTrack = mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a-rejoined" }
+        rejoinedSubscriber.onAddTrack(null, arrayOf(audioStream("p1:1", newTrack)))
+        rejoinedSubscriber.onNewStream(audioStream("p1:1", newTrack))
+
+        verify(atLeast = 1) { newTrack.setEnabled(false) }
+        verify(exactly = 0) { newTrack.setEnabled(true) }
+    }
+
+    @Test
+    fun `setIncomingAudioEnabled mutes streams already queued in pendingStreams`() {
+        val subscriber = realSubscriber(lookupPrefixes = emptyMap())
+        sessionManager.setActiveSession(sessionWithSubscriber(subscriber))
+
+        val pendingTrack =
+            mockk<RtcAudioTrack>(relaxed = true) { every { id() } returns "a-pending" }
+        subscriber.onNewStream(audioStream("p1:1", pendingTrack))
+
+        renderer().setIncomingAudioEnabled(enabled = false)
+
+        verify(atLeast = 1) { pendingTrack.setEnabled(false) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun realSubscriber(lookupPrefixes: Map<String, String>): Subscriber =
+        Subscriber(
+            sessionId = "local-session",
+            sfuClient = mockk<SignalServerService>(relaxed = true),
+            coroutineScope = TestScope(UnconfinedTestDispatcher()),
+            tracer = Tracer("subscriber").also { it.setEnabled(false) },
+            rejoin = {},
+            fastReconnect = {},
+            onIceCandidateRequest = null,
+            sfuConnectionModule = mockk<SfuConnectionModule>(relaxed = true),
+            incomingAudioPreference = sessionManager.incomingAudioPreference,
+        ).also {
+            if (lookupPrefixes.isNotEmpty()) {
+                it.setTrackLookupPrefixes(lookupPrefixes)
+            }
+        }
+
+    private fun sessionWithSubscriber(subscriber: Subscriber): RtcSession =
+        mockk<RtcSession>(relaxed = true).also {
+            every { it.subscriber } returns MutableStateFlow(subscriber)
+        }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun audioStream(id: String, track: RtcAudioTrack): MediaStream =
+        object : MediaStream(1L) {
+            override fun getId(): String = id
+        }.also { stream ->
+            val audioTracksField = MediaStream::class.java.getDeclaredField("audioTracks")
+            audioTracksField.isAccessible = true
+            (audioTracksField.get(stream) as MutableList<RtcAudioTrack>).add(track)
+        }
 
     private fun sessionWithAudioTrack(audioTrack: AudioTrack): RtcSession {
         val innerTracks = ConcurrentHashMap<TrackType, MediaTrack>().apply {

@@ -19,6 +19,10 @@ package io.getstream.video.android.core.call.components
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.call.EmptyRtcSession
 import io.getstream.video.android.core.call.RtcSession
+import io.getstream.video.android.core.call.hls.HlsPlaybackObserver
+import io.getstream.video.android.core.call.hls.HlsPlayer
+import io.getstream.video.android.core.call.hls.HlsStatsReporter
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,6 +62,70 @@ internal class CallSessionManager() {
         }
         _session.value = rtcSession
     }
+
+    /**
+     * The [EmptyRtcSession] returned by `join()` when the backend served HLS playback. Held
+     * apart from [session] so a repeated `join()` returns it instead of joining again.
+     */
+    @Volatile
+    var playbackSession: RtcSession? = null
+
+    /** The call's HLS player. Set and cleared together with [playbackSession]. */
+    val hlsPlayer = MutableStateFlow<HlsPlayer?>(null)
+
+    /**
+     * Whether [hlsPlayer] plays audio, as last set by `Call.setIncomingAudioEnabled`. Applied to
+     * every player the call installs, so a mute also covers a player created later.
+     */
+    @Volatile
+    var hlsAudioEnabled: Boolean = true
+
+    /**
+     * Persisted incoming WebRTC audio preference (call-wide default and per-session overrides)
+     * as last set by `Call.setIncomingAudioEnabled`. Held here so it applies to newly attached
+     * remote audio tracks and survives subscriber recreation on rejoin or SFU migration.
+     */
+    val incomingAudioPreference: IncomingAudioPreference = IncomingAudioPreference()
+
+    /**
+     * Records the incoming audio preference for all participants ([sessionIds] == `null`) or for
+     * specific [sessionIds], keeping [hlsAudioEnabled] in sync on call-wide changes.
+     */
+    fun updateIncomingAudioPreference(enabled: Boolean, sessionIds: List<String>? = null) {
+        incomingAudioPreference.update(enabled, sessionIds)
+        if (sessionIds == null) {
+            hlsAudioEnabled = incomingAudioPreference.isDefaultEnabled()
+        }
+    }
+
+    /**
+     * Whether [hlsPlayer] is paused, as last set by `Call.setHlsPlaybackPaused`. Applied to every
+     * player the call installs, and cleared when the call leaves. A pause requested after leave
+     * has started is ignored, so it cannot carry into the next join.
+     */
+    val hlsPaused = MutableStateFlow(false)
+
+    /** Reports [hlsPlayer] playback to `hls_stats`, unless HLS stats are turned off. */
+    @Volatile
+    var hlsStatsReporter: HlsStatsReporter? = null
+
+    /** The SDK's listener on [hlsPlayer]. Set and cleared together with [playbackSession]. */
+    @Volatile
+    var hlsPlaybackObserver: HlsPlaybackObserver? = null
+
+    /**
+     * Leaves the call when it ends during HLS playback, see [CallJoinCoordinator]. Started and
+     * cancelled together with [playbackSession].
+     */
+    @Volatile
+    var playbackEndedJob: Job? = null
+
+    /**
+     * Leaves an HLS viewer without `join-backstage` when the livestream returns to backstage.
+     * Started and cancelled together with [playbackSession].
+     */
+    @Volatile
+    var liveEndedJob: Job? = null
 
     var sessionId = UUID.randomUUID().toString()
 

@@ -46,8 +46,27 @@ internal class AudioSwitchController(
     }
 
     override fun stop() {
-        logger.d { "[stop] AudioSwitch" }
-        streamAudioSwitch?.stop()
+        stop(releaseActiveAudioRouting = true)
+    }
+
+    /**
+     * Stops device tracking and cleans up this controller.
+     *
+     * [StreamAudioSwitch.start] already enters communication mode and takes audio focus, so a
+     * started switch always holds process-wide audio routing. When [releaseActiveAudioRouting] is
+     * `false` (a non-owning call tearing down while another call owns that routing),
+     * [StreamAudioSwitch.stop] is skipped so it cannot restore the audio mode or abandon the
+     * focus the active call relies on.
+     */
+    fun stop(releaseActiveAudioRouting: Boolean) {
+        if (releaseActiveAudioRouting) {
+            logger.d { "[stop] AudioSwitch" }
+            streamAudioSwitch?.stop()
+        } else if (streamAudioSwitch != null) {
+            logger.w {
+                "[stop] Skipping AudioSwitch.stop() for non-owning call to preserve active call audio routing"
+            }
+        }
         streamAudioSwitch = null
         synchronized(this) {
             isAudioSwitchInitScheduled = false

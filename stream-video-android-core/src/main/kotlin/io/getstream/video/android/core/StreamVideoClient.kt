@@ -58,6 +58,8 @@ import io.getstream.android.video.api.generated.models.QueryCallMembersResponse
 import io.getstream.android.video.api.generated.models.QueryCallsRequest
 import io.getstream.android.video.api.generated.models.RejectCallRequest
 import io.getstream.android.video.api.generated.models.RejectCallResponse
+import io.getstream.android.video.api.generated.models.ReportHLSStatsRequest
+import io.getstream.android.video.api.generated.models.ReportHLSStatsResponse
 import io.getstream.android.video.api.generated.models.RequestPermissionRequest
 import io.getstream.android.video.api.generated.models.RingCallRequest
 import io.getstream.android.video.api.generated.models.RingCallResponse
@@ -95,6 +97,7 @@ import io.getstream.result.Result.Success
 import io.getstream.video.android.core.analytics.AnalyticsModule
 import io.getstream.video.android.core.audio.AudioExecutionContext
 import io.getstream.video.android.core.call.CallBusyHandler
+import io.getstream.video.android.core.call.hls.HlsPlayerFactory
 import io.getstream.video.android.core.dispatchers.DispatcherProvider
 import io.getstream.video.android.core.errors.VideoErrorCode
 import io.getstream.video.android.core.filter.Filters
@@ -132,6 +135,7 @@ import io.getstream.video.android.core.user.StreamUserRepositoryImpl
 import io.getstream.video.android.core.user.WritableUserRepository
 import io.getstream.video.android.core.utils.LatencyResult
 import io.getstream.video.android.core.utils.getLatencyMeasurementsOKHttp
+import io.getstream.video.android.core.utils.peekErrorBody
 import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.safeSuspendingCall
 import io.getstream.video.android.core.utils.safeSuspendingCallWithResult
@@ -147,6 +151,7 @@ import io.getstream.webrtc.ManagedAudioProcessingFactory
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -175,8 +180,12 @@ import okhttp3.Response
 import retrofit2.HttpException
 import java.io.IOException
 import java.util.*
+import java.util.concurrent.TimeUnit
 
 internal const val WAIT_FOR_CONNECTION_ID_TIMEOUT = 5000L
+internal const val DEFAULT_CONNECTION_TIMEOUT_MS = 10_000L
+internal const val MISSING_LOCATION = "missing-location"
+internal const val LOCATION_HINT_TIMEOUT_MS = 2_000L
 internal const val defaultAudioUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION
 
 /**
@@ -211,7 +220,7 @@ internal class StreamVideoClient internal constructor(
     internal val appName: String? = null,
     internal val audioProcessing: ManagedAudioProcessingFactory? = null,
     internal val loggingLevel: LoggingLevel = LoggingLevel(),
-    internal val connectionTimeoutInMs: Long = 5_000,
+    internal val connectionTimeoutInMs: Long = DEFAULT_CONNECTION_TIMEOUT_MS,
     internal val leaveAfterDisconnectSeconds: Long = 30,
     internal val ringStatePolling: RingStatePollingConfig? = RingStatePollingConfig(),
     internal val appVersion: String? = null,
@@ -220,6 +229,7 @@ internal class StreamVideoClient internal constructor(
     internal val enableStereoForSubscriber: Boolean = true,
     internal val telecomConfig: TelecomConfig? = null,
     internal val rejectCallWhenBusy: Boolean = false,
+    internal val hlsPlayerFactory: HlsPlayerFactory? = null,
     internal val analytics: AnalyticsModule = AnalyticsModule.getDefault(
         coordinatorConnectionModule.api,
         scope,
@@ -409,6 +419,18 @@ internal class StreamVideoClient internal constructor(
         }
     }
 
+    /**
+     * Closes the idle connections of the coordinator HTTP client so the next request opens a
+     * new one. OkHttp keeps an HTTP/2 connection pooled after a request on it times out, so a
+     * retry would otherwise go out on the same dead connection. Connections with a request in
+     * flight, including the coordinator WebSocket, are left open.
+     */
+    internal suspend fun evictIdleCoordinatorConnections() {
+        withContext(Dispatchers.IO) {
+            coordinatorConnectionModule.http.connectionPool.evictAll()
+        }
+    }
+
     private fun HttpException.isAuthError(): Boolean {
         val failure = parseError(this)
         val parsedError = failure.value as Error.NetworkError
@@ -443,10 +465,8 @@ internal class StreamVideoClient internal constructor(
     }
 
     private fun parseError(e: HttpException): Failure {
-        val errorBytes = e.response()?.errorBody()?.bytes()
-        val error = errorBytes?.let {
+        val error = e.peekErrorBody()?.let { errorBody ->
             try {
-                val errorBody = String(it, Charsets.UTF_8)
                 val format = Json {
                     prettyPrint = true
                     ignoreUnknownKeys = true
@@ -889,6 +909,8 @@ internal class StreamVideoClient internal constructor(
         migratingFromList: List<String>? = null,
         hintHighScaleLivestreamPublisher: Boolean? = null,
         e2ee: Boolean? = null,
+        playbackCapabilities: List<String>? = null,
+        unifiedSessionId: String? = null,
     ): Result<JoinCallResponse> {
         val joinCallRequest = JoinCallRequest(
             create = create,
@@ -906,6 +928,8 @@ internal class StreamVideoClient internal constructor(
             migratingFrom = migratingFrom,
             migratingFromList = migratingFromList,
             hintHighScaleLivestreamPublisher = hintHighScaleLivestreamPublisher,
+            playbackCapabilities = playbackCapabilities,
+            unifiedSessionId = unifiedSessionId,
         )
 
         val result = apiCall {
@@ -917,6 +941,18 @@ internal class StreamVideoClient internal constructor(
             )
         }
         return result
+    }
+
+    suspend fun reportHlsStats(
+        type: String,
+        id: String,
+        request: ReportHLSStatsRequest,
+    ): Result<ReportHLSStatsResponse> = apiCall {
+        coordinatorConnectionModule.api.reportHLSStats(
+            type = type,
+            id = id,
+            reportHLSStatsRequest = request,
+        )
     }
 
     suspend fun updateMembers(
@@ -1273,6 +1309,9 @@ internal class StreamVideoClient internal constructor(
             val url = "https://hint.stream-io-video.com/"
             val request: Request = Request.Builder().url(url).method("HEAD", null).build()
             val call = coordinatorConnectionModule.http.newCall(request)
+            // Each try is bounded on its own: the join waits on this lookup, which would
+            // otherwise get the coordinator's full timeout on every one of its tries.
+            call.timeout().timeout(LOCATION_HINT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             val response = suspendCancellableCoroutine { continuation ->
                 call.enqueue(object : Callback {
                     override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
@@ -1293,7 +1332,7 @@ internal class StreamVideoClient internal constructor(
                 throw Error("Unexpected code $response")
             }
             val locationHeader = response.headers["X-Amz-Cf-Pop"]
-            locationHeader?.take(3) ?: "missing-location"
+            locationHeader?.take(3) ?: MISSING_LOCATION
         }
     }
 

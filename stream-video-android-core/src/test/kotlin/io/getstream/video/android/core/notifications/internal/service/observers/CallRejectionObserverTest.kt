@@ -16,11 +16,13 @@
 
 package io.getstream.video.android.core.notifications.internal.service.observers
 
+import io.getstream.android.video.api.generated.models.CallSessionResponse
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.RingingState
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.model.RejectReason
+import io.getstream.video.android.model.User
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -31,6 +33,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.time.Instant
 
 class CallRejectionObserverTest {
 
@@ -42,6 +45,12 @@ class CallRejectionObserverTest {
         val ringingState = MutableStateFlow<RingingState>(RingingState.Incoming())
         val callState = mockk<CallState> {
             every { this@mockk.ringingState } returns ringingState
+            every { this@mockk.endedAt } returns MutableStateFlow<Instant?>(null)
+            every { this@mockk.session } returns MutableStateFlow<CallSessionResponse?>(null)
+            every { this@mockk.acceptedBy } returns MutableStateFlow(emptySet<String>())
+            every { this@mockk.rejectedBy } returns MutableStateFlow(emptySet<String>())
+            every { this@mockk.createdBy } returns MutableStateFlow(User(id = "caller"))
+            every { this@mockk.acceptedOnThisDevice } returns false
         }
         val call = mockk<Call> {
             every { scope } returns callScope
@@ -50,6 +59,7 @@ class CallRejectionObserverTest {
         }
         val streamVideo = mockk<StreamVideoClient> {
             every { scope } returns clientScope
+            every { userId } returns "me"
         }
         CallRejectionObserver(call, streamVideo).observe()
         advanceUntilIdle()

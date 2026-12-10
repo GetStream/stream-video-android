@@ -279,9 +279,21 @@ internal open class CallService : Service() {
             serviceScope,
             streamVideo,
             call,
-        ) { error ->
-            stopServiceGracefully(error?.message)
-        }
+            onError = { error ->
+                if (serviceStateController.currentCallId?.cid == call.cid) {
+                    stopServiceGracefully(error?.message)
+                }
+            },
+            // Only a ring push can be stale; ongoing and outgoing calls must not be dismissed.
+            onRingAlreadyHandled = if (trigger == TRIGGER_INCOMING_CALL) {
+                { reason ->
+                    logger.w { "[initializeService] ring already handled: ${reason.value}" }
+                    removeIncomingCall(call)
+                }
+            } else {
+                null
+            },
+        )
 
         if (trigger == TRIGGER_INCOMING_CALL) {
             callServiceLifecycleManager.updateRingingCall(
@@ -314,8 +326,16 @@ internal open class CallService : Service() {
             return handleNullNotification(trigger, callId, call, notificationId)
         }
 
-        serviceStateController.setCurrentCallId(callId)
-        notificationManager.observeCallNotification(call)
+        // When another call is already active, an incoming call only posts a notification via
+        // justNotify and does not take ownership of the foreground service. Overwriting
+        // currentCallId here would cause dismissing that incoming call (for example when it has
+        // already ended) to stop the active call's foreground service.
+        val isIncomingWithActiveCall = trigger == TRIGGER_INCOMING_CALL &&
+            StreamVideo.instanceOrNull()?.state?.activeCall?.value != null
+        if (!isIncomingWithActiveCall) {
+            serviceStateController.setCurrentCallId(callId)
+            notificationManager.observeCallNotification(call)
+        }
 
         return when (trigger) {
             TRIGGER_INCOMING_CALL -> {
@@ -532,6 +552,13 @@ internal open class CallService : Service() {
         logger.d { "[removeIncomingCall] call_cid:${call.cid}" }
         if (serviceStateController.currentCallId?.cid == call.cid) {
             stopServiceGracefully()
+        } else {
+            // The service belongs to another call (e.g. an active call), so only cancel this
+            // incoming call's notification instead of tearing down the foreground service.
+            val notificationId =
+                call.state.notificationIdFlow.value
+                    ?: StreamCallId.fromCallCid(call.cid).getNotificationId(NotificationType.Incoming)
+            NotificationManagerCompat.from(this).cancel(notificationId)
         }
     }
 
@@ -544,11 +571,19 @@ internal open class CallService : Service() {
             streamVideo,
             serviceScope,
         )
-            .observe { stopServiceGracefully() }
+            .observe {
+                if (serviceStateController.currentCallId?.cid == call.cid) {
+                    stopServiceGracefully()
+                }
+            }
 
         CallServiceEventObserver(call, streamVideo, serviceScope)
             .observe(
-                onServiceStop = { stopServiceGracefully() },
+                onServiceStop = {
+                    if (serviceStateController.currentCallId?.cid == call.cid) {
+                        stopServiceGracefully()
+                    }
+                },
                 onRemoveIncoming = {
                     removeIncomingCall(call)
                 },

@@ -21,6 +21,7 @@ import io.getstream.android.video.api.generated.models.CallRequest
 import io.getstream.android.video.api.generated.models.ConnectionErrorEvent
 import io.getstream.android.video.api.generated.models.JoinCallRequest
 import io.getstream.android.video.api.generated.models.NoiseCancellationSettings
+import io.getstream.android.video.api.generated.models.UnsupportedVideoEvent
 import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.android.video.internal.generated.infrastructure.Serializer
 import io.getstream.video.android.core.socket.common.SocketErrorMessage
@@ -120,6 +121,18 @@ class GeneratedModelCodegenTest {
             moshi.adapter(ConnectionErrorEvent::class.java).toString()
                 .contains("GeneratedJsonAdapter(ConnectionErrorEvent)"),
         )
+    }
+
+    @Test
+    fun `unknown video event type parses as unsupported and does not throw`() {
+        val raw = """{"type":"call.something_new","extra":1}"""
+        val event = moshi.adapter(VideoEvent::class.java).fromJson(raw)
+        assertTrue(event is UnsupportedVideoEvent)
+        assertEquals("call.something_new", event!!.getEventType())
+
+        val parsed = MoshiVideoParser().fromJson(raw, VideoEvent::class.java)
+        assertTrue(parsed is UnsupportedVideoEvent)
+        assertEquals("call.something_new", parsed.getEventType())
     }
 
     @Test

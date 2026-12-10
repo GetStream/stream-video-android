@@ -30,6 +30,7 @@ import io.getstream.android.video.api.generated.models.AudioSettingsResponse
 import io.getstream.android.video.api.generated.models.CallSettingsResponse
 import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.video.android.core.audio.AudioHandler
+import io.getstream.video.android.core.audio.AudioSwitchDecorator
 import io.getstream.video.android.core.audio.StreamAudioDevice
 import io.getstream.video.android.core.audio.UsbAudioInputDevice
 import io.getstream.video.android.core.call.RtcSession
@@ -41,8 +42,10 @@ import io.getstream.webrtc.AudioTrack
 import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
 import io.mockk.slot
 import io.mockk.spyk
+import io.mockk.unmockkConstructor
 import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.CoroutineScope
@@ -215,6 +218,137 @@ class MicrophoneManagerTest {
 
         assertEquals(DeviceStatus.Disabled, microphoneManager.status.value)
         verify(exactly = 1) { audioTrack.trySetEnabled(false) }
+    }
+
+    @Test
+    fun `disableWithoutSetup updates status and disables existing track without running setup`() {
+        val mediaManager = mockMediaManager()
+        val microphoneManager =
+            spyk(MicrophoneManager(mediaManager, audioUsageProvider))
+
+        microphoneManager.disableWithoutSetup(fromUser = true)
+
+        assertEquals(DeviceStatus.Disabled, microphoneManager.status.value)
+        verify(exactly = 1) { mediaManager.disableAudioTrackIfCreated() }
+        verify(exactly = 0) { microphoneManager.setup(any(), any()) }
+    }
+
+    @Test
+    fun `stopAudioRouting stops telecom wait and is idempotent`() = runTest {
+        val bluetoothEndpoint = mockTelecomEndpoint(
+            type = CallEndpointCompat.TYPE_BLUETOOTH,
+            identifier = ParcelUuid.fromString("77777777-7777-7777-7777-777777777777"),
+            name = "Bluetooth",
+        )
+        val telecomCall = registeredTelecomCall(
+            currentEndpoint = null,
+            availableEndpoints = emptyList(),
+        )
+        val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
+        val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+
+        microphoneManager.select(
+            StreamAudioDevice.BluetoothHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
+        runCurrent()
+
+        microphoneManager.stopAudioRouting()
+        // Calling a second time must be a safe no-op.
+        microphoneManager.stopAudioRouting()
+
+        currentCall.value = telecomCall.copy(availableCallEndpoints = listOf(bluetoothEndpoint))
+        runCurrent()
+
+        assertNull(telecomCall.actionSource.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `cleanup with releaseAudioRouting false cancels telecom wait without throwing`() = runTest {
+        val bluetoothEndpoint = mockTelecomEndpoint(
+            type = CallEndpointCompat.TYPE_BLUETOOTH,
+            identifier = ParcelUuid.fromString("88888888-8888-8888-8888-888888888888"),
+            name = "Bluetooth",
+        )
+        val telecomCall = registeredTelecomCall(
+            currentEndpoint = null,
+            availableEndpoints = emptyList(),
+        )
+        val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
+        val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+
+        microphoneManager.select(
+            StreamAudioDevice.BluetoothHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
+        runCurrent()
+
+        microphoneManager.cleanup(releaseAudioRouting = false)
+
+        currentCall.value = telecomCall.copy(availableCallEndpoints = listOf(bluetoothEndpoint))
+        runCurrent()
+
+        assertNull(telecomCall.actionSource.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `stopAudioRouting stops audio handler once and allows setup to start a new handler later`() {
+        mockkConstructor(AudioSwitchDecorator::class)
+        try {
+            every { anyConstructed<AudioSwitchDecorator>().start() } returns Unit
+            every { anyConstructed<AudioSwitchDecorator>().stop() } returns Unit
+
+            val mediaManager = mockMediaManager()
+            val context = mockk<Context>(relaxed = true)
+            val audioManager = mockk<AudioManager>(relaxed = true)
+            every { mediaManager.context } returns context
+            every { context.getSystemService(any<String>()) } returns audioManager
+            every { context.getSystemService(AudioManager::class.java) } returns audioManager
+            every { context.getSystemServiceName(AudioManager::class.java) } returns
+                Context.AUDIO_SERVICE
+
+            val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+
+            microphoneManager.setup()
+            verify(exactly = 1) { anyConstructed<AudioSwitchDecorator>().start() }
+
+            microphoneManager.stopAudioRouting()
+            microphoneManager.stopAudioRouting()
+            verify(exactly = 1) { anyConstructed<AudioSwitchDecorator>().stop() }
+
+            // Reusing the manager after stopAudioRouting must be able to start a fresh handler.
+            microphoneManager.setup()
+            verify(exactly = 2) { anyConstructed<AudioSwitchDecorator>().start() }
+        } finally {
+            unmockkConstructor(AudioSwitchDecorator::class)
+        }
+    }
+
+    @Test
+    fun `cleanup with releaseAudioRouting false does not stop audio handler`() {
+        mockkConstructor(AudioSwitchDecorator::class)
+        try {
+            every { anyConstructed<AudioSwitchDecorator>().start() } returns Unit
+            every { anyConstructed<AudioSwitchDecorator>().stop() } returns Unit
+
+            val mediaManager = mockMediaManager()
+            val context = mockk<Context>(relaxed = true)
+            val audioManager = mockk<AudioManager>(relaxed = true)
+            every { mediaManager.context } returns context
+            every { context.getSystemService(any<String>()) } returns audioManager
+            every { context.getSystemService(AudioManager::class.java) } returns audioManager
+            every { context.getSystemServiceName(AudioManager::class.java) } returns
+                Context.AUDIO_SERVICE
+
+            val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+
+            microphoneManager.setup()
+            microphoneManager.cleanup(releaseAudioRouting = false)
+
+            verify(exactly = 0) { anyConstructed<AudioSwitchDecorator>().stop() }
+        } finally {
+            unmockkConstructor(AudioSwitchDecorator::class)
+        }
     }
 
     @Test

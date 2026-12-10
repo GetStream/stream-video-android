@@ -3,6 +3,12 @@ name: E2E Tests
 on:
   pull_request:
   merge_group:
+  # Also saves the Gradle cache that pull requests restore, so it comes from the latest merge.
+  push:
+    branches:
+      - develop
+    paths-ignore:
+      - '**/*.md'
 
   workflow_dispatch:
     inputs:
@@ -17,25 +23,41 @@ on:
         required: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  # A develop run finishes and saves the cache; only the newest pending push waits behind it.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
-  BUILD_CACHE_AWS_REGION: ${{ secrets.BUILD_CACHE_AWS_REGION }}
-  BUILD_CACHE_AWS_BUCKET: ${{ secrets.BUILD_CACHE_AWS_BUCKET }}
-  BUILD_CACHE_AWS_ACCESS_KEY_ID: ${{ secrets.BUILD_CACHE_AWS_ACCESS_KEY_ID }}
-  BUILD_CACHE_AWS_SECRET_KEY: ${{ secrets.BUILD_CACHE_AWS_SECRET_KEY }}
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GITHUB_PR_NUM: ${{ github.event.pull_request.number }}
 
 jobs:
+  # Static IP: on pull requests it asks the GitHub API which files changed, and the org IP allow
+  # list only admits static-IP runners.
+  e2e-scope:
+    permissions:
+      contents: read
+      pull-requests: read
+    name: Scope
+    runs-on: { group: github-public-amd64 }
+    outputs:
+      required: ${{ steps.scope.outputs.required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: GetStream/android-ci-actions/actions/setup-ruby@f5f62b6a5de465905ac3ca92e42116cba1fd908f # main
+      - name: Decide whether the E2E tests run
+        id: scope
+        run: bundle exec fastlane e2e_scope
   build-compose-apks:
     permissions:
       actions: write
       contents: read
       pull-requests: read
     name: Build
+    needs: e2e-scope
     uses: ./.github/workflows/e2e-build.yml
+    with:
+      e2e_required: ${{ needs.e2e-scope.outputs.required }}
     secrets: inherit
   allure_testops_launch:
     permissions:
@@ -43,14 +65,14 @@ jobs:
       contents: read
       pull-requests: read
     name: Launch Allure TestOps
-    runs-on: ubuntu-24.04
+    runs-on: { group: github-public-amd64 }
     needs: build-compose-apks
     outputs:
       launch_id: ${{ env.LAUNCH_ID }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: GetStream/android-ci-actions/actions/setup-ruby@cb46e4f44d105a68738bfd2a1cfd156bb768665b
-      - uses: GetStream/android-ci-actions/actions/allure-launch@cb46e4f44d105a68738bfd2a1cfd156bb768665b
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: GetStream/android-ci-actions/actions/setup-ruby@f5f62b6a5de465905ac3ca92e42116cba1fd908f # main
+      - uses: GetStream/android-ci-actions/actions/allure-launch@f5f62b6a5de465905ac3ca92e42116cba1fd908f # main
         if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         with:
           allure-token: ${{ secrets.ALLURE_TOKEN }}
@@ -60,10 +82,15 @@ jobs:
       contents: read
       pull-requests: read
     name: Test compose
+    # A standard GitHub-hosted runner: the emulator needs its 4 cores, and the 2-core runners in
+    # the static-IP group are too slow for the multi-participant tests. Nothing in this job calls
+    # the GitHub API, which the org IP allow list only admits from static-IP runners.
     runs-on: ubuntu-24.04
     needs:
       - build-compose-apks
       - allure_testops_launch
+    # e2e-scope already asked the GitHub API whether this pull request touches the E2E sources.
+    if: ${{ needs.build-compose-apks.outputs.built == 'true' }}
     strategy:
       matrix:
         batch: [0, 1, 2, 3, 4, 5, 6, 7]
@@ -71,17 +98,21 @@ jobs:
     env:
       ANDROID_API_LEVEL: ${{ inputs.api_level || '34' }}
       LAUNCH_ID: ${{ needs.allure_testops_launch.outputs.launch_id }}
+      # Without a PR number, fastlane neither re-checks the changed files nor looks up the branch
+      # through the GitHub API; it reads the branch for the Allure upload from GIT_BRANCH instead.
+      GITHUB_PR_NUM: ''
+      GIT_BRANCH: ${{ github.head_ref || github.ref_name }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: apks
-      - uses: GetStream/android-ci-actions/actions/setup-java@cb46e4f44d105a68738bfd2a1cfd156bb768665b
-      - uses: GetStream/android-ci-actions/actions/enable-kvm@cb46e4f44d105a68738bfd2a1cfd156bb768665b
-      - uses: GetStream/android-ci-actions/actions/setup-ruby@cb46e4f44d105a68738bfd2a1cfd156bb768665b
+      - uses: GetStream/android-ci-actions/actions/setup-java@f5f62b6a5de465905ac3ca92e42116cba1fd908f # main
+      - uses: GetStream/android-ci-actions/actions/enable-kvm@f5f62b6a5de465905ac3ca92e42116cba1fd908f # main
+      - uses: GetStream/android-ci-actions/actions/setup-ruby@f5f62b6a5de465905ac3ca92e42116cba1fd908f # main
       - name: Run tests
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         timeout-minutes: 45
         env:
           # Passed through the environment and expanded quoted, so the value cannot
@@ -107,7 +138,7 @@ jobs:
           ALLURE_TOKEN: ${{ secrets.ALLURE_TOKEN }}
           LAUNCH_ID: ${{ env.LAUNCH_ID }}
       - name: Upload test results
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         timeout-minutes: 10
         with:
@@ -125,9 +156,10 @@ jobs:
   # protection.
   e2e-result:
     name: E2E result
-    runs-on: ubuntu-24.04
+    runs-on: { group: github-public-amd64 }
     if: ${{ always() }}
     needs:
+      - e2e-scope
       - build-compose-apks
       - allure_testops_launch
       - run-compose-tests

@@ -25,6 +25,18 @@ end
 
 lane :stop_video_buddy do
   Net::HTTP.get_response(URI("http://localhost:#{video_buddy_port}/stop")) rescue nil
+
+  # Participants started with async run as their own processes and outlive the server. One still
+  # joining renames its recording, and a file renamed while the artifact upload zips the folder
+  # fails the whole upload, so they are stopped too.
+  participants = 'stream-video-buddy (join|ring)'
+  system('pkill', '-f', participants)
+  10.times do
+    break unless system('pgrep', '-f', participants, out: File::NULL)
+
+    sleep(1)
+  end
+  system('pkill', '-9', '-f', participants)
 end
 
 lane :restart_video_buddy do
@@ -41,6 +53,12 @@ end
 lane :build_and_run_e2e_test do |options|
   build_e2e_test
   run_e2e_test(batch: options[:batch], batch_count: options[:batch_count])
+end
+
+# Runs on the static-IP runner: on a pull request it asks the GitHub API which files changed.
+lane :e2e_scope do
+  required = is_check_required(sources: sources_matrix[:e2e], force_check: @force_check)
+  File.write(ENV['GITHUB_OUTPUT'], "required=#{required}\n", mode: 'a') if ENV['GITHUB_OUTPUT']
 end
 
 lane :build_e2e_test do

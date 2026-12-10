@@ -54,6 +54,7 @@ import io.getstream.log.taggedLogger
 import io.getstream.result.Result
 import io.getstream.video.android.core.analytics.call.CallAnalytics
 import io.getstream.video.android.core.analytics.call.observer.model.JoinAnalyticsModel
+import io.getstream.video.android.core.call.EmptyRtcSession
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.audio.InputAudioFilter
 import io.getstream.video.android.core.call.components.CallApiClient
@@ -73,6 +74,10 @@ import io.getstream.video.android.core.call.components.NoiseCancellationPolicy
 import io.getstream.video.android.core.call.components.RtcSessionFactory
 import io.getstream.video.android.core.call.components.SessionMonitor
 import io.getstream.video.android.core.call.connection.StreamPeerConnectionFactory
+import io.getstream.video.android.core.call.hls.CoordinatorHlsStatsDelivery
+import io.getstream.video.android.core.call.hls.HlsPlayer
+import io.getstream.video.android.core.call.hls.HlsStatsConfig
+import io.getstream.video.android.core.call.hls.HlsStatsReporter
 import io.getstream.video.android.core.call.scope.ScopeProvider
 import io.getstream.video.android.core.call.scope.ScopeProviderImpl
 import io.getstream.video.android.core.call.video.VideoFilter
@@ -161,6 +166,26 @@ public class Call(
     //  is also internal, so it cannot appear in a public signature at all.
     internal val session: StateFlow<RtcSession?> get() = sessionManager.session
 
+    /**
+     * Plays the call's HLS broadcast. Set while [CallState.playbackType] is
+     * [io.getstream.video.android.core.model.PlaybackType.Hls], null otherwise. Read by the HLS
+     * renderer in `stream-video-android-hls`.
+     */
+    @InternalStreamVideoApi
+    public val hlsPlayer: StateFlow<HlsPlayer?> get() = sessionManager.hlsPlayer
+
+    /**
+     * Whether the viewer has paused the HLS broadcast with [setHlsPlaybackPaused]. False unless
+     * it was set. [leave] clears it, including a pause made before [join]. A renderer uses it
+     * to show the pause, so the icon survives the renderer leaving the screen, for example while
+     * the host is backstage.
+     *
+     * This is the viewer's own pause, not [CallState.hlsPlaybackState]: that is also
+     * [io.getstream.video.android.core.call.hls.HlsPlaybackState.Paused] when the system holds
+     * playback, such as during a phone call.
+     */
+    public val hlsPlaybackPaused: StateFlow<Boolean> get() = sessionManager.hlsPaused
+
     var sessionId: String
         get() = sessionManager.sessionId
         set(value) {
@@ -196,6 +221,19 @@ public class Call(
             sfuAnalytics = callAnalytics.sfuAnalytics.apply {
                 sfuAnalyticsStateHolder.updateSfuId(sfuName)
             },
+        )
+    }
+
+    /** Creates the [EmptyRtcSession] that the first join returns for HLS playback. */
+    private val playbackSessionFactory: () -> RtcSession = {
+        EmptyRtcSession(
+            client = clientImpl,
+            call = this,
+            sessionManager = sessionManager,
+            sessionId = sessionManager.sessionId,
+            apiKey = clientImpl.apiKey,
+            lifecycle = clientImpl.coordinatorConnectionModule.lifecycle,
+            sfuAnalytics = callAnalytics.sfuAnalytics,
         )
     }
 
@@ -257,7 +295,13 @@ public class Call(
         CallIceConnectionMonitor(type, id, scope, sessionManager)
 
     /** Delegate that owns the event flow, subscriptions and event dispatch. */
-    private val eventManager = CallEventManager(type, id, scope, reconnector = { reconnector })
+    private val eventManager = CallEventManager(
+        type,
+        id,
+        scope,
+        reconnector = { reconnector },
+        onHlsBroadcastingStarted = { joinCoordinator.onHlsBroadcastingStarted(it) },
+    )
 
     // Must be initialized before `state` — CallState → SortedParticipantsState
     // launches a coroutine that reads `call.events` (leaking-this race).
@@ -497,6 +541,8 @@ public class Call(
         callAnalytics = callAnalytics,
         eglBase = { eglBase },
         callSessionId = { sessionId },
+        hasLeaveStarted = { lifecycle.hasLeaveStarted() },
+        withLeaveLock = { block -> lifecycle.withLeaveLock(block) },
     )
 
     internal val clientCapabilities = ConcurrentHashMap<String, ClientCapability>().apply {
@@ -528,7 +574,31 @@ public class Call(
             clientImpl.permissionCheck
                 .checkAndroidPermissionsGroup(clientImpl.context, this@Call).first
         },
+        createPlaybackSession = playbackSessionFactory,
         consumeJoinSource = { consumeJoinSource() },
+        hlsPlayerFactory = {
+            clientImpl.hlsPlayerFactory?.let { factory ->
+                {
+                        playlistUrl ->
+                    factory.create(clientImpl.context, playlistUrl)
+                }
+            }
+        },
+        createHlsStatsReporter = { player, joinResponse ->
+            HlsStatsConfig.from(
+                response = joinResponse,
+                unifiedSessionId = sessionManager.unifiedSessionId,
+                statsReportingEnabled = clientImpl.enableStatsCollection,
+            )?.let { config ->
+                HlsStatsReporter(
+                    config = config,
+                    player = player,
+                    delivery = CoordinatorHlsStatsDelivery(clientImpl, type, id),
+                    // The ended report outlives the call scope, which leave cancels.
+                    scope = clientImpl.scope,
+                )
+            }
+        },
     )
 
     internal var reconnectDeadlineMillis: Int
@@ -611,11 +681,18 @@ public class Call(
      *
      * Cancelling this coroutine does not abort that attempt — only [leave] does.
      *
-     * Join flags (`create`, `ring`, and the rest) come from the caller that created the
-     * in-flight attempt. [CallJoinInterceptor] is first-non-cancelled-wins: the first
-     * waiter whose coroutine is not cancelled supplies it. A later `join(interceptor)`
-     * is used only if every earlier waiter has been cancelled. `join(null)` does not
-     * erase an earlier interceptor.
+     * Join flags (`create`, `ring`, [enableHlsPlayback], and the rest) come from the caller
+     * that created the in-flight attempt. [CallJoinInterceptor] is first-non-cancelled-wins:
+     * the first waiter whose coroutine is not cancelled supplies it. A later
+     * `join(interceptor)` is used only if every earlier waiter has been cancelled.
+     * `join(null)` does not erase an earlier interceptor.
+     *
+     * @param enableHlsPlayback Asks the backend to serve this call as HLS. True on the first
+     * join declares HLS playback. A rejoin or a migration never declares it again. The client
+     * also needs an [io.getstream.video.android.core.call.hls.HlsPlayerFactory] on
+     * [StreamVideoBuilder]; that factory plays the broadcast, and without one this flag is
+     * ignored, because an HLS grant carries no SFU credentials. Default is false, so a call
+     * joins over WebRTC.
      */
     suspend fun join(
         create: Boolean = false,
@@ -624,12 +701,14 @@ public class Call(
         notify: Boolean = false,
         hintHighScaleLivestreamPublisher: Boolean? = null,
         callJoinInterceptor: CallJoinInterceptor? = null,
+        enableHlsPlayback: Boolean = false,
     ): Result<RtcSession> = joinCoordinator.join(
         create,
         createOptions,
         ring,
         notify,
         hintHighScaleLivestreamPublisher,
+        enableHlsPlayback,
         callJoinInterceptor,
     )
 
@@ -1309,18 +1388,46 @@ public class Call(
         callRenderer.setIncomingVideoEnabled(enabled, sessionIds)
 
     /**
-     * Enables or disables the reception of incoming audio tracks for all or specified participants.
+     * Enables or disables the playback of incoming remote audio tracks (both microphone and
+     * screen-share audio) for all or specified participants.
      *
-     * This method allows selective control over whether the local client receives audio from remote participants.
-     * It's particularly useful in scenarios such as livestreams or group calls where the user may want to mute
-     * specific participants' audio without affecting the overall session.
+     * The setting is persisted for the call: newly attached remote audio tracks (from new
+     * participants, track replacements, or after a rejoin or SFU migration) receive the stored
+     * state automatically. Passing `sessionIds = null` updates the call-wide default and clears
+     * any prior per-session overrides.
      *
-     * @param enabled `true` to enable (subscribe to) incoming audio, `false` to disable (unsubscribe from) it.
+     * When the call plays HLS (see [CallState.playbackType]), a call-wide change also mutes or
+     * unmutes the broadcast, including a broadcast that starts later in the call. The broadcast
+     * has no per-participant audio, so a change for specific [sessionIds] does not reach it.
+     *
+     * @param enabled `true` to enable incoming audio, `false` to mute it.
      * @param sessionIds Optional list of participant session IDs for which to toggle incoming audio.
-     * If `null`, the audio setting is applied to all participants currently in the session.
+     * If `null`, the audio setting is applied call-wide to all current and future participants.
      */
     fun setIncomingAudioEnabled(enabled: Boolean, sessionIds: List<String>? = null) =
         callRenderer.setIncomingAudioEnabled(enabled, sessionIds)
+
+    /**
+     * Pauses or resumes the call's HLS broadcast while [CallState.playbackType] is
+     * [io.getstream.video.android.core.model.PlaybackType.Hls]. Resuming restarts at the live
+     * edge, which moved on while the broadcast was paused.
+     *
+     * The setting can be made before HLS playback starts, and it also applies to the player that
+     * replaces the current one when the host restarts the broadcast. Leaving the call clears it,
+     * and a pause requested after the call has been left is ignored. Read it back from
+     * [hlsPlaybackPaused].
+     * [CallState.hlsPlaybackState] reports [io.getstream.video.android.core.call.hls.HlsPlaybackState.Paused]
+     * while the broadcast is paused. The flag is still stored when the call plays over WebRTC,
+     * where there is no HLS player to pause.
+     *
+     * `LivestreamPlayer` calls this when the viewer taps the broadcast.
+     *
+     * @param paused `true` to pause the broadcast, `false` to resume it.
+     * @return `false` when the call has been left and the pause was ignored. Listeners should
+     * treat that as "nothing changed".
+     */
+    public fun setHlsPlaybackPaused(paused: Boolean): Boolean =
+        callRenderer.setHlsPlaybackPaused(paused)
 
     @InternalStreamVideoApi
     public val debug = Debug(this)

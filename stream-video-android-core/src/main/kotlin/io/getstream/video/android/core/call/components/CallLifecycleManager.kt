@@ -25,8 +25,10 @@ import io.getstream.video.android.core.SdkCause
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.analytics.call.CallAnalytics
 import io.getstream.video.android.core.call.scope.ScopeProvider
+import io.getstream.video.android.core.model.PlaybackType
 import io.getstream.video.android.core.utils.AtomicUnitCall
 import io.getstream.video.android.core.utils.safeCall
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 
 /**
@@ -61,8 +63,16 @@ internal class CallLifecycleManager(
 
     private val cid = "$type:$id"
 
-    // Atomic controls
+    // Atomic controls. Replaced by [resetLeaveGuard], read from the join path.
+    @Volatile
     private var atomicLeave = AtomicUnitCall()
+
+    /**
+     * Orders a leave against an HLS grant being installed. [AtomicUnitCall] flips its flag before
+     * the leave body runs, so the body takes this lock first: it then either waits for an install
+     * already in progress and cleans it up, or runs before the install, which then sees the leave.
+     */
+    private val leaveLock = Any()
 
     /** Call has been left and the object is cleaned up and destroyed. */
     var isDestroyed = false
@@ -75,8 +85,20 @@ internal class CallLifecycleManager(
 
     /** Resets the leave guard so a fresh join can run after a previous leave. */
     fun resetLeaveGuard() {
-        atomicLeave = AtomicUnitCall()
+        synchronized(leaveLock) { atomicLeave = AtomicUnitCall() }
     }
+
+    /**
+     * True from the start of [leave] until the next [resetLeaveGuard]. [isDestroyed] cannot
+     * stand in for it: that flag is never cleared, so a later join would look left forever.
+     */
+    fun hasLeaveStarted(): Boolean = atomicLeave.hasBeenCalled
+
+    /**
+     * Runs [block] without interleaving it with [leave]. Playback install uses this: it does not
+     * suspend, so cancelling the call scope cannot stop it from running after leave has started.
+     */
+    fun <T> withLeaveLock(block: () -> T): T = synchronized(leaveLock, block)
 
     fun leave(reason: CallLeaveReason) {
         logger.d { "[leave] #ringing; call_cid:$cid" }
@@ -89,10 +111,13 @@ internal class CallLifecycleManager(
     }
 
     private fun internalLeave(reason: CallLeaveReason) = atomicLeave {
+        // Barrier only, see [leaveLock]: waits out a grant that is mid-install.
+        synchronized(leaveLock) { }
         stopConnectionMonitors()
         callAnalytics.stopObservers()
         sessionMonitor().cancelSfuObservers()
         state._connection.value = RealtimeConnection.Disconnected
+        clearPlayback()
         logger.v { "[leave] #ringing; call_id = $id" }
         if (isDestroyed) {
             logger.w { "[leave] #ringing; Call already destroyed, ignoring" }
@@ -102,10 +127,16 @@ internal class CallLifecycleManager(
 
         sfuSocketReconnectionTime = null
 
-        /**
-         * TODO Rahul, need to check which call has owned the media at the moment(probably use active call)
-         */
+        // Check audio ownership before detaching from the client registry so we can release
+        // process-wide audio routing immediately without waiting for sendCallStats/sendLeaveEvent
+        // and without disturbing a newer active call.
+        val shouldReleaseAudioRouting = ownsAudioRouting()
+
         media.disableLocalCapture()
+
+        if (shouldReleaseAudioRouting) {
+            media.releaseAudioRouting()
+        }
 
         callRegistry.detach()
 
@@ -142,10 +173,49 @@ internal class CallLifecycleManager(
         sessionManager.session.value?.cleanup()
         shutDownJobs()
         statsReporter.stop()
-        media.cleanup() // TODO Rahul, Verify Later: need to check which call has owned the media at the moment(probably use active call)
+        media.cleanup(releaseAudioRouting = ownsAudioRouting())
         sessionManager.setActiveSession(null)
+        clearPlayback()
         // Cleanup the call's scope provider
         scopeProvider.cleanup()
+    }
+
+    /**
+     * Returns true when this call owns (or may own) process-wide audio routing: either it is the
+     * client's active call, or no call is active (e.g. pre-join preview or failed join). When a
+     * different call is currently active, that call owns [android.media.AudioManager] mode and
+     * audio focus, so this call must not release audio routing on its behalf.
+     */
+    private fun ownsAudioRouting(): Boolean {
+        val activeCall = clientImpl.state.activeCall.value
+        return activeCall == null || activeCall.cid == cid
+    }
+
+    private fun clearPlayback() {
+        // Closed first: a player callback still in flight cannot publish state or reach the
+        // reporter once this returns.
+        sessionManager.hlsPlaybackObserver?.close()
+        sessionManager.hlsPlaybackObserver = null
+        sessionManager.hlsStatsReporter?.stop()
+        sessionManager.hlsStatsReporter = null
+        sessionManager.playbackEndedJob?.cancel()
+        sessionManager.playbackEndedJob = null
+        sessionManager.liveEndedJob?.cancel()
+        sessionManager.liveEndedJob = null
+        // Taken atomically: leave and cleanup() both clear playback and may run concurrently, and
+        // only the one that takes the player releases it.
+        val player = sessionManager.hlsPlayer.getAndUpdate { null }
+        // Same lock as setHlsPlaybackPaused, so a pause that passed its check cannot write after this.
+        withLeaveLock { sessionManager.hlsPaused.value = false }
+        state._playbackType.value = PlaybackType.WebRtc
+        state._hlsPlaybackState.value = null
+        state._hlsPlaybackError.value = null
+        sessionManager.playbackSession?.cleanup()
+        sessionManager.playbackSession = null
+        if (player != null) {
+            safeCall { player.setPlaybackListener(null) }
+            player.release()
+        }
     }
 
     /** Stops the ICE and connectivity monitors. */

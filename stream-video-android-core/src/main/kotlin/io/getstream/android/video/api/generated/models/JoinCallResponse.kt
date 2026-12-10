@@ -58,5 +58,8 @@ public data class JoinCallResponse (
     public val statsOptions: io.getstream.android.video.api.generated.models.StatsOptions,
 
     @Json(name = "membership")
-    public val membership: io.getstream.android.video.api.generated.models.MemberResponse? = null
+    public val membership: io.getstream.android.video.api.generated.models.MemberResponse? = null,
+
+    @Json(name = "playback")
+    public val playback: io.getstream.android.video.api.generated.models.PlaybackResponse? = null
 )

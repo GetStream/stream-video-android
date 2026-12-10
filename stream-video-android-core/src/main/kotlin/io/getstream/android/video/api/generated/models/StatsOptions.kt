@@ -40,5 +40,11 @@ public data class StatsOptions (
     public val enableRtcStats: Boolean,
 
     @Json(name = "reporting_interval_ms")
-    public val reportingIntervalMs: Int
+    public val reportingIntervalMs: Int,
+
+    @Json(name = "enable_hls_stats")
+    public val enableHlsStats: Boolean? = null,
+
+    @Json(name = "reporting_hls_interval_ms")
+    public val reportingHlsIntervalMs: Int? = null
 )

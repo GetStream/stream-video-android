@@ -85,6 +85,8 @@ import io.getstream.log.taggedLogger
 import io.getstream.result.Result
 import io.getstream.video.android.core.call.CallType
 import io.getstream.video.android.core.call.RtcSession
+import io.getstream.video.android.core.call.hls.HlsPlaybackError
+import io.getstream.video.android.core.call.hls.HlsPlaybackState
 import io.getstream.video.android.core.closedcaptions.ClosedCaptionManager
 import io.getstream.video.android.core.closedcaptions.ClosedCaptionsSettings
 import io.getstream.video.android.core.dispatchers.DispatcherProvider
@@ -107,6 +109,7 @@ import io.getstream.video.android.core.events.TrackUnpublishedEvent
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.model.Ingress
 import io.getstream.video.android.core.model.NetworkQuality
+import io.getstream.video.android.core.model.PlaybackType
 import io.getstream.video.android.core.model.RTMP
 import io.getstream.video.android.core.model.Reaction
 import io.getstream.video.android.core.model.RejectReason
@@ -151,6 +154,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import stream.video.sfu.models.Participant
@@ -278,6 +282,40 @@ public class CallState(
     public val isReconnecting: StateFlow<Boolean> = _connection.mapState {
         it is RealtimeConnection.Reconnecting
     }
+
+    internal val _playbackType = MutableStateFlow<PlaybackType>(PlaybackType.WebRtc)
+
+    /**
+     * How this client receives the call's media. The backend decides on join: a viewer can be
+     * served the call's HLS broadcast instead of joining the SFU, in which case this is
+     * [PlaybackType.Hls] and participants carry no video or audio tracks. Back to
+     * [PlaybackType.WebRtc] after leaving.
+     */
+    public val playbackType: StateFlow<PlaybackType> = _playbackType
+
+    internal val _hlsPlaybackState = MutableStateFlow<HlsPlaybackState?>(null)
+
+    /**
+     * State of the HLS player while [playbackType] is [PlaybackType.Hls], or null otherwise and
+     * until the player reports its first state, which happens once a renderer is shown.
+     *
+     * The SDK does not rejoin by itself. When this is [HlsPlaybackState.Ended], or
+     * [hlsPlaybackError] is set, while the call has not ended, show your own UI or call
+     * [Call.leave] and join a new [Call] from [StreamVideo.call] with the same type and id: the
+     * new join returns the current playlist, or joins over WebRTC. A [Call] that was left cannot
+     * be joined again.
+     */
+    public val hlsPlaybackState: StateFlow<HlsPlaybackState?> = _hlsPlaybackState
+
+    internal val _hlsPlaybackError = MutableStateFlow<HlsPlaybackError?>(null)
+
+    /**
+     * The last error that stopped HLS playback, or null. Playback that did not start within a
+     * minute stops with [HlsPlaybackError.Reason.Network]. Cleared when playback reaches
+     * [HlsPlaybackState.Playing] again, and null while [playbackType] is not [PlaybackType.Hls].
+     * See [hlsPlaybackState] for how to recover.
+     */
+    public val hlsPlaybackError: StateFlow<HlsPlaybackError?> = _hlsPlaybackError
 
     private val internalParticipants = ConcurrentHashMap<SessionId, ParticipantState>()
     private val _participants = MutableStateFlow<Map<String, ParticipantState>>(emptyMap())
@@ -686,6 +724,13 @@ public class CallState(
     private var speakingWhileMutedResetJob: Job? = null
     private var autoJoiningCall: Job? = null
     private var ringingTimerJob: Job? = null
+
+    /**
+     * Alias of a reject this user already applied. [RingingState.RejectedByAll] from
+     * [CallEndedEvent] leaves this null, so a later timeout reject can still replace it.
+     * A decline records its alias and stays [RingingState.RejectedByAll].
+     */
+    private var selfRejectAlias: String? = null
     internal var acceptedOnThisDevice: Boolean = false
 
     /**
@@ -799,9 +844,34 @@ public class CallState(
 
             is CallAcceptedEvent -> {
                 call.recordRingParticipantStatusUpdate()
-                val newAcceptedBy = _acceptedBy.value.toMutableSet()
-                newAcceptedBy.add(event.user.id)
-                _acceptedBy.value = newAcceptedBy.toSet()
+                val previousSession = _session.value
+                event.call.session?.let { session ->
+                    // A delayed event for a session we have already left must not replace the
+                    // current session. A new session arrives through the call snapshot.
+                    if (previousSession != null && session.id != previousSession.id) {
+                        logger.d {
+                            "[handleEvent] Ignoring accept for session ${session.id}; " +
+                                "current is ${previousSession.id}"
+                        }
+                    } else {
+                        val mergedSession = mergeSessionSnapshot(
+                            previous = previousSession,
+                            incoming = session,
+                            clearRejectedUserId = event.user.id,
+                        )
+                        didUpdateSession(mergedSession)
+                        if (session.id == previousSession?.id) {
+                            _rejectedBy.value = (_rejectedBy.value + session.rejectedBy.keys) - event.user.id
+                            _acceptedBy.value = _acceptedBy.value + session.acceptedBy.keys + event.user.id
+                        } else {
+                            _rejectedBy.value = session.rejectedBy.keys - event.user.id
+                            _acceptedBy.value = session.acceptedBy.keys + event.user.id
+                        }
+                    }
+                } ?: run {
+                    _rejectedBy.value = _rejectedBy.value - event.user.id
+                    _acceptedBy.value = _acceptedBy.value + event.user.id
+                }
                 updateRingingState()
 
                 val callRingState = _ringingState.value
@@ -837,9 +907,32 @@ public class CallState(
             is CallRejectedEvent -> {
                 call.recordRingParticipantStatusUpdate()
                 _createdBy.value = event.call.createdBy.toUser()
-                val new = _rejectedBy.value.toMutableSet()
-                new.add(event.user.id)
-                _rejectedBy.value = new.toSet()
+                val previousSession = _session.value
+                event.call.session?.let { session ->
+                    if (previousSession != null && session.id != previousSession.id) {
+                        logger.d {
+                            "[handleEvent] Ignoring reject for session ${session.id}; " +
+                                "current is ${previousSession.id}"
+                        }
+                    } else {
+                        val mergedSession = mergeSessionSnapshot(
+                            previous = previousSession,
+                            incoming = session,
+                            clearAcceptedUserId = event.user.id,
+                        )
+                        didUpdateSession(mergedSession)
+                        if (session.id == previousSession?.id) {
+                            _acceptedBy.value = (_acceptedBy.value + session.acceptedBy.keys) - event.user.id
+                            _rejectedBy.value = _rejectedBy.value + session.rejectedBy.keys + event.user.id
+                        } else {
+                            _acceptedBy.value = session.acceptedBy.keys - event.user.id
+                            _rejectedBy.value = session.rejectedBy.keys + event.user.id
+                        }
+                    }
+                } ?: run {
+                    _acceptedBy.value = _acceptedBy.value - event.user.id
+                    _rejectedBy.value = _rejectedBy.value + event.user.id
+                }
                 updateRingingState(
                     rejectReason = event.reason?.let {
                         when (it) {
@@ -924,15 +1017,22 @@ public class CallState(
             }
 
             is CallCreatedEvent -> {
-                getOrCreateMembers(event.members)
-                updateFromResponse(event.call)
+                // A delayed creation snapshot must not clear an already-hydrated session.
+                val shouldApplyCall = _session.value == null ||
+                    event.call.session != null ||
+                    event.call.createdAt != _createdAt.value
+                getOrCreateMembers(event.members, updateRingingState = !shouldApplyCall)
+                if (shouldApplyCall) {
+                    updateFromResponse(event.call)
+                }
             }
 
             is CallRingEvent -> {
-                getOrCreateMembers(event.members)
-                updateFromResponse(event.call)
+                // Populate members (including caller) before updateFromResponse so
+                // updateRingingState runs once with both fresh members and the fresh
+                // call/session/settings snapshot (never reading stale endedAt/acceptedBy).
+                getOrCreateMembers(event.members, updateRingingState = false)
 
-                // Fill caller in members if not present
                 val memberMap = _members.value.toSortedMap()
                 if (!memberMap.contains(event.call.createdBy.id)) {
                     memberMap[event.call.createdBy.id] = MemberState(
@@ -944,6 +1044,8 @@ public class CallState(
                     )
                     _members.value = memberMap
                 }
+
+                updateFromResponse(event.call)
             }
 
             is CallUpdatedEvent -> {
@@ -1088,7 +1190,16 @@ public class CallState(
                 if (!isJoinAndRingInProgress.get()) {
                     updateRingingState()
                 } else {
-                    _ringingState.value = RingingState.Outgoing(acceptedByCallee = true)
+                    // The auto-drop timer may have committed TimeoutNoAnswer while this join
+                    // response was in flight. That state is terminal. update retries, so a
+                    // concurrent writer between the read and the write cannot drop the accept.
+                    _ringingState.update { current ->
+                        if (current == RingingState.TimeoutNoAnswer) {
+                            current
+                        } else {
+                            RingingState.Outgoing(acceptedByCallee = true)
+                        }
+                    }
                 }
                 pinManager.setServerPins(
                     event.callState.pins.map {
@@ -1293,10 +1404,50 @@ public class CallState(
         }
     }
 
+    /**
+     * A reject whose reason is [REJECT_REASON_TIMEOUT] is [RingingState.TimeoutNoAnswer].
+     * Any other reason, including none, is [RingingState.RejectedByAll].
+     *
+     * This does not consult the current ringing state. [updateRingingState] returns before
+     * it gets here once the state is already [RingingState.TimeoutNoAnswer], and a
+     * [RingingState.RejectedByAll] stays put. The one exception is a timeout reject that
+     * arrives after [CallEndedEvent]: that event has no reason, so it publishes
+     * [RingingState.RejectedByAll], and the timeout reject is then allowed back in.
+     * A reject-by-all while the call is still up is not that exception.
+     */
+    private fun timeoutOrRejected(rejectReason: RejectReason?): RingingState {
+        return if (rejectReason?.alias == REJECT_REASON_TIMEOUT) {
+            RingingState.TimeoutNoAnswer
+        } else {
+            RingingState.RejectedByAll
+        }
+    }
+
+    /**
+     * Ringing state this recompute is allowed to act on.
+     *
+     * The auto-drop timer publishes [RingingState.TimeoutNoAnswer] on another thread. Read this
+     * once and keep the value for both the terminal-state return and the decision to arm another
+     * timer. A second read can observe that timeout after the first missed it, treat the ring as
+     * a new outgoing or incoming call, and start another timer until leave() runs after the
+     * reject round trip.
+     */
+    private fun currentRingingState(): RingingState = _ringingState.value
+
     internal fun updateRingingState(rejectReason: RejectReason? = null) {
         when (ringingState.value) {
-            RingingState.TimeoutNoAnswer, RingingState.RejectedByAll -> {
-                return
+            RingingState.TimeoutNoAnswer -> return
+            RingingState.RejectedByAll -> {
+                // Only a timeout reject after CallEndedEvent may replace RejectedByAll.
+                // A decline records selfRejectAlias. Reject-by-all and creator cancel do not,
+                // and they have not ended the call, so they must stay RejectedByAll.
+                val timeoutAfterEnded =
+                    rejectReason?.alias == REJECT_REASON_TIMEOUT &&
+                        selfRejectAlias == null &&
+                        _endedAt.value != null
+                if (!timeoutAfterEnded) {
+                    return
+                }
             }
 
             else -> {}
@@ -1314,7 +1465,13 @@ public class CallState(
             client.state.ringingCall.value != null && client.state.ringingCall.value?.id == call.id
         val userIsParticipant =
             _session.value?.participants?.find { it.user.id == client.userId } != null
-        val outgoingMembersCount = _members.value.filter { it.value.user.id != client.userId }.size
+        val outgoingMemberIds = _members.value.keys.filter { it != client.userId }
+        val isCreator = createdBy?.id == client.userId
+        val allOutgoingMembersRejected =
+            isCreator &&
+                outgoingMemberIds.isNotEmpty() &&
+                outgoingMemberIds.all { it in rejectedBy } &&
+                acceptedBy.isEmpty()
         val isCallEnded: Boolean = _endedAt.value != null
 
         ringingLogger.d { "Current: ${_ringingState.value}, call_id: ${call.cid}" }
@@ -1340,7 +1497,9 @@ public class CallState(
             RingingState.Active
         } else if (hasRingingCall && isCallEnded) {
             cancelTimeout()
-            RingingState.RejectedByAll
+            // call.ended has no reject reason. A timeout is TimeoutNoAnswer only when this
+            // call was given that reason; otherwise the ring ended as RejectedByAll.
+            timeoutOrRejected(rejectReason)
         } else if (isRejectedByMe) {
             call.leave(
                 CallLeaveReason.UserAction(
@@ -1349,18 +1508,16 @@ public class CallState(
                 ),
             ) // User rejected the call
             cancelTimeout()
-            RingingState.RejectedByAll
-        } else if ((rejectedBy.isNotEmpty() && rejectedBy.size >= outgoingMembersCount) ||
+            // The local auto-drop rejects as this user with reason "timeout". That used to
+            // take this branch and report RejectedByAll before the timeout reason was read.
+            selfRejectAlias = rejectReason?.alias
+            timeoutOrRejected(rejectReason)
+        } else if (allOutgoingMembersRejected ||
             (rejectedBy.contains(createdBy?.id) && hasRingingCall)
         ) {
             call.leave(CallLeaveReason.SdkDriven(cause = SdkCause.REJECTED_BY_ALL))
             cancelTimeout()
-
-            if (rejectReason?.alias == REJECT_REASON_TIMEOUT) {
-                RingingState.TimeoutNoAnswer
-            } else {
-                RingingState.RejectedByAll
-            }
+            timeoutOrRejected(rejectReason)
         } else if (hasRingingCall && createdBy?.id != client.userId) {
             // Member list is not empty, it's not rejected - it's an incoming call
             // If it's already accepted by me then we are in an Active call
@@ -1401,8 +1558,17 @@ public class CallState(
             }
         }
 
-        if (_ringingState.value != state) {
-            ringingLogger.d { "Updating ringing state ${_ringingState.value} -> $state" }
+        // One read for the terminal check and the arming decision. See currentRingingState.
+        val ringingNow = currentRingingState()
+        if (ringingNow == RingingState.TimeoutNoAnswer &&
+            state != RingingState.TimeoutNoAnswer
+        ) {
+            activeStateGate.cleanup()
+            return
+        }
+
+        if (ringingNow != state) {
+            ringingLogger.d { "Updating ringing state $ringingNow -> $state" }
 
             // handle the auto-cancel for outgoing ringing calls
             if (state is RingingState.Outgoing && !state.acceptedByCallee) {
@@ -1433,25 +1599,63 @@ public class CallState(
                     callJoinInterceptorProvider?.invoke() ?: callJoinInterceptor
                 },
             ) {
-                _ringingState.value = state
+                // Same race as the synchronous publish above: the timer can commit during
+                // the wait for the publisher connection. Any other lost race still becomes Active.
+                val current = _ringingState.value
+                val timedOut = current == RingingState.TimeoutNoAnswer ||
+                    (
+                        !_ringingState.compareAndSet(current, state) &&
+                            _ringingState.value == RingingState.TimeoutNoAnswer
+                        )
+                if (timedOut) {
+                    activeStateGate.cleanup()
+                    return@awaitAndTransition
+                }
+                if (_ringingState.value != state) {
+                    _ringingState.value = state
+                }
                 activeStateGate.cleanup()
                 callJoinInterceptor = null
                 callJoinInterceptorProvider = null
             }
         } else {
-            _ringingState.value = state
+            val current = _ringingState.value
+            val timedOut =
+                current == RingingState.TimeoutNoAnswer && state != RingingState.TimeoutNoAnswer
+            if (!timedOut) {
+                if (state is RingingState.Outgoing || state is RingingState.Incoming) {
+                    selfRejectAlias = null
+                }
+                val published = _ringingState.compareAndSet(current, state)
+                // A timeout that won the race stays. Anything else is still published, which
+                // is what this recompute decided before the timer existed as a writer.
+                if (!published && _ringingState.value != RingingState.TimeoutNoAnswer) {
+                    _ringingState.value = state
+                }
+            }
             activeStateGate.cleanup()
         }
         previousRingingStates.add(state)
     }
 
     /**
-     * Applies a polled ring state, reaching the same outcome a dropped ring event would have.
-     *
-     * The maps are merged rather than assigned: a poll must never narrow what we already know, and
-     * accepting one map while replacing another is how rejections get lost (see AND-1413).
+     * Applies a polled ring state, reaching the same outcome a dropped ring event would have:
+     * - Ignores responses whose [GetCallRingStateResponse.sessionId] does not match the current
+     *   active session.
+     * - When the call no longer has a current session (e.g. a server snapshot cleared it after
+     *   the ring ended while [io.getstream.video.android.core.ringing.RingStatePoller] was still
+     *   polling its latched session id), still records `endedAt` so the ring resolves, without
+     *   resurrecting stale `acceptedBy`/`rejectedBy` sets.
+     * - When the session matches, symmetrically merges `acceptedBy`, `rejectedBy`, and `missedBy`
+     *   into the current session (keeping existing WebSocket timestamps when both sides know a
+     *   user) so an in-flight poll never narrows what was already learned over WebSocket.
      */
     internal fun updateFromRingState(ringState: GetCallRingStateResponse) {
+        val currentSession = _session.value
+        if (currentSession != null && currentSession.id != ringState.sessionId) {
+            return
+        }
+
         // Checked before the accept maps: a ring that was accepted and then ended must not be
         // joined, and updateRingingState reads _endedAt to reach that conclusion.
         val endedAt = ringState.callEndedAt ?: ringState.sessionEndedAt
@@ -1459,11 +1663,19 @@ public class CallState(
             _endedAt.value = endedAt
         }
 
-        if (ringState.acceptedBy.isNotEmpty()) {
-            _acceptedBy.value = _acceptedBy.value + ringState.acceptedBy.keys
-        }
-        if (ringState.rejectedBy.isNotEmpty()) {
-            _rejectedBy.value = _rejectedBy.value + ringState.rejectedBy.keys
+        if (currentSession != null) {
+            // Keeps the existing timestamp when both sides know the user (Kotlin's `+` prefers RHS).
+            val updatedSession = currentSession.copy(
+                acceptedBy = ringState.acceptedBy + currentSession.acceptedBy,
+                rejectedBy = ringState.rejectedBy + currentSession.rejectedBy,
+                missedBy = ringState.missedBy + currentSession.missedBy,
+                endedAt = currentSession.endedAt ?: ringState.sessionEndedAt ?: ringState.callEndedAt,
+            )
+            _session.value = updatedSession
+            _acceptedBy.value = _acceptedBy.value + updatedSession.acceptedBy.keys
+            _rejectedBy.value = _rejectedBy.value + updatedSession.rejectedBy.keys
+        } else if (endedAt == null) {
+            return
         }
 
         updateRingingState()
@@ -1536,9 +1748,10 @@ public class CallState(
         // participant counts. Coordinator session snapshots (counts_updated, participant_joined/left,
         // and any event carrying a CallSessionResponse) carry a smaller, stale view at scale and
         // must NOT clobber the SFU value — that produces wild fluctuations in livestreams.
+        // An HLS viewer has no SFU, so the coordinator stays its only source.
         if (sfuHealthCheckEvent != null) {
             _participantCounts.value = sfuHealthCheckEvent.participantCount
-        } else if (session != null && !isInCall()) {
+        } else if (session != null && (!isInCall() || _playbackType.value is PlaybackType.Hls)) {
             val byRoleCount = session.participantsCountByRole.values.sum()
             val nonAnonymous = maxOf(byRoleCount, session.participants.size)
             _participantCounts.value = ParticipantCount(
@@ -1600,11 +1813,11 @@ public class CallState(
             if (autoCancelTimeout != null && autoCancelTimeout > 0) {
                 delay(autoCancelTimeout.toLong())
 
-                // double check that we are still in Outgoing call state and call is not active
+                // Re-read at the deadline. A recompute may already have moved the ring on.
                 val ringingState = _ringingState.value
-                if (ringingState is RingingState.Outgoing || ringingState is RingingState.Incoming && client.state.activeCall.value == null) {
-                    isJoinAndRingInProgress.set(false)
-
+                val stillRinging = ringingState is RingingState.Outgoing ||
+                    (ringingState is RingingState.Incoming && client.state.activeCall.value == null)
+                if (stillRinging) {
                     // Reaching the deadline on an accepted ring means our own join never
                     // landed, not that nobody answered. The callee is in the call, and a
                     // timeout reject from the caller cancels the ring for them, so give up
@@ -1612,17 +1825,50 @@ public class CallState(
                     val acceptedByCallee =
                         ringingState is RingingState.Outgoing && ringingState.acceptedByCallee
                     if (acceptedByCallee) {
-                        logger.w { "[startRingingTimer] accepted but never joined, leaving without rejecting" }
-                    } else {
-                        call.reject(reason = RejectReason.Custom(alias = REJECT_REASON_TIMEOUT))
+                        // State can change on another thread after the read above. Leave only
+                        // while this is still that accepted outgoing ring.
+                        if (_ringingState.compareAndSet(ringingState, ringingState)) {
+                            isJoinAndRingInProgress.set(false)
+                            logger.w { "[startRingingTimer] accepted but never joined, leaving without rejecting" }
+                            call.leave(
+                                CallLeaveReason.SdkDriven(
+                                    cause = SdkCause.RING_TIMEOUT,
+                                    message = "Outgoing call was accepted but never joined",
+                                ),
+                            )
+                        }
+                    } else if (_ringingState.compareAndSet(ringingState, RingingState.TimeoutNoAnswer)) {
+                        // reject() returns when the HTTP call finishes. call.rejected is
+                        // applied from the socket after that, and call.ended can be handled
+                        // first. Publishing TimeoutNoAnswer before the request means that
+                        // recompute returns immediately instead of becoming RejectedByAll.
+                        // The follow-up is its own job: call.ended cancels this timer, so
+                        // this flag is cleared only after the timeout publish wins.
+                        isJoinAndRingInProgress.set(false)
+                        ringingLogger.d {
+                            "Updating ringing state $ringingState -> ${RingingState.TimeoutNoAnswer}"
+                        }
+                        previousRingingStates.add(RingingState.TimeoutNoAnswer)
+                        call.stopRingStatePolling()
+                        val leaveMessage = when (ringingState) {
+                            is RingingState.Outgoing -> "Outgoing call timed out with no answer"
+                            else -> "Incoming call timed out with no answer"
+                        }
+                        UserScope(ClientScope()).launch {
+                            try {
+                                call.reject(
+                                    reason = RejectReason.Custom(alias = REJECT_REASON_TIMEOUT),
+                                )
+                            } finally {
+                                call.leave(
+                                    CallLeaveReason.SdkDriven(
+                                        cause = SdkCause.RING_TIMEOUT,
+                                        message = leaveMessage,
+                                    ),
+                                )
+                            }
+                        }
                     }
-
-                    val leaveMessage = when {
-                        acceptedByCallee -> "Outgoing call was accepted but never joined"
-                        ringingState is RingingState.Outgoing -> "Outgoing call timed out with no answer"
-                        else -> "Incoming call timed out with no answer"
-                    }
-                    call.leave(CallLeaveReason.SdkDriven(cause = SdkCause.RING_TIMEOUT, message = leaveMessage))
                 }
             } else {
                 logger.w { "[startRingingTimer] No autoCancelTimeoutMs set - call ring with no timeout" }
@@ -1712,22 +1958,23 @@ public class CallState(
         return participantState
     }
 
-    internal fun getOrCreateMembers(members: List<MemberResponse>) {
+    internal fun getOrCreateMembers(
+        members: List<MemberResponse>,
+        updateRingingState: Boolean = true,
+    ) {
         val memberMap = _members.value.toSortedMap()
 
-        val memberStates = members.map {
+        members.forEach {
             val userId = it.user.id
-            val memberState = if (memberMap.contains(userId)) {
-                memberMap[userId]!!
-            } else {
-                val member = it.toMemberState()
-                memberMap[userId] = member
-                member
+            if (!memberMap.contains(userId)) {
+                memberMap[userId] = it.toMemberState()
             }
         }
         _members.value = memberMap
 
-        updateRingingState()
+        if (updateRingingState) {
+            updateRingingState()
+        }
     }
 
     fun getParticipantBySessionId(sessionId: String): ParticipantState? {
@@ -1754,10 +2001,27 @@ public class CallState(
         _blockedUserIds.value = response.blockedUserIds
         _egress.value = response.egress
         _broadcasting.value = response.egress.broadcasting
-        _session.value = response.session
-        _rejectedBy.value = response.session?.rejectedBy?.keys?.toSet() ?: emptySet()
-        val serverAcceptedBy = response.session?.acceptedBy?.keys?.toSet() ?: emptySet()
-        _acceptedBy.value = acceptedBy.value + serverAcceptedBy
+        val previousSession = _session.value
+        val newSession = response.session
+        val mergedSession = newSession?.let { mergeSessionSnapshot(previousSession, it) }
+        val serverRejectedBy = newSession?.rejectedBy?.keys?.toSet() ?: emptySet()
+        val serverAcceptedBy = newSession?.acceptedBy?.keys?.toSet() ?: emptySet()
+        if (newSession != null && newSession.id == previousSession?.id) {
+            // Same session: merge symmetrically so an in-flight call.get()/join() snapshot
+            // requested before a WebSocket accept/reject never drops what already arrived.
+            // A user the snapshot lists on only one side is removed from the other, so a
+            // missed accept-after-reject can still be corrected by the next snapshot.
+            val acceptedOnly = serverAcceptedBy - serverRejectedBy
+            val rejectedOnly = serverRejectedBy - serverAcceptedBy
+            _rejectedBy.value = (_rejectedBy.value + serverRejectedBy) - acceptedOnly
+            _acceptedBy.value = (_acceptedBy.value + serverAcceptedBy) - rejectedOnly
+        } else {
+            // New or cleared session: replace both sets symmetrically so prior-session entries
+            // never leak into a fresh ring attempt.
+            _rejectedBy.value = serverRejectedBy
+            _acceptedBy.value = serverAcceptedBy
+        }
+        _session.value = mergedSession
         _createdAt.value = response.createdAt
         _updatedAt.value = response.updatedAt
         _endedAt.value = response.endedAt
@@ -1770,10 +2034,54 @@ public class CallState(
         _transcribing.value = response.transcribing
         _team.value = response.team
         _thumbnail.value = response.thumbnails?.imageUrl
-        didUpdateSession(response.session)
+        didUpdateSession(mergedSession)
 
         updateRingingState()
         closedCaptionManager.handleCallUpdate(response)
+    }
+
+    /**
+     * Merges an incoming [CallSessionResponse] into [previous] when both belong to the same
+     * session so an out-of-order event or in-flight HTTP response never narrows the `session`
+     * snapshot's `acceptedBy`, `rejectedBy`, or `missedBy` maps.
+     */
+    private fun mergeSessionSnapshot(
+        previous: CallSessionResponse?,
+        incoming: CallSessionResponse,
+        clearAcceptedUserId: String? = null,
+        clearRejectedUserId: String? = null,
+    ): CallSessionResponse {
+        val prior = previous?.takeIf { it.id == incoming.id }
+        val baseAccepted = if (prior != null) {
+            incoming.acceptedBy + prior.acceptedBy
+        } else {
+            incoming.acceptedBy
+        }
+        val baseRejected = if (prior != null) {
+            incoming.rejectedBy + prior.rejectedBy
+        } else {
+            incoming.rejectedBy
+        }
+        val acceptedOnly = if (prior != null) incoming.acceptedBy.keys - incoming.rejectedBy.keys else emptySet()
+        val rejectedOnly = if (prior != null) incoming.rejectedBy.keys - incoming.acceptedBy.keys else emptySet()
+        val baseMissed = if (prior != null) {
+            incoming.missedBy + prior.missedBy
+        } else {
+            incoming.missedBy
+        }
+        val endedAt = if (prior != null) {
+            prior.endedAt ?: incoming.endedAt
+        } else {
+            incoming.endedAt
+        }
+        return incoming.copy(
+            acceptedBy = (if (clearAcceptedUserId != null) baseAccepted - clearAcceptedUserId else baseAccepted) -
+                rejectedOnly,
+            rejectedBy = (if (clearRejectedUserId != null) baseRejected - clearRejectedUserId else baseRejected) -
+                acceptedOnly,
+            missedBy = baseMissed,
+            endedAt = endedAt,
+        )
     }
 
     /**
@@ -1796,8 +2104,7 @@ public class CallState(
     }
 
     fun updateFromResponse(response: GetOrCreateCallResponse) {
-        val members = response.members
-        updateFromResponse(members)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
         applyCallResponse(response.call)
         publishServerSnapshot()
@@ -1808,22 +2115,22 @@ public class CallState(
     }
 
     fun updateFromResponse(response: UpdateCallResponse) {
-        applyCallResponse(response.call)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
-        updateFromResponse(response.members)
+        applyCallResponse(response.call)
         publishServerSnapshot()
     }
 
     fun updateFromResponse(response: GetCallResponse) {
-        applyCallResponse(response.call)
+        getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
-        updateFromResponse(response.members)
+        applyCallResponse(response.call)
         publishServerSnapshot()
     }
 
     fun updateFromResponse(response: JoinCallResponse) {
         _ownCapabilities.value = response.ownCapabilities
-        updateFromResponse(response.members)
+        getOrCreateMembers(response.members, updateRingingState = false)
         applyCallResponse(response.call)
         publishServerSnapshot()
     }
@@ -1833,9 +2140,9 @@ public class CallState(
     }
 
     fun updateFromResponse(callData: CallStateResponseFields) {
-        applyCallResponse(callData.call)
+        getOrCreateMembers(callData.members, updateRingingState = false)
         _ownCapabilities.value = callData.ownCapabilities
-        updateFromResponse(callData.members)
+        applyCallResponse(callData.call)
         publishServerSnapshot()
     }
 
@@ -2014,6 +2321,8 @@ public class CallState(
 
     internal fun cleanup() {
         previousRingingStates.clear()
+        _hlsPlaybackState.value = null
+        _hlsPlaybackError.value = null
         activeStateGate.cleanup()
         cancelTimeout()
     }

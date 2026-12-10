@@ -24,6 +24,7 @@ import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.result.Error
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
+import io.getstream.video.android.core.DeviceStatus
 import io.getstream.video.android.core.MediaManagerImpl
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.RealtimeConnection
@@ -39,15 +40,19 @@ import io.getstream.video.android.core.call.SfuConnectionResult
 import io.getstream.video.android.core.call.components.CallSessionManager
 import io.getstream.video.android.core.call.connection.Publisher
 import io.getstream.video.android.core.call.connection.Subscriber
+import io.getstream.video.android.core.dispatchers.DispatcherProvider
 import io.getstream.video.android.core.errors.VideoErrorCode
 import io.getstream.video.android.core.events.ICETrickleEvent
 import io.getstream.video.android.core.events.JoinCallResponseEvent
+import io.getstream.video.android.core.events.ParticipantCount
+import io.getstream.video.android.core.events.ParticipantLeftEvent
 import io.getstream.video.android.core.events.SubscriberOfferEvent
 import io.getstream.video.android.core.internal.module.SfuConnectionModule
 import io.getstream.video.android.core.model.IceServer
 import io.getstream.video.android.core.socket.common.ConnectionConf
 import io.getstream.video.android.core.socket.sfu.SfuSocketConnection
 import io.getstream.video.android.core.socket.sfu.state.SfuSocketState
+import io.getstream.video.android.core.trace.Tracer
 import io.getstream.webrtc.PeerConnection
 import io.getstream.webrtc.SessionDescription
 import io.mockk.MockKAnnotations
@@ -58,13 +63,17 @@ import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.impl.annotations.RelaxedMockK
 import io.mockk.mockk
+import io.mockk.mockkConstructor
 import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import junit.framework.TestCase.assertEquals
+import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertNotNull
 import junit.framework.TestCase.assertNull
 import junit.framework.TestCase.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -76,20 +85,23 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import stream.video.sfu.event.ReconnectDetails
-import stream.video.sfu.models.ParticipantCount
+import stream.video.sfu.models.Participant
 import stream.video.sfu.models.PeerType
 import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.VideoDimension
 import stream.video.sfu.models.WebsocketReconnectStrategy
+import stream.video.sfu.signal.SendStatsResponse
 import stream.video.sfu.signal.StartNoiseCancellationRequest
 import stream.video.sfu.signal.StopNoiseCancellationRequest
 import stream.video.sfu.signal.UpdateMuteStatesResponse
+import stream.video.sfu.signal.UpdateSubscriptionsResponse
 import java.io.InterruptedIOException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -494,6 +506,109 @@ class RtcSessionTest2 {
 
     @Suppress("DEPRECATION")
     @Test
+    fun `connectInternal carries the SFU reconnect strategy of a temporary disconnect`() =
+        runTest(testDispatcher) {
+            val sfuSocketStateFlow = MutableStateFlow<SfuSocketState>(
+                SfuSocketState.Disconnected.Stopped,
+            )
+            val mockSocketConnection = mockk<SfuSocketConnection>(relaxed = true)
+            every { mockSocketConnection.state() } returns sfuSocketStateFlow
+            coEvery { mockSocketConnection.connect(any()) } coAnswers {
+                sfuSocketStateFlow.value =
+                    SfuSocketState.Disconnected.DisconnectedTemporarily(
+                        Error.NetworkError(
+                            message = "PARTICIPANT_NOT_FOUND",
+                            serverErrorCode = VideoErrorCode.SOCKET_FAILURE.code,
+                            statusCode = -1,
+                        ),
+                        WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                    )
+            }
+            val sfuSocketModule = mockk<SfuConnectionModule>(relaxed = true)
+            every { sfuSocketModule.socketConnection } returns mockSocketConnection
+
+            val rtcSession = spyk(
+                RtcSession(
+                    client = mockStreamVideo,
+                    powerManager = mockPowerManager,
+                    call = mockCall,
+                    sessionManager = CallSessionManager(),
+                    sessionId = "test-session-id",
+                    apiKey = "test-api-key",
+                    lifecycle = mockLifecycle,
+                    sfuUrl = "https://test-sfu.stream.com",
+                    sfuWsUrl = "wss://test-sfu.stream.com",
+                    sfuToken = "fake-sfu-token",
+                    sfuName = "test-sfu-edge",
+                    clientImpl = mockVideoClient,
+                    coroutineScope = testScope,
+                    remoteIceServers = emptyList(),
+                    sfuConnectionModuleProvider = { sfuSocketModule },
+                    sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+                ),
+            )
+            coJustRun { rtcSession.sendCallStats(any(), any()) }
+
+            val result = rtcSession.connectInternal()
+
+            assertTrue(result is SfuConnectionResult.Failure)
+            assertEquals(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                (result as SfuConnectionResult.Failure).reconnectStrategy,
+            )
+        }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun `connectInternal leaves the reconnect strategy empty on a permanent disconnect`() =
+        runTest(testDispatcher) {
+            val sfuSocketStateFlow = MutableStateFlow<SfuSocketState>(
+                SfuSocketState.Disconnected.Stopped,
+            )
+            val mockSocketConnection = mockk<SfuSocketConnection>(relaxed = true)
+            every { mockSocketConnection.state() } returns sfuSocketStateFlow
+            coEvery { mockSocketConnection.connect(any()) } coAnswers {
+                sfuSocketStateFlow.value = SfuSocketState.Disconnected.DisconnectedPermanently(
+                    Error.NetworkError(
+                        message = "permanent auth error",
+                        serverErrorCode = 0,
+                        statusCode = -1,
+                    ),
+                )
+            }
+            val sfuSocketModule = mockk<SfuConnectionModule>(relaxed = true)
+            every { sfuSocketModule.socketConnection } returns mockSocketConnection
+
+            val rtcSession = spyk(
+                RtcSession(
+                    client = mockStreamVideo,
+                    powerManager = mockPowerManager,
+                    call = mockCall,
+                    sessionManager = CallSessionManager(),
+                    sessionId = "test-session-id",
+                    apiKey = "test-api-key",
+                    lifecycle = mockLifecycle,
+                    sfuUrl = "https://test-sfu.stream.com",
+                    sfuWsUrl = "wss://test-sfu.stream.com",
+                    sfuToken = "fake-sfu-token",
+                    sfuName = "test-sfu-edge",
+                    clientImpl = mockVideoClient,
+                    coroutineScope = testScope,
+                    remoteIceServers = emptyList(),
+                    sfuConnectionModuleProvider = { sfuSocketModule },
+                    sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+                ),
+            )
+            coJustRun { rtcSession.sendCallStats(any(), any()) }
+
+            val result = rtcSession.connectInternal()
+
+            assertTrue(result is SfuConnectionResult.Failure)
+            assertEquals(null, (result as SfuConnectionResult.Failure).reconnectStrategy)
+        }
+
+    @Suppress("DEPRECATION")
+    @Test
     fun `connectInternal returns non-recoverable Failed on a permanent disconnect`() =
         runTest(testDispatcher) {
             val sfuSocketStateFlow = MutableStateFlow<SfuSocketState>(
@@ -604,6 +719,60 @@ class RtcSessionTest2 {
                     },
                 )
             }
+        }
+
+    @Test
+    fun `isAwaitingSfuJoin clears once the SFU accepts the join and survives a temporary disconnect`() =
+        runTest(testDispatcher) {
+            val sfuSocketStateFlow = MutableStateFlow<SfuSocketState>(
+                SfuSocketState.Disconnected.Stopped,
+            )
+            val rtcSession = joinTrackingSession(sfuSocketStateFlow) {
+                sfuSocketStateFlow.value = SfuSocketState.Connected(mockk(relaxed = true))
+            }
+            assertTrue(rtcSession.isAwaitingSfuJoin)
+
+            assertEquals(SfuConnectionResult.Success, rtcSession.connectInternal())
+            assertFalse(rtcSession.isAwaitingSfuJoin)
+
+            sfuSocketStateFlow.value = SfuSocketState.Disconnected.DisconnectedTemporarily(
+                Error.NetworkError(message = "socket dropped", serverErrorCode = 0, statusCode = -1),
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+            )
+            testScope.testScheduler.advanceUntilIdle()
+
+            assertFalse(rtcSession.isAwaitingSfuJoin)
+
+            rtcSession.cleanup()
+
+            assertTrue(rtcSession.isAwaitingSfuJoin)
+        }
+
+    @Test
+    fun `isAwaitingSfuJoin stays true when the join response times out`() =
+        runTest(testDispatcher) {
+            val sfuSocketStateFlow = MutableStateFlow<SfuSocketState>(
+                SfuSocketState.Disconnected.Stopped,
+            )
+            val rtcSession = joinTrackingSession(sfuSocketStateFlow) {
+                sfuSocketStateFlow.value = SfuSocketState.Disconnected.DisconnectedTemporarily(
+                    Error.NetworkError(
+                        message = VideoErrorCode.SFU_JOIN_RESPONSE_TIMEOUT.description,
+                        serverErrorCode = VideoErrorCode.SFU_JOIN_RESPONSE_TIMEOUT.code,
+                        statusCode = -1,
+                    ),
+                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                )
+            }
+
+            val result = rtcSession.connectInternal()
+            testScope.testScheduler.advanceUntilIdle()
+
+            assertTrue(
+                "Expected SfuConnectionResult.Failure but got $result",
+                result is SfuConnectionResult.Failure,
+            )
+            assertTrue(rtcSession.isAwaitingSfuJoin)
         }
 
     @Test
@@ -1201,6 +1370,43 @@ class RtcSessionTest2 {
         }
     }
 
+    /**
+     * Builds a session whose socket connection publishes [sfuSocketStateFlow] and runs
+     * [onConnect] when [RtcSession.connectInternal] connects.
+     */
+    private fun joinTrackingSession(
+        sfuSocketStateFlow: MutableStateFlow<SfuSocketState>,
+        onConnect: () -> Unit,
+    ): RtcSession {
+        val mockSocketConnection = mockk<SfuSocketConnection>(relaxed = true)
+        every { mockSocketConnection.state() } returns sfuSocketStateFlow
+        coEvery { mockSocketConnection.connect(any()) } coAnswers { onConnect() }
+        val sfuSocketModule = mockk<SfuConnectionModule>(relaxed = true)
+        every { sfuSocketModule.socketConnection } returns mockSocketConnection
+        val rtcSession = spyk(
+            RtcSession(
+                client = mockStreamVideo,
+                powerManager = mockPowerManager,
+                call = mockCall,
+                sessionManager = CallSessionManager(),
+                sessionId = "test-session-id",
+                apiKey = "test-api-key",
+                lifecycle = mockLifecycle,
+                sfuUrl = "https://test-sfu.stream.com",
+                sfuWsUrl = "wss://test-sfu.stream.com",
+                sfuToken = "fake-sfu-token",
+                sfuName = "test-sfu-edge",
+                clientImpl = mockVideoClient,
+                coroutineScope = testScope,
+                remoteIceServers = emptyList(),
+                sfuConnectionModuleProvider = { sfuSocketModule },
+                sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+            ),
+        )
+        coJustRun { rtcSession.sendCallStats(any(), any()) }
+        return rtcSession
+    }
+
     private fun muteSyncEnabled(rtcSession: RtcSession): AtomicBoolean {
         val field = RtcSession::class.java.getDeclaredField("muteSyncEnabled")
         field.isAccessible = true
@@ -1220,7 +1426,7 @@ class RtcSessionTest2 {
         }
         every {
             mockCall.peerConnectionFactory.makeSubscriber(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         } returns subscriberMock
         val mockModule = mockk<SfuConnectionModule>(relaxed = true) {
@@ -1250,6 +1456,352 @@ class RtcSessionTest2 {
         return rtcSession to publisherMock
     }
 
+    @Test
+    fun `updateTrackDimensions before SFU join records dimensions locally and skips updateSubscriptions until connectRtc`() =
+        runTest(dispatcherRule.testDispatcher) {
+            val signalService = mockk<SignalServerService>(relaxed = true)
+            coEvery { signalService.updateSubscriptions(any()) } returns UpdateSubscriptionsResponse()
+            val (rtcSession, socketStateFlow, _) = preJoinSession(signalService, backgroundScope)
+            val remoteParticipant = mockRemoteParticipant(
+                sessionId = "remote-session",
+                userId = "remote-user",
+                videoEnabled = true,
+            )
+            participantsFlow.value = listOf(remoteParticipant)
+            remoteParticipantsFlow.value = listOf(remoteParticipant)
+
+            val recordedDimension = VideoDimension(width = 320, height = 480)
+            rtcSession.updateTrackDimensions(
+                sessionId = "remote-session",
+                trackType = TrackType.TRACK_TYPE_VIDEO,
+                visible = true,
+                dimensions = recordedDimension,
+            )
+            advanceTimeBy(301)
+            testScheduler.runCurrent()
+
+            // Viewport dimensions are stored locally, but no RPC goes out before SFU join.
+            val stored = rtcSession.subscriber.value!!
+                .viewportDimensions()["remote-session"]
+                ?.get(TrackType.TRACK_TYPE_VIDEO)
+            assertNotNull(stored)
+            assertEquals(recordedDimension, stored!!.dimensions)
+            assertEquals(true, stored.visible)
+            coVerify(exactly = 0) { signalService.updateSubscriptions(any()) }
+
+            // Once JoinCallResponseEvent arrives and connectRtc() runs, subscriptions are sent
+            // with the dimensions recorded before join acceptance.
+            val joinEvent = realJoinResponseEvent()
+            socketStateFlow.value = SfuSocketState.Connected(joinEvent)
+            rtcSession.handleEvent(joinEvent)
+            advanceTimeBy(301)
+            testScheduler.runCurrent()
+
+            coVerify(exactly = 1) {
+                signalService.updateSubscriptions(
+                    match { request ->
+                        request.tracks.any { track ->
+                            track.session_id == "remote-session" &&
+                                track.track_type == TrackType.TRACK_TYPE_VIDEO &&
+                                track.dimension == recordedDimension
+                        }
+                    },
+                )
+            }
+            rtcSession.cleanup()
+        }
+
+    @Test
+    fun `trackOverridesHandler before SFU join records overrides locally and skips updateSubscriptions until connectRtc`() =
+        runTest(dispatcherRule.testDispatcher) {
+            val signalService = mockk<SignalServerService>(relaxed = true)
+            coEvery { signalService.updateSubscriptions(any()) } returns UpdateSubscriptionsResponse()
+            val (rtcSession, socketStateFlow, _) = preJoinSession(signalService, backgroundScope)
+            val remoteParticipant = mockRemoteParticipant(
+                sessionId = "remote-session",
+                userId = "remote-user",
+                videoEnabled = true,
+            )
+            participantsFlow.value = listOf(remoteParticipant)
+            remoteParticipantsFlow.value = listOf(remoteParticipant)
+
+            val overrideDimension = VideoDimension(width = 240, height = 320)
+            rtcSession.trackOverridesHandler.updateOverrides(
+                sessionIds = listOf("remote-session"),
+                dimensions = overrideDimension,
+            )
+            advanceTimeBy(301)
+            testScheduler.runCurrent()
+
+            coVerify(exactly = 0) { signalService.updateSubscriptions(any()) }
+
+            val joinEvent = realJoinResponseEvent()
+            socketStateFlow.value = SfuSocketState.Connected(joinEvent)
+            rtcSession.handleEvent(joinEvent)
+            advanceTimeBy(301)
+            testScheduler.runCurrent()
+
+            coVerify(exactly = 1) {
+                signalService.updateSubscriptions(
+                    match { request ->
+                        request.tracks.any { track ->
+                            track.session_id == "remote-session" &&
+                                track.dimension == overrideDimension
+                        }
+                    },
+                )
+            }
+            rtcSession.cleanup()
+        }
+
+    @Test
+    fun `ParticipantLeftEvent before SFU join cleans up local state without sending updateSubscriptions`() =
+        runTest(dispatcherRule.testDispatcher) {
+            val signalService = mockk<SignalServerService>(relaxed = true)
+            coEvery { signalService.updateSubscriptions(any()) } returns UpdateSubscriptionsResponse()
+            val (rtcSession, _, _) = preJoinSession(signalService, backgroundScope)
+            val remoteParticipant = mockRemoteParticipant(
+                sessionId = "remote-session",
+                userId = "remote-user",
+                videoEnabled = true,
+            )
+            participantsFlow.value = listOf(remoteParticipant)
+            remoteParticipantsFlow.value = listOf(remoteParticipant)
+
+            rtcSession.updateTrackDimensions(
+                sessionId = "remote-session",
+                trackType = TrackType.TRACK_TYPE_VIDEO,
+                visible = true,
+                dimensions = VideoDimension(width = 320, height = 480),
+            )
+            assertNotNull(rtcSession.subscriber.value!!.viewportDimensions()["remote-session"])
+
+            val leaving = Participant(session_id = "remote-session", user_id = "remote-user")
+            rtcSession.handleEvent(ParticipantLeftEvent(leaving, callCid = "default:call-id"))
+            advanceTimeBy(301)
+            testScheduler.runCurrent()
+
+            assertNull(rtcSession.subscriber.value!!.viewportDimensions()["remote-session"])
+            coVerify(exactly = 0) { signalService.updateSubscriptions(any()) }
+        }
+
+    @Test
+    fun `sendCallStats is skipped before SFU join acceptance including connectInternal failure and timeout`() =
+        runTest(dispatcherRule.testDispatcher) {
+            val signalService = mockk<SignalServerService>(relaxed = true)
+            coEvery { signalService.sendStats(any()) } returns SendStatsResponse()
+            every { mockVideoClient.connectionTimeoutInMs } returns 50L
+
+            // 1. Direct sendCallStats before join acceptance
+            val (directSession, _, _) = preJoinSession(signalService, backgroundScope)
+            directSession.sendCallStats()
+            coVerify(exactly = 0) { signalService.sendStats(any()) }
+
+            // 2. connectInternal disconnect failure before join acceptance
+            val (disconnectSession, disconnectStateFlow, disconnectSocket) = preJoinSession(
+                signalService,
+                backgroundScope,
+            )
+            coEvery { disconnectSocket.connect(any()) } coAnswers {
+                disconnectStateFlow.value = SfuSocketState.Disconnected.DisconnectedTemporarily(
+                    Error.NetworkError(
+                        message = VideoErrorCode.SFU_JOIN_RESPONSE_TIMEOUT.description,
+                        serverErrorCode = VideoErrorCode.SFU_JOIN_RESPONSE_TIMEOUT.code,
+                        statusCode = -1,
+                    ),
+                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                )
+            }
+            val disconnectResult = disconnectSession.connectInternal()
+            assertTrue(disconnectResult is SfuConnectionResult.Failure)
+            coVerify(exactly = 0) { signalService.sendStats(any()) }
+
+            // 3. connectInternal socket state observation timeout before join acceptance
+            val (timeoutSession, timeoutStateFlow, timeoutSocket) = preJoinSession(
+                signalService,
+                backgroundScope,
+            )
+            coEvery { timeoutSocket.connect(any()) } coAnswers {
+                timeoutStateFlow.value = SfuSocketState.Connecting(
+                    mockk<ConnectionConf.SfuConnectionConf>(relaxed = true),
+                )
+            }
+            val timeoutDeferred = async { timeoutSession.connectInternal() }
+            advanceTimeBy(1_101L)
+            val timeoutResult = timeoutDeferred.await()
+            assertTrue(timeoutResult is SfuConnectionResult.Failure)
+            coVerify(exactly = 0) { signalService.sendStats(any()) }
+        }
+
+    @Test
+    fun `sendCallStats sends stats after SFU join acceptance and remains enabled for disconnect telemetry`() =
+        runTest(dispatcherRule.testDispatcher) {
+            mockkConstructor(JSONArray::class)
+            every { anyConstructed<JSONArray>().toString() } returns "[]"
+            val signalService = mockk<SignalServerService>(relaxed = true)
+            coEvery { signalService.sendStats(any()) } returns SendStatsResponse()
+            val (rtcSession, socketStateFlow, mockSocket) = preJoinSession(
+                signalService,
+                backgroundScope,
+            )
+            coEvery { mockSocket.connect(any()) } coAnswers {
+                socketStateFlow.value = SfuSocketState.Connected(mockk(relaxed = true))
+            }
+
+            val result = rtcSession.connectInternal()
+            assertEquals(SfuConnectionResult.Success, result)
+            // Connection-time stats sent once the SFU accepted the join.
+            coVerify(exactly = 1) { signalService.sendStats(any()) }
+
+            // Socket temporarily drops later (e.g. fast reconnect / teardown telemetry).
+            socketStateFlow.value = SfuSocketState.Disconnected.DisconnectedTemporarily(
+                Error.NetworkError("drop", 0, -1),
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+            )
+            testScheduler.advanceUntilIdle()
+
+            rtcSession.sendCallStats()
+            coVerify(exactly = 2) { signalService.sendStats(any()) }
+        }
+
+    @Test
+    fun `setMuteState before SFU join records local state and skips updateMuteStates until connectRtc`() =
+        runTest(dispatcherRule.testDispatcher) {
+            DispatcherProvider.Default = dispatcherRule.testDispatcher
+            try {
+                val signalService = mockk<SignalServerService>(relaxed = true)
+                coEvery { signalService.updateMuteStates(any()) } returns UpdateMuteStatesResponse()
+                ownCapabilitiesFlow.value = listOf(OwnCapability.SendAudio)
+                every { mockMediaManager.camera.status } returns MutableStateFlow(DeviceStatus.Disabled)
+                every { mockMediaManager.microphone.status } returns MutableStateFlow(DeviceStatus.Enabled)
+                every { mockMediaManager.screenShare.status } returns MutableStateFlow(DeviceStatus.Disabled)
+
+                val (rtcSession, socketStateFlow, _) = preJoinSession(
+                    signalService,
+                    backgroundScope,
+                )
+                val publisherMock = mockk<Publisher>(relaxed = true) {
+                    every {
+                        iceState
+                    } returns MutableStateFlow(io.getstream.webrtc.PeerConnection.IceConnectionState.CONNECTED)
+                }
+                val audioTrack = mockk<io.getstream.webrtc.AudioTrack>(relaxed = true)
+                coEvery {
+                    publisherMock.publishStream(any(), TrackType.TRACK_TYPE_AUDIO)
+                } returns audioTrack
+                rtcSession.publisher.value = publisherMock
+
+                // Gate starts closed before JoinCallResponseEvent / connectRtc().
+                assertEquals(false, muteSyncEnabled(rtcSession).get())
+
+                rtcSession.createAndPublishAudioTrack()
+                testScheduler.advanceUntilIdle()
+
+                assertEquals(true, rtcSession.muteState.value[TrackType.TRACK_TYPE_AUDIO])
+                coVerify(exactly = 0) { signalService.updateMuteStates(any()) }
+
+                // Join accepted -> connectRtc() opens mute sync and starts media collectors.
+                val joinEvent = realJoinResponseEvent()
+                socketStateFlow.value = SfuSocketState.Connected(joinEvent)
+                rtcSession.handleEvent(joinEvent)
+                testScheduler.advanceUntilIdle()
+
+                assertEquals(true, muteSyncEnabled(rtcSession).get())
+
+                // connectRtc() restarts listenToMediaChanges(), which replays the enabled microphone
+                // state and sends UpdateMuteStatesRequest without any extra caller trigger.
+                coVerify(atLeast = 1) {
+                    signalService.updateMuteStates(
+                        match { request ->
+                            request.mute_states.any {
+                                it.track_type == TrackType.TRACK_TYPE_AUDIO && !it.muted
+                            }
+                        },
+                    )
+                }
+                rtcSession.cleanup()
+            } finally {
+                DispatcherProvider.Default = Dispatchers.Default
+            }
+        }
+
+    private fun realJoinResponseEvent(
+        publishOptions: List<PublishOption> = emptyList(),
+    ): JoinCallResponseEvent = JoinCallResponseEvent(
+        callState = stream.video.sfu.models.CallState(),
+        participantCount = ParticipantCount(total = 1, anonymous = 0),
+        fastReconnectDeadlineSeconds = 30,
+        isReconnected = false,
+        publishOptions = publishOptions,
+    )
+
+    private fun mockRemoteParticipant(
+        sessionId: String,
+        userId: String,
+        videoEnabled: Boolean,
+    ): ParticipantState = mockk(relaxed = true) {
+        every { this@mockk.sessionId } returns sessionId
+        every { this@mockk.userId } returns MutableStateFlow(userId)
+        every { this@mockk.videoEnabled } returns MutableStateFlow(videoEnabled)
+        every { this@mockk.screenSharingEnabled } returns MutableStateFlow(false)
+    }
+
+    private fun preJoinSession(
+        signalService: SignalServerService,
+        scope: CoroutineScope,
+    ): Triple<RtcSession, MutableStateFlow<SfuSocketState>, SfuSocketConnection> {
+        val connectionFlow = MutableStateFlow<RealtimeConnection>(RealtimeConnection.InProgress)
+        every { mockCallState.connection } returns connectionFlow
+        every { mockCallState._connection } returns connectionFlow
+        val socketStateFlow = MutableStateFlow<SfuSocketState>(SfuSocketState.Disconnected.Stopped)
+        val mockSocket = mockk<SfuSocketConnection>(relaxed = true)
+        every { mockSocket.state() } returns socketStateFlow
+        every { mockSocket.events() } returns MutableSharedFlow()
+        every { mockSocket.whenConnected(any<Long>(), any(), any()) } answers {
+            val callback = thirdArg<suspend (String) -> Unit>()
+            scope.launch {
+                callback("connection-id")
+            }
+            Unit
+        }
+        val mockModule = mockk<SfuConnectionModule>(relaxed = true)
+        every { mockModule.api } returns signalService
+        every { mockModule.socketConnection } returns mockSocket
+
+        val realSubscriber = Subscriber(
+            sessionId = "session-id",
+            sfuClient = signalService,
+            coroutineScope = scope,
+            tracer = Tracer("sub-test"),
+            rejoin = {},
+            fastReconnect = {},
+            onIceCandidateRequest = null,
+            sfuConnectionModule = mockModule,
+            incomingAudioPreference = io.getstream.video.android.core.call.components.IncomingAudioPreference(),
+        )
+        val rtcSession = RtcSession(
+            client = mockStreamVideo,
+            powerManager = mockPowerManager,
+            call = mockCall,
+            sessionManager = CallSessionManager(),
+            sessionId = "session-id",
+            apiKey = "api-key",
+            lifecycle = mockLifecycle,
+            sfuUrl = "https://test-sfu.stream.com",
+            sfuWsUrl = "wss://test-sfu.stream.com",
+            sfuToken = "fake-sfu-token",
+            sfuName = "test-sfu-edge",
+            clientImpl = mockVideoClient,
+            coroutineScope = scope,
+            rtcSessionScope = scope,
+            remoteIceServers = emptyList(),
+            sfuConnectionModuleProvider = { mockModule },
+            sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+        )
+        rtcSession.subscriber.value = realSubscriber
+        return Triple(rtcSession, socketStateFlow, mockSocket)
+    }
+
     private fun noiseCancellationSession(
         signalService: SignalServerService,
     ): Pair<RtcSession, SfuConnectionModule> {
@@ -1276,5 +1828,111 @@ class RtcSessionTest2 {
             sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
         )
         return rtcSession to mockModule
+    }
+
+    @Test
+    fun `updatePublishState keeps remote audio muted when incoming audio is disabled`() = runTest(
+        UnconfinedTestDispatcher(),
+    ) {
+        val sessionManager = CallSessionManager()
+        sessionManager.updateIncomingAudioPreference(enabled = false, sessionIds = null)
+        every { mockCallState.getParticipantBySessionId(any()) } returns null
+
+        val rtcSession = RtcSession(
+            client = mockStreamVideo,
+            powerManager = mockPowerManager,
+            call = mockCall,
+            sessionManager = sessionManager,
+            sessionId = "local-session",
+            apiKey = "api-key",
+            lifecycle = mockLifecycle,
+            sfuUrl = "https://test-sfu.stream.com",
+            sfuWsUrl = "wss://test-sfu.stream.com",
+            sfuToken = "fake-sfu-token",
+            sfuName = "test-sfu-edge",
+            clientImpl = mockVideoClient,
+            coroutineScope = testScope,
+            rtcSessionScope = testScope,
+            remoteIceServers = emptyList(),
+            sfuConnectionModuleProvider = { mockk(relaxed = true) },
+            sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+        )
+        val audioTrack = mockk<io.getstream.video.android.core.model.AudioTrack>(relaxed = true)
+        every { audioTrack.asAudioTrack() } returns audioTrack
+        val subscriberMock = mockk<Subscriber>(relaxed = true) {
+            every { getTrack("remote-s1", TrackType.TRACK_TYPE_AUDIO) } returns audioTrack
+        }
+        rtcSession.subscriber.value = subscriberMock
+
+        rtcSession.updatePublishState(
+            userId = "remote-user",
+            sessionId = "remote-s1",
+            trackType = TrackType.TRACK_TYPE_AUDIO,
+            videoEnabled = true,
+            audioEnabled = true,
+            paused = false,
+        )
+
+        verify(exactly = 1) { audioTrack.enableAudio(false) }
+        verify(exactly = 0) { audioTrack.enableAudio(true) }
+    }
+
+    @Test
+    fun `updatePublishState respects per-session incoming audio override`() = runTest(
+        UnconfinedTestDispatcher(),
+    ) {
+        val sessionManager = CallSessionManager()
+        sessionManager.updateIncomingAudioPreference(enabled = false, sessionIds = listOf("s1"))
+        every { mockCallState.getParticipantBySessionId(any()) } returns null
+
+        val rtcSession = RtcSession(
+            client = mockStreamVideo,
+            powerManager = mockPowerManager,
+            call = mockCall,
+            sessionManager = sessionManager,
+            sessionId = "local-session",
+            apiKey = "api-key",
+            lifecycle = mockLifecycle,
+            sfuUrl = "https://test-sfu.stream.com",
+            sfuWsUrl = "wss://test-sfu.stream.com",
+            sfuToken = "fake-sfu-token",
+            sfuName = "test-sfu-edge",
+            clientImpl = mockVideoClient,
+            coroutineScope = testScope,
+            rtcSessionScope = testScope,
+            remoteIceServers = emptyList(),
+            sfuConnectionModuleProvider = { mockk(relaxed = true) },
+            sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+        )
+        val s1Audio = mockk<io.getstream.video.android.core.model.AudioTrack>(relaxed = true)
+        val s2Audio = mockk<io.getstream.video.android.core.model.AudioTrack>(relaxed = true)
+        every { s1Audio.asAudioTrack() } returns s1Audio
+        every { s2Audio.asAudioTrack() } returns s2Audio
+        val subscriberMock = mockk<Subscriber>(relaxed = true) {
+            every { getTrack("s1", TrackType.TRACK_TYPE_AUDIO) } returns s1Audio
+            every { getTrack("s2", TrackType.TRACK_TYPE_AUDIO) } returns s2Audio
+        }
+        rtcSession.subscriber.value = subscriberMock
+
+        rtcSession.updatePublishState(
+            userId = "u1",
+            sessionId = "s1",
+            trackType = TrackType.TRACK_TYPE_AUDIO,
+            videoEnabled = true,
+            audioEnabled = true,
+            paused = false,
+        )
+        rtcSession.updatePublishState(
+            userId = "u2",
+            sessionId = "s2",
+            trackType = TrackType.TRACK_TYPE_AUDIO,
+            videoEnabled = true,
+            audioEnabled = true,
+            paused = false,
+        )
+
+        verify(exactly = 1) { s1Audio.enableAudio(false) }
+        verify(exactly = 0) { s1Audio.enableAudio(true) }
+        verify(exactly = 1) { s2Audio.enableAudio(true) }
     }
 }

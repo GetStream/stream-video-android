@@ -99,4 +99,23 @@ class AudioSwitchControllerTest {
 
         verify(exactly = 0) { anyConstructed<StreamAudioSwitch>().selectDevice(any()) }
     }
+
+    @Test
+    fun `stop without releasing active routing skips AudioSwitch stop`() {
+        // A started StreamAudioSwitch already holds communication mode and audio focus.
+        controller.start()
+
+        controller.stop(releaseActiveAudioRouting = false)
+
+        verify(exactly = 0) { anyConstructed<StreamAudioSwitch>().stop() }
+    }
+
+    @Test
+    fun `stop releasing active routing stops AudioSwitch`() {
+        controller.start()
+
+        controller.stop(releaseActiveAudioRouting = true)
+
+        verify(exactly = 1) { anyConstructed<StreamAudioSwitch>().stop() }
+    }
 }
