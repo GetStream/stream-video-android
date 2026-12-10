@@ -368,6 +368,13 @@ public open class RtcSession internal constructor(
      */
     private val hasJoinedSfu = AtomicBoolean(false)
 
+    /**
+     * True while the SFU has not yet accepted this session's join. There is no SFU session to
+     * resume yet, so the reconnect loop uses REJOIN instead of FAST.
+     */
+    internal val isAwaitingSfuJoin: Boolean
+        get() = !hasJoinedSfu.get()
+
     private val oneBasedSessionCounter = sessionCounter + 1
 
     /**
