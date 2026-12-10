@@ -23,10 +23,13 @@ import io.getstream.video.android.core.call.stats.model.RtcStatsReport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Periodically collects WebRTC stats for a call, reports them to the SFU, and exposes
@@ -55,10 +58,17 @@ internal class CallStatsReporter(
 
     fun start(reportingIntervalMs: Long = DEFAULT_REPORTING_INTERVAL_MS) {
         val intervalMs = reportingIntervalMs.takeIf { it > 0 } ?: DEFAULT_REPORTING_INTERVAL_MS
-        callStatsReportingJob?.cancel()
-        state.stats.publisher.resetAudioBitrateBaseline()
-        state.stats.subscriber.resetAudioBitrateBaseline()
+        val previousJob = callStatsReportingJob
+        previousJob?.cancel()
         callStatsReportingJob = scope.launch {
+            // updateFromRTCStats does not suspend, so cancel() does not stop a pass that
+            // is already past the session check. Wait for that pass to finish before
+            // clearing the bitrate baseline, or it writes the previous session's counters
+            // on top of the reset and the next sample is wrong.
+            awaitCancelledReportingJob(previousJob)
+            ensureActive()
+            state.stats.publisher.resetAudioBitrateBaseline()
+            state.stats.subscriber.resetAudioBitrateBaseline()
             // Refresh local observers immediately so a rejoin or migration does not keep
             // exposing the previous session's frozen report while waiting for the first
             // interval tick. Connection-time stats are already reported on SFU connect, so
@@ -72,6 +82,19 @@ internal class CallStatsReporter(
                 collectStats()
                 sessionManager.session.value?.sendCallStats()
             }
+        }
+    }
+
+    /**
+     * Waits until [previousJob] has left its in-flight stats pass.
+     *
+     * The wait stays on [NonCancellable] so a newer [start] that joins this job cannot
+     * clear the baseline while that pass is still writing.
+     */
+    private suspend fun awaitCancelledReportingJob(previousJob: Job?) {
+        if (previousJob == null) return
+        withContext(NonCancellable) {
+            previousJob.join()
         }
     }
 

@@ -21,6 +21,7 @@ import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.CallStats
 import io.getstream.video.android.core.call.RtcSession
+import io.getstream.video.android.core.call.connection.Subscriber
 import io.getstream.video.android.core.call.stats.model.RtcStatsReport
 import io.mockk.coEvery
 import io.mockk.coJustRun
@@ -28,9 +29,14 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -39,6 +45,9 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.webrtc.RTCStats
 import org.webrtc.RTCStatsReport
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallStatsReporterTest {
@@ -309,11 +318,94 @@ class CallStatsReporterTest {
             advanceTimeBy(10_000L)
             runCurrent()
 
-            // Cancelling the reporter must propagate CancellationException instead of swallowing it
-            // and overwriting statsReport with a null/partial report.
+            // The pre-fix path caught CancellationException and still published a new
+            // report. Subscriber bytes stayed 7_500 either way, so lock the report
+            // instance and the history instead of the byte count.
+            val reportBeforeStop = reporter.statsReport.value
+            val historyBeforeStop = reporter.statLatencyHistory.value.toList()
+
             reporter.stop()
             runCurrent()
 
+            assertThat(reporter.statsReport.value).isSameInstanceAs(reportBeforeStop)
+            assertThat(reporter.statLatencyHistory.value).isEqualTo(historyBeforeStop)
             assertThat(subscriberBytes(reporter)).isEqualTo(7_500L)
+        }
+
+    @Test
+    fun `restart joins an in-flight stats pass before resetting the bitrate baseline`() =
+        runBlocking {
+            val dispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+            val scope = CoroutineScope(SupervisorJob() + dispatcher)
+            val enteredInFlightUpdate = CountDownLatch(1)
+            val releaseInFlightUpdate = CountDownLatch(1)
+            try {
+                val sessionManager = CallSessionManager()
+                var statsPasses = 0
+                val oldSubscriber = mockk<Subscriber>(relaxed = true)
+                every { oldSubscriber.trackIdToParticipant() } answers {
+                    statsPasses += 1
+                    if (statsPasses == 2) {
+                        enteredInFlightUpdate.countDown()
+                        check(releaseInFlightUpdate.await(5, TimeUnit.SECONDS)) {
+                            "in-flight stats pass was not released"
+                        }
+                    }
+                    emptyMap()
+                }
+                val oldSession = mockSession()
+                every { oldSession.subscriber } returns MutableStateFlow<Subscriber?>(oldSubscriber)
+                coEvery { oldSession.getPublisherStats() } returns null
+                coEvery { oldSession.getSubscriberStats() } returns
+                    inboundAudioReport(bytesReceived = 1_000L, timestampUs = 1_000_000L)
+                sessionManager.setActiveSession(oldSession)
+
+                val call = mockk<Call>(relaxed = true)
+                every { call.session } returns sessionManager.session
+                every { call.camera.resolution } returns MutableStateFlow(null)
+                every { call.camera.availableResolutions } returns MutableStateFlow(emptyList())
+                val state = mockk<CallState>(relaxed = true)
+                every { state.stats } returns CallStats(call, scope)
+                val reporter = CallStatsReporter(
+                    type = "default",
+                    id = "call-1",
+                    scope = scope,
+                    sessionManager = sessionManager,
+                    state = state,
+                )
+
+                reporter.start(reportingIntervalMs = 20L)
+                check(enteredInFlightUpdate.await(5, TimeUnit.SECONDS)) {
+                    "in-flight stats pass did not reach the bitrate update"
+                }
+                assertThat(state.stats.subscriber.lastAudioBytes).isEqualTo(1_000L)
+
+                val newSession = mockSession()
+                coEvery { newSession.getPublisherStats() } returns null
+                coEvery { newSession.getSubscriberStats() } returns
+                    inboundAudioReport(bytesReceived = 2_000L, timestampUs = 5_000_000L)
+                sessionManager.setActiveSession(newSession)
+                reporter.start(reportingIntervalMs = 20L)
+
+                // start() only schedules the new loop. The previous pass still holds the
+                // single stats thread inside updateFromRTCStats, so the baseline reset must
+                // not have run yet. Resetting here is the race: that pass would then seed
+                // the new baseline with the previous session's counters.
+                assertThat(state.stats.subscriber.lastAudioBytes).isEqualTo(1_000L)
+
+                releaseInFlightUpdate.countDown()
+                val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (System.nanoTime() < deadlineNs && subscriberBytes(reporter) != 2_000L) {
+                    Thread.sleep(10)
+                }
+
+                assertThat(subscriberBytes(reporter)).isEqualTo(2_000L)
+                assertThat(state.stats.subscriber.lastAudioBytes).isEqualTo(2_000L)
+                assertThat(state.stats.subscriber.audioBitrateKbps.value).isEqualTo(0F)
+            } finally {
+                releaseInFlightUpdate.countDown()
+                scope.cancel()
+                dispatcher.close()
+            }
         }
 }
