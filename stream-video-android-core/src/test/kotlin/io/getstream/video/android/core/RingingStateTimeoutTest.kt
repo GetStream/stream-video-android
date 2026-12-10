@@ -126,6 +126,16 @@ internal class RingingStateTimeoutTest : TestBase() {
     }
 
     @Test
+    fun `a reject by everyone stays RejectedByAll when the call has not ended`() {
+        val callState = ringingCall(localUser = caller, createdBy = caller)
+        callState.setRingingState(RingingState.RejectedByAll)
+
+        callState.handleEvent(rejectedBy(callee, reason = "timeout", createdBy = caller))
+
+        assertEquals(RingingState.RejectedByAll, callState.ringingState.value)
+    }
+
+    @Test
     fun `a decline stays RejectedByAll when a timeout reject follows`() {
         val callState = ringingCall(localUser = callee, createdBy = caller)
 

@@ -157,6 +157,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.threeten.bp.Clock
@@ -1297,13 +1298,14 @@ public class CallState(
                     updateRingingState()
                 } else {
                     // The auto-drop timer may have committed TimeoutNoAnswer while this join
-                    // response was in flight. That state is terminal.
-                    val current = _ringingState.value
-                    if (current != RingingState.TimeoutNoAnswer) {
-                        _ringingState.compareAndSet(
-                            current,
-                            RingingState.Outgoing(acceptedByCallee = true),
-                        )
+                    // response was in flight. That state is terminal. update retries, so a
+                    // concurrent writer between the read and the write cannot drop the accept.
+                    _ringingState.update { current ->
+                        if (current == RingingState.TimeoutNoAnswer) {
+                            current
+                        } else {
+                            RingingState.Outgoing(acceptedByCallee = true)
+                        }
                     }
                 }
                 pinManager.setServerPins(
@@ -1515,9 +1517,10 @@ public class CallState(
      *
      * This does not consult the current ringing state. [updateRingingState] returns before
      * it gets here once the state is already [RingingState.TimeoutNoAnswer], and a
-     * [RingingState.RejectedByAll] from a decline stays put. The one exception is a timeout
-     * reject that arrives after [CallEndedEvent]: that event has no reason, so it publishes
+     * [RingingState.RejectedByAll] stays put. The one exception is a timeout reject that
+     * arrives after [CallEndedEvent]: that event has no reason, so it publishes
      * [RingingState.RejectedByAll], and the timeout reject is then allowed back in.
+     * A reject-by-all while the call is still up is not that exception.
      */
     private fun timeoutOrRejected(rejectReason: RejectReason?): RingingState {
         return if (rejectReason?.alias == REJECT_REASON_TIMEOUT) {
@@ -1542,8 +1545,13 @@ public class CallState(
         when (ringingState.value) {
             RingingState.TimeoutNoAnswer -> return
             RingingState.RejectedByAll -> {
+                // Only a timeout reject after CallEndedEvent may replace RejectedByAll.
+                // A decline records selfRejectAlias. Reject-by-all and creator cancel do not,
+                // and they have not ended the call, so they must stay RejectedByAll.
                 val timeoutAfterEnded =
-                    rejectReason?.alias == REJECT_REASON_TIMEOUT && selfRejectAlias == null
+                    rejectReason?.alias == REJECT_REASON_TIMEOUT &&
+                        selfRejectAlias == null &&
+                        _endedAt.value != null
                 if (!timeoutAfterEnded) {
                     return
                 }
