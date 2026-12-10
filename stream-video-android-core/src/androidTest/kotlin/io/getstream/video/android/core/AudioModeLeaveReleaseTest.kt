@@ -47,6 +47,7 @@ import java.net.ServerSocket
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
@@ -140,6 +141,7 @@ class AudioModeLeaveReleaseTest : IntegrationTestBase(connectCoordinatorWS = fal
                 remoteIceServers = emptyList(),
                 sfuAnalytics = call.callAnalytics.sfuAnalytics,
             )
+            markSfuJoined(session)
             sessionManager.setActiveSession(session)
             clientImpl.state.setActiveCall(call)
 
@@ -232,6 +234,7 @@ class AudioModeLeaveReleaseTest : IntegrationTestBase(connectCoordinatorWS = fal
                 remoteIceServers = emptyList(),
                 sfuAnalytics = callA.callAnalytics.sfuAnalytics,
             )
+            markSfuJoined(sessionA)
             sessionManagerA.setActiveSession(sessionA)
 
             val lifecycleA = buildLifecycleManager(callA, callAId, sessionManagerA)
@@ -360,6 +363,16 @@ class AudioModeLeaveReleaseTest : IntegrationTestBase(connectCoordinatorWS = fal
         val field = Call::class.java.getDeclaredField("apiClient")
         field.isAccessible = true
         return field.get(call) as io.getstream.video.android.core.call.components.CallApiClient
+    }
+
+    /**
+     * Marks a test-constructed [RtcSession] as having completed SFU join acceptance so
+     * [RtcSession.sendCallStats] exercises the outbound HTTP request instead of returning early.
+     */
+    private fun markSfuJoined(session: RtcSession) {
+        val field = RtcSession::class.java.getDeclaredField("hasJoinedSfu")
+        field.isAccessible = true
+        (field.get(session) as AtomicBoolean).set(true)
     }
 
     private suspend fun waitForAudioMode(expectedMode: Int, timeoutMs: Long) {
