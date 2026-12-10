@@ -48,6 +48,15 @@ public data class CallServiceConfig(
         Pair(ANY_MARKER, CallService::class.java),
     ),
     val serviceClass: Class<*> = CallService::class.java,
+    /**
+     * Registers the call with Android Telecom when the device, permission, and client
+     * configuration allow it.
+     *
+     * The platform default is on for Android 17 and newer. [DefaultCallConfigurations.default]
+     * and [DefaultCallConfigurations.audioCall] keep that default. Livestream and audio-room
+     * presets set this to false. Telecom holds the device in communication audio mode and ends
+     * the call when the system places it on hold, which does not fit a broadcast or a room.
+     */
     val enableTelecom: Boolean = isAndroid17OrHigher(),
     val moderationConfig: ModerationConfig = ModerationConfig(),
 )
@@ -81,6 +90,7 @@ public fun callServiceConfig(): CallServiceConfig {
 public fun livestreamCallServiceConfig(): CallServiceConfig {
     return CallServiceConfig(
         runCallServiceInForeground = true,
+        enableTelecom = false,
         callServicePerType = mapOf(
             Pair(ANY_MARKER, CallService::class.java),
             Pair("livestream", LivestreamCallService::class.java),
@@ -99,6 +109,7 @@ public fun livestreamCallServiceConfig(): CallServiceConfig {
 public fun livestreamAudioCallServiceConfig(): CallServiceConfig {
     return CallServiceConfig(
         runCallServiceInForeground = true,
+        enableTelecom = false,
         callServicePerType = mapOf(
             Pair(ANY_MARKER, CallService::class.java),
             Pair("livestream", LivestreamAudioCallService::class.java),
@@ -118,6 +129,7 @@ public fun livestreamGuestCallServiceConfig(): CallServiceConfig {
     return CallServiceConfig(
         runCallServiceInForeground = true,
         audioUsage = AudioAttributes.USAGE_MEDIA,
+        enableTelecom = false,
         callServicePerType = mapOf(
             Pair(ANY_MARKER, CallService::class.java),
             Pair("livestream", LivestreamViewerService::class.java),

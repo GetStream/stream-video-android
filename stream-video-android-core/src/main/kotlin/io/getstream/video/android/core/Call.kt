@@ -1419,19 +1419,21 @@ public class Call(
         callRenderer.setIncomingVideoEnabled(enabled, sessionIds)
 
     /**
-     * Enables or disables the reception of incoming audio tracks for all or specified participants.
+     * Enables or disables the playback of incoming remote audio tracks (both microphone and
+     * screen-share audio) for all or specified participants.
      *
-     * This method allows selective control over whether the local client receives audio from remote participants.
-     * It's particularly useful in scenarios such as livestreams or group calls where the user may want to mute
-     * specific participants' audio without affecting the overall session.
+     * The setting is persisted for the call: newly attached remote audio tracks (from new
+     * participants, track replacements, or after a rejoin or SFU migration) receive the stored
+     * state automatically. Passing `sessionIds = null` updates the call-wide default and clears
+     * any prior per-session overrides.
      *
      * When the call plays HLS (see [CallState.playbackType]), a call-wide change also mutes or
      * unmutes the broadcast, including a broadcast that starts later in the call. The broadcast
      * has no per-participant audio, so a change for specific [sessionIds] does not reach it.
      *
-     * @param enabled `true` to enable (subscribe to) incoming audio, `false` to disable (unsubscribe from) it.
+     * @param enabled `true` to enable incoming audio, `false` to mute it.
      * @param sessionIds Optional list of participant session IDs for which to toggle incoming audio.
-     * If `null`, the audio setting is applied to all participants currently in the session.
+     * If `null`, the audio setting is applied call-wide to all current and future participants.
      */
     fun setIncomingAudioEnabled(enabled: Boolean, sessionIds: List<String>? = null) =
         callRenderer.setIncomingAudioEnabled(enabled, sessionIds)

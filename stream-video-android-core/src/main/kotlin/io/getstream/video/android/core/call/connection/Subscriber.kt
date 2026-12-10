@@ -22,6 +22,7 @@ import io.getstream.result.onErrorSuspend
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.api.SignalServerService
 import io.getstream.video.android.core.call.TrackDimensions
+import io.getstream.video.android.core.call.components.IncomingAudioPreference
 import io.getstream.video.android.core.call.connection.job.RestartIceJobDelegate
 import io.getstream.video.android.core.call.connection.stats.ComputedStats
 import io.getstream.video.android.core.call.connection.utils.safeApiCall
@@ -66,6 +67,7 @@ import stream.video.sfu.signal.SendAnswerRequest
 import stream.video.sfu.signal.TrackSubscriptionDetails
 import stream.video.sfu.signal.UpdateSubscriptionsRequest
 import java.util.concurrent.ConcurrentHashMap
+import org.webrtc.AudioTrack as RtcAudioTrack
 
 internal class Subscriber(
     private val sessionId: String,
@@ -83,6 +85,8 @@ internal class Subscriber(
     private val e2eeManager: E2EEManager? = null,
     /** Resolves the user a session belongs to. Keys are per user, so this must be exact. */
     private val userIdForSession: (String) -> String? = { null },
+    /** Persisted incoming audio mute preference shared with [CallSessionManager]. */
+    private val incomingAudioPreference: IncomingAudioPreference,
 ) : StreamPeerConnection(
     type = StreamPeerType.SUBSCRIBER,
     mediaConstraints = MediaConstraints(),
@@ -425,26 +429,61 @@ internal class Subscriber(
         val tracks = mutableListOf<TrackSubscriptionDetails>()
         otherParticipants.forEach { participant ->
             if (participant.videoEnabled.value) {
-                val track = TrackSubscriptionDetails(
-                    user_id = participant.userId.value,
-                    track_type = TrackType.TRACK_TYPE_VIDEO,
-                    dimension = defaultVideoDimension,
-                    session_id = participant.sessionId,
-                )
-                tracks.add(track)
+                recordedDefaultDimension(
+                    participant.sessionId,
+                    TrackType.TRACK_TYPE_VIDEO,
+                )?.let { dimension ->
+                    val track = TrackSubscriptionDetails(
+                        user_id = participant.userId.value,
+                        track_type = TrackType.TRACK_TYPE_VIDEO,
+                        dimension = dimension,
+                        session_id = participant.sessionId,
+                    )
+                    tracks.add(track)
+                }
             }
             if (participant.screenSharingEnabled.value) {
-                val track = TrackSubscriptionDetails(
-                    user_id = participant.userId.value,
-                    track_type = TrackType.TRACK_TYPE_SCREEN_SHARE,
-                    dimension = defaultVideoDimension,
-                    session_id = participant.sessionId,
-                )
-                tracks.add(track)
+                recordedDefaultDimension(
+                    participant.sessionId,
+                    TrackType.TRACK_TYPE_SCREEN_SHARE,
+                )?.let { dimension ->
+                    val track = TrackSubscriptionDetails(
+                        user_id = participant.userId.value,
+                        track_type = TrackType.TRACK_TYPE_SCREEN_SHARE,
+                        dimension = dimension,
+                        session_id = participant.sessionId,
+                    )
+                    tracks.add(track)
+                }
             }
         }
 
         return tracks
+    }
+
+    /**
+     * Resolves the subscription dimension for [participantSessionId] and [trackType] during
+     * default subscription setup so viewport dimensions recorded before SFU join acceptance
+     * (or across fast reconnect) are honored:
+     * - If no viewport has been recorded for this track yet, falls back to [defaultVideoDimension].
+     * - If at least one recorded viewport is visible, picks the largest visible dimension.
+     * - If viewports were recorded and all of them are hidden (`visible == false`), returns `null`
+     *   so the track is not subscribed.
+     */
+    private fun recordedDefaultDimension(
+        participantSessionId: String,
+        trackType: TrackType,
+    ): VideoDimension? {
+        val matching = trackDimensions.entries.filter { (key, _) ->
+            key.sessionId == participantSessionId && key.trackType == trackType
+        }
+        if (matching.isEmpty()) return defaultVideoDimension
+        val visible = matching.filter { it.value.visible }
+        if (visible.isEmpty()) return null
+        val largest = visible.maxBy {
+            it.value.dimensions.width.toLong() * it.value.dimensions.height.toLong()
+        }
+        return largest.value.dimensions.orThrottled()
     }
 
     private fun visibleTracks(remoteParticipants: List<ParticipantState>): List<TrackSubscriptionDetails> {
@@ -529,16 +568,60 @@ internal class Subscriber(
     private val trackIdToParticipant = ConcurrentHashMap<String, String>()
     private val pendingStreams = mutableListOf<MediaStream>()
 
-    fun setTrackLookupPrefixes(lookupPrefixes: Map<String, String>) = synchronized(pendingStreams) {
-        safeCall {
+    override fun applyIncomingAudioTrack(
+        mediaStream: MediaStream,
+        remoteAudioTrack: RtcAudioTrack,
+    ) {
+        val sessionId = resolveSessionId(mediaStream)
+        if (sessionId != null) {
+            incomingAudioPreference.applyFor(sessionId) { isEnabled ->
+                remoteAudioTrack.setEnabled(isEnabled)
+            }
+            return
+        }
+        incomingAudioPreference.applyForUnresolvedSession { isEnabled ->
+            remoteAudioTrack.setEnabled(isEnabled)
+        }
+        // Re-check in case setTrackLookupPrefixes populated the map and drained this stream
+        // while the unresolved-session preference was being applied.
+        resolveSessionId(mediaStream)?.let { resolvedSessionId ->
+            incomingAudioPreference.applyFor(resolvedSessionId) { isEnabled ->
+                remoteAudioTrack.setEnabled(isEnabled)
+            }
+        }
+    }
+
+    internal fun applyPendingIncomingAudioPreference() {
+        val snapshot = synchronized(pendingStreams) { pendingStreams.toList() }
+        snapshot.forEach { mediaStream ->
+            mediaStream.audioTracks?.forEach { track ->
+                applyIncomingAudioTrack(mediaStream, track)
+            }
+        }
+    }
+
+    private fun resolveSessionId(mediaStream: MediaStream): String? {
+        val streamId = mediaStream.id ?: return null
+        val separatorIndex = streamId.indexOf(':')
+        if (separatorIndex <= 0) return null
+        val trackPrefix = streamId.substring(0, separatorIndex)
+        return trackPrefixToSessionIdMap[trackPrefix]?.takeIf { it.isNotEmpty() }
+    }
+
+    fun setTrackLookupPrefixes(lookupPrefixes: Map<String, String>) {
+        val streamsToProcess = synchronized(pendingStreams) {
             logger.d { "[setTrackLookupPrefixes] #sfu; #track; lookupPrefixes: $lookupPrefixes" }
             trackPrefixToSessionIdMap.clear()
             trackPrefixToSessionIdMap.putAll(lookupPrefixes)
-            if (pendingStreams.isNotEmpty()) {
-                pendingStreams.forEach {
-                    onNewStream(it)
-                }
-                pendingStreams.clear()
+            if (trackPrefixToSessionIdMap.isNotEmpty() && pendingStreams.isNotEmpty()) {
+                pendingStreams.toList().also { pendingStreams.clear() }
+            } else {
+                emptyList()
+            }
+        }
+        safeCall {
+            streamsToProcess.forEach {
+                onNewStream(it)
             }
         }
         // This runs off the participant list, so it is also the point where a session that had no
@@ -567,10 +650,18 @@ internal class Subscriber(
     @VisibleForTesting
     internal fun onNewStream(mediaStream: MediaStream) {
         logger.d { "[addStream] #sfu; #track; mediaStream: $mediaStream" }
-        if (trackPrefixToSessionIdMap.isEmpty()) {
-            logger.d { "[addStream] #sfu; #track; trackPrefixToSessionIdMap is empty, adding to pending" }
-            synchronized(pendingStreams) {
+        val isPending = synchronized(pendingStreams) {
+            if (trackPrefixToSessionIdMap.isEmpty()) {
                 pendingStreams.add(mediaStream)
+                true
+            } else {
+                false
+            }
+        }
+        if (isPending) {
+            logger.d { "[addStream] #sfu; #track; trackPrefixToSessionIdMap is empty, adding to pending" }
+            mediaStream.audioTracks?.forEach { track ->
+                applyIncomingAudioTrack(mediaStream, track)
             }
             return
         }
@@ -597,16 +688,20 @@ internal class Subscriber(
         logger.i { "[addStream] #sfu; mediaStream: $mediaStream" }
         mediaStream.audioTracks.forEach { track ->
             logger.v { "[addStream] #sfu; audioTrack: ${track.stringify()}" }
-            track.setEnabled(true)
             val audioTrack = AudioTrack(
                 streamId = mediaStream.id,
                 audio = track,
             )
+            // Register before applying the preference so a concurrent setIncomingAudioEnabled
+            // either updates this track or bumps the version observed by applyFor.
+            setTrack(sessionId, trackType, audioTrack)
+            incomingAudioPreference.applyFor(sessionId) { isEnabled ->
+                track.setEnabled(isEnabled)
+            }
             trackIdToParticipant[track.id()] = sessionId
             trackIdToTrackType[track.id()] = trackType
             traceTrack(trackType, track.id(), listOf(mediaStream.id))
             attachDecryptor(track.id(), sessionId, trackType)
-            setTrack(sessionId, trackType, audioTrack)
             streamsFlow.tryEmit(ReceivedMediaStream(sessionId, trackType, audioTrack))
         }
 
