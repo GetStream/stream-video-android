@@ -23,13 +23,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
 import io.getstream.video.android.core.R
 import io.getstream.video.android.core.notifications.internal.receivers.StopScreenshareBroadcastReceiver
-import io.getstream.video.android.core.utils.startForegroundWithServiceType
 
 /**
  * Screen-sharing in Android requires a ForegroundService (with type foregroundServiceType set to "mediaProjection").
@@ -39,25 +41,82 @@ import io.getstream.video.android.core.utils.startForegroundWithServiceType
  *
  * This Service isn't doing any long-running operations. It's just an empty Service to meet the platform
  * requirement (https://developer.android.com/reference/android/media/projection/MediaProjectionManager).
+ *
+ * [MediaProjectionManager.getMediaProjection] is only legal after [startForeground] has returned
+ * with [ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION]. Binding the service is not that
+ * signal: [onBind] can run before [onStartCommand] finishes. Callers wait for
+ * [LocalBinder.setForegroundListener].
  */
 internal class StreamScreenShareService : Service() {
+
+    companion object {
+        internal const val NOTIFICATION_ID = 43534
+        internal const val EXTRA_CALL_ID = "EXTRA_CALL_ID"
+        internal const val BROADCAST_CANCEL_ACTION =
+            "io.getstream.video.android.action.CANCEL_SCREEN_SHARE"
+        internal const val INTENT_EXTRA_CALL_ID = "io.getstream.video.android.intent-extra.call_cid"
+        internal const val TRIGGER_SHARE_SCREEN = "share_screen"
+        private const val TAG = "StreamScreenShareService"
+
+        fun createIntent(context: Context, callId: String) =
+            Intent(context, StreamScreenShareService::class.java).apply {
+                putExtra(EXTRA_CALL_ID, callId)
+            }
+    }
 
     private val channelId = "StreamScreenShareService"
 
     private val binder = LocalBinder()
 
-    /**
-     * This Binder is only used to be able to wait for the service until it's started
-     * in [ScreenShareManager]
-     */
-    inner class LocalBinder : Binder()
+    private var foregroundState = ForegroundState.PENDING
 
-    override fun onBind(p0: Intent?): IBinder {
+    private var foregroundListener: ((Boolean) -> Unit)? = null
+
+    /**
+     * Delivers whether [startForeground] with the media-projection type has succeeded.
+     * [onServiceConnected] alone is not enough to start capture.
+     */
+    inner class LocalBinder : Binder() {
+        fun setForegroundListener(listener: (started: Boolean) -> Unit) {
+            foregroundListener = listener
+            when (foregroundState) {
+                ForegroundState.STARTED -> dispatchForegroundResult(started = true)
+                ForegroundState.FAILED -> dispatchForegroundResult(started = false)
+                ForegroundState.PENDING -> Unit
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder {
         return binder
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val callId = intent?.getStringExtra(EXTRA_CALL_ID)!!
+        val callId = intent?.getStringExtra(EXTRA_CALL_ID)
+        if (callId == null) {
+            Log.e(TAG, "Screen share service started without a call id")
+            failForeground(startId)
+            return START_NOT_STICKY
+        }
+
+        val started = try {
+            startMediaProjectionForeground(callId)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to enter the media projection foreground", e)
+            false
+        }
+        if (!started) {
+            failForeground(startId)
+            return START_NOT_STICKY
+        }
+
+        foregroundState = ForegroundState.STARTED
+        dispatchForegroundResult(started = true)
+        return START_NOT_STICKY
+    }
+
+    private fun startMediaProjectionForeground(callId: String) {
         val cancelScreenShareIntent = Intent(
             this,
             StopScreenshareBroadcastReceiver::class.java,
@@ -104,26 +163,36 @@ internal class StreamScreenShareService : Service() {
             )
         }
 
-        startForegroundWithServiceType(
-            NOTIFICATION_ID,
-            builder.build(),
-            TRIGGER_SHARE_SCREEN,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
-        )
-        return super.onStartCommand(intent, flags, startId)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                builder.build(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, builder.build())
+        }
     }
 
-    companion object {
-        internal const val NOTIFICATION_ID = 43534
-        internal const val EXTRA_CALL_ID = "EXTRA_CALL_ID"
-        internal const val BROADCAST_CANCEL_ACTION =
-            "io.getstream.video.android.action.CANCEL_SCREEN_SHARE"
-        internal const val INTENT_EXTRA_CALL_ID = "io.getstream.video.android.intent-extra.call_cid"
-        internal const val TRIGGER_SHARE_SCREEN = "share_screen"
+    private fun failForeground(startId: Int) {
+        foregroundState = ForegroundState.FAILED
+        dispatchForegroundResult(started = false)
+        stopSelf(startId)
+    }
 
-        fun createIntent(context: Context, callId: String) =
-            Intent(context, StreamScreenShareService::class.java).apply {
-                putExtra(EXTRA_CALL_ID, callId)
-            }
+    private fun dispatchForegroundResult(started: Boolean) {
+        val listener = foregroundListener ?: return
+        try {
+            listener(started)
+        } catch (t: Exception) {
+            Log.e(TAG, "Screen share foreground listener failed", t)
+        }
+    }
+
+    private enum class ForegroundState {
+        PENDING,
+        STARTED,
+        FAILED,
     }
 }
