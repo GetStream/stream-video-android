@@ -18,8 +18,12 @@ package io.getstream.video.android.core.call.components
 
 import com.google.common.truth.Truth.assertThat
 import io.getstream.result.Error
+import io.getstream.video.android.core.analytics.reporting.model.AnalyticsCallAbortReason
 import io.getstream.video.android.core.utils.peekErrorBody
 import kotlinx.coroutines.CancellationException
+import okhttp3.Headers
+import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 import retrofit2.HttpException
@@ -33,13 +37,22 @@ import java.security.cert.CertificateException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.random.Random
+import okhttp3.Response as OkHttpResponse
 
 class JoinRetryPolicyTest {
 
     private fun throwable(cause: Throwable) = Error.ThrowableError("Safe call failed", cause)
 
-    private fun http(code: Int, body: String = "{}") =
-        throwable(HttpException(Response.error<Any>(code, body.toResponseBody())))
+    private fun http(code: Int, body: String = "{}", headers: Headers = Headers.headersOf()): Error.ThrowableError {
+        val raw = OkHttpResponse.Builder()
+            .code(code)
+            .message("HTTP $code")
+            .protocol(Protocol.HTTP_1_1)
+            .request(Request.Builder().url("https://video.stream-io-api.com/join").build())
+            .headers(headers)
+            .build()
+        return throwable(HttpException(Response.error<Any>(body.toResponseBody(), raw)))
+    }
 
     private val unrecoverableBody =
         """{"code":17,"message":"call has ended","StatusCode":403,"unrecoverable":true}"""
@@ -155,6 +168,36 @@ class JoinRetryPolicyTest {
     }
 
     @Test
+    fun `a client timeout is reported as a request timeout`() {
+        val timeout = throwable(SocketTimeoutException("timeout"))
+        val wrapped = throwable(RuntimeException("wrapper", InterruptedIOException("timeout")))
+
+        assertThat(JoinRetryPolicy.failureCode(timeout))
+            .isEqualTo(AnalyticsCallAbortReason.REQUEST_TIMEOUT.name)
+        assertThat(JoinRetryPolicy.failureCode(wrapped))
+            .isEqualTo(AnalyticsCallAbortReason.REQUEST_TIMEOUT.name)
+    }
+
+    @Test
+    fun `an http response is reported by its status`() {
+        val forbidden = Error.NetworkError("forbidden", serverErrorCode = 17, statusCode = 403)
+        val gateway = http(502, "<html>Bad Gateway</html>")
+
+        assertThat(JoinRetryPolicy.failureCode(http(403))).isEqualTo("403")
+        assertThat(JoinRetryPolicy.failureCode(forbidden)).isEqualTo("403")
+        assertThat(JoinRetryPolicy.failureCode(http(503, unrecoverableBody))).isEqualTo("503")
+        assertThat(JoinRetryPolicy.failureCode(gateway)).isEqualTo("502")
+    }
+
+    @Test
+    fun `a failure without a status stays a server error`() {
+        assertThat(JoinRetryPolicy.failureCode(Error.GenericError("SFU failure")))
+            .isEqualTo(AnalyticsCallAbortReason.SERVER_ERROR.name)
+        assertThat(JoinRetryPolicy.failureCode(throwable(UnknownHostException("no host"))))
+            .isEqualTo(AnalyticsCallAbortReason.SERVER_ERROR.name)
+    }
+
+    @Test
     fun `retry delays follow the JS SDK windows`() {
         val random = Random(seed = 42)
         repeat(200) {
@@ -163,6 +206,12 @@ class JoinRetryPolicyTest {
             assertDelayIn(JoinRetryPolicy.retryDelayMs(3, random), 2_000L, 4_500L)
         }
         assertThat(JoinRetryPolicy.retryDelayMs(10, random)).isEqualTo(5_000L)
+    }
+
+    @Test
+    fun `isRateLimited identifies HTTP 429 responses`() {
+        assertThat(JoinRetryPolicy.isRateLimited(http(429))).isTrue()
+        assertThat(JoinRetryPolicy.isRateLimited(http(503))).isFalse()
     }
 
     private fun assertDelayIn(delayMs: Long, min: Long, maxExclusive: Long) {

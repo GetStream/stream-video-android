@@ -238,11 +238,16 @@ internal sealed class SfuConnectionResult {
      * state's error code, or `null` when the terminal state carried no error.
      * The caller (the join flow) decides whether/when to report it, so that
      * analytics are not emitted for reconnect-driven `connectInternal` calls.
+     * @param reconnectStrategy the strategy the SFU asked for, taken from the socket's
+     * [SfuSocketState.Disconnected.DisconnectedTemporarily] state, or `null` when the socket
+     * ended in any other state. A REJOIN here means a FAST retry cannot succeed (the SFU no
+     * longer knows this participant), so the reconnect loop escalates immediately.
      */
     data class Failure(
         val error: Exception,
         val cause: SfuConnectFailureCause,
         val abortReason: AnalyticsCallAbortReason? = null,
+        val reconnectStrategy: WebsocketReconnectStrategy? = null,
     ) : SfuConnectionResult()
 }
 
@@ -254,7 +259,15 @@ internal sealed class SfuConnectionResult {
 internal sealed class FastReconnectResult {
     object Connected : FastReconnectResult()
     object PeerConnectionStale : FastReconnectResult()
-    data class Failed(val error: Exception) : FastReconnectResult()
+
+    /**
+     * The fast reconnect failed. [reconnectStrategy] is the strategy the SFU asked for, if any
+     * (see [SfuConnectionResult.Failure.reconnectStrategy]).
+     */
+    data class Failed(
+        val error: Exception,
+        val reconnectStrategy: WebsocketReconnectStrategy? = null,
+    ) : FastReconnectResult()
 }
 
 public open class RtcSession internal constructor(
@@ -1148,6 +1161,9 @@ public open class RtcSession internal constructor(
                 error = Exception(msg),
                 cause = cause,
                 abortReason = networkError?.toAbortReason(),
+                reconnectStrategy =
+                (sfuSocketState as? SfuSocketState.Disconnected.DisconnectedTemporarily)
+                    ?.reconnectStrategy,
             )
         }
     }
@@ -1390,7 +1406,15 @@ public open class RtcSession internal constructor(
             participant._videoPaused.value = paused
         }
         track?.enableVideo(videoEnabled)
-        track?.enableAudio(audioEnabled)
+        if (audioEnabled) {
+            track?.asAudioTrack()?.let { audioTrack ->
+                sessionManager.incomingAudioPreference.applyFor(sessionId) { isEnabled ->
+                    audioTrack.enableAudio(isEnabled)
+                }
+            }
+        } else {
+            track?.enableAudio(false)
+        }
     }
 
     private val atomicCleanup = AtomicUnitCall()
@@ -1582,6 +1606,7 @@ public open class RtcSession internal constructor(
             onIceCandidateRequest = ::sendIceCandidate,
             e2eeManager = call.e2eeManager,
             userIdForSession = { call.state.getParticipantBySessionId(it)?.userId?.value },
+            incomingAudioPreference = sessionManager.incomingAudioPreference,
         )
         return peerConnection
     }
@@ -2261,7 +2286,7 @@ public open class RtcSession internal constructor(
             publisher.value?.currentOptions(),
         )
         if (connectResult is SfuConnectionResult.Failure) {
-            return FastReconnectResult.Failed(connectResult.error)
+            return FastReconnectResult.Failed(connectResult.error, connectResult.reconnectStrategy)
         }
         hasJoinedSfu.set(true)
 

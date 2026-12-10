@@ -55,7 +55,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -304,6 +306,7 @@ internal class CallJoinCoordinator(
         val budgetMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS
         val joinStartMs = clockMs()
         var attemptsStarted = 0
+        var lastFailure: Error? = null
 
         suspend fun runAttempts(): Result<RtcSession> {
             var result: Result<RtcSession>
@@ -345,13 +348,19 @@ internal class CallJoinCoordinator(
                         logger.i { "[join] Leave started during join — discarding the result" }
                         return result
                     }
+                    // safeSuspendingCallWithResult catches CancellationException (including the
+                    // join deadline's TimeoutCancellationException) and returns it as a Failure.
+                    // Rethrow here so a cancelled coroutine exits to the outer handler instead of
+                    // reporting SERVER_ERROR.
+                    currentCoroutineContext().ensureActive()
                     sessionManager.setActiveSession(null)
                     logger.e { "Join failed with error $result" }
+                    lastFailure = result.value
                     if (isPermanentError(result.value)) {
                         state._connection.value = RealtimeConnection.Failed(result.value)
                         callAnalytics.joinAnalytics.onJoinRequestPermanentError(
                             attemptIndex,
-                            AnalyticsCallAbortReason.SERVER_ERROR.name,
+                            JoinRetryPolicy.failureCode(result.value),
                             result.value.message,
                         )
                         return result
@@ -383,6 +392,7 @@ internal class CallJoinCoordinator(
             return failJoinAfterAttempts(
                 attemptsStarted,
                 "Join failed after $attemptsStarted attempts",
+                exhaustedFailureCode(lastFailure),
             )
         }
 
@@ -392,15 +402,37 @@ internal class CallJoinCoordinator(
             // The deadline cancelled the attempt in flight. joinInternal already discarded a
             // session it had installed; this records the failure.
             logger.w { "[join] Join deadline of ${budgetMs}ms elapsed during attempt $attemptsStarted" }
-            failJoinAfterAttempts(attemptsStarted, "Join timed out after $attemptsStarted attempts")
+            failJoinAfterAttempts(
+                attemptsStarted,
+                "Join timed out after $attemptsStarted attempts",
+                AnalyticsCallAbortReason.REQUEST_TIMEOUT.name,
+            )
         }
+    }
+
+    /**
+     * The code follows the last failed attempt. A last attempt that timed out is
+     * [AnalyticsCallAbortReason.REQUEST_TIMEOUT], including when earlier attempts received a
+     * response. A last attempt that was rate-limited (HTTP 429) is reported as `"429"`. Other
+     * exhausted responses, such as 503, stay [AnalyticsCallAbortReason.RETRY_EXHAUSTED].
+     */
+    private fun exhaustedFailureCode(error: Error?): String = when {
+        error != null && JoinRetryPolicy.isClientTimeout(error) ->
+            AnalyticsCallAbortReason.REQUEST_TIMEOUT.name
+        error != null && JoinRetryPolicy.isRateLimited(error) ->
+            JoinRetryPolicy.failureCode(error)
+        else -> AnalyticsCallAbortReason.RETRY_EXHAUSTED.name
     }
 
     /**
      * Records a join that used up its attempts or its deadline. A leave that already started
      * keeps the state it published.
      */
-    private fun failJoinAfterAttempts(attempts: Int, errorMessage: String): Failure {
+    private fun failJoinAfterAttempts(
+        attempts: Int,
+        errorMessage: String,
+        failureCode: String,
+    ): Failure {
         if (lifecycle.hasLeaveStarted()) {
             logger.i { "[join] Leave started before the join failure was recorded" }
             return Failure(Error.GenericError(errorMessage))
@@ -409,7 +441,7 @@ internal class CallJoinCoordinator(
         state._connection.value = RealtimeConnection.Failed(errorMessage)
         callAnalytics.joinAnalytics.onJoinRequestRetryExhausted(
             attempts,
-            AnalyticsCallAbortReason.RETRY_EXHAUSTED.name,
+            failureCode,
             errorMessage,
         )
         return Failure(value = Error.GenericError(errorMessage))

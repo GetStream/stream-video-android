@@ -81,6 +81,24 @@ internal class CallSessionManager() {
     var hlsAudioEnabled: Boolean = true
 
     /**
+     * Persisted incoming WebRTC audio preference (call-wide default and per-session overrides)
+     * as last set by `Call.setIncomingAudioEnabled`. Held here so it applies to newly attached
+     * remote audio tracks and survives subscriber recreation on rejoin or SFU migration.
+     */
+    val incomingAudioPreference: IncomingAudioPreference = IncomingAudioPreference()
+
+    /**
+     * Records the incoming audio preference for all participants ([sessionIds] == `null`) or for
+     * specific [sessionIds], keeping [hlsAudioEnabled] in sync on call-wide changes.
+     */
+    fun updateIncomingAudioPreference(enabled: Boolean, sessionIds: List<String>? = null) {
+        incomingAudioPreference.update(enabled, sessionIds)
+        if (sessionIds == null) {
+            hlsAudioEnabled = incomingAudioPreference.isDefaultEnabled()
+        }
+    }
+
+    /**
      * Whether [hlsPlayer] is paused, as last set by `Call.setHlsPlaybackPaused`. Applied to every
      * player the call installs, and cleared when the call leaves. A pause requested after leave
      * has started is ignored, so it cannot carry into the next join.
