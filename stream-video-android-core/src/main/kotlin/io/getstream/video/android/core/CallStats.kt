@@ -99,6 +99,15 @@ public class PeerConnectionStats(scope: CoroutineScope) {
     internal var lastAudioTimestampUs: Double? = null
 
     /**
+     * Clears the previous-poll baseline so a newly joined or rejoined session does not derive a
+     * bitrate by subtracting a previous peer connection's byte counters.
+     */
+    internal fun resetAudioBitrateBaseline() {
+        lastAudioBytes = null
+        lastAudioTimestampUs = null
+    }
+
+    /**
      * Derives the audio bitrate from the change in [bytes] since the previous poll.
      *
      * The first sample only seeds the baseline — a rate needs two points. A counter that went
@@ -234,12 +243,14 @@ public class CallStats(val call: Call, val callScope: CoroutineScope) {
             }
 
             statGroups["inbound-rtp:video"]?.firstOrNull()?.let {
-                val jitter = it.members["jitter"] as Double
+                val jitter = it.members["jitter"] as? Double
                 val width = it.members["frameWidth"] as? Long
                 val height = it.members["frameHeight"] as? Long
                 val fps = it.members["framesPerSecond"] as? Double
 
-                subscriber._jitterInMs.value = (jitter * 1000).toInt()
+                if (jitter != null) {
+                    subscriber._jitterInMs.value = (jitter * 1000).toInt()
+                }
                 if (width != null && height != null && fps != null) {
                     subscriber._resolution.value = "$width x $height @ $fps fps"
                 }
