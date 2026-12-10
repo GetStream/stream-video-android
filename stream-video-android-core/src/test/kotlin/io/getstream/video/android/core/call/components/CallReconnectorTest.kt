@@ -28,9 +28,12 @@ import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.SdkCause
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.analytics.call.CallAnalytics
+import io.getstream.video.android.core.call.FastReconnectResult
 import io.getstream.video.android.core.call.RtcSession
+import io.getstream.video.android.core.call.SfuConnectFailureCause
 import io.getstream.video.android.core.call.SfuConnectionResult
 import io.getstream.video.android.core.call.connection.Publisher
+import io.getstream.video.android.core.errors.VideoErrorCode
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -38,10 +41,12 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Before
@@ -494,6 +499,451 @@ class CallReconnectorTest {
         verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
         assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Reconnecting)
     }
+
+    @Test
+    fun `a fast failure that carries REJOIN escalates without another fast attempt`() = runTest(
+        testDispatcher,
+    ) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        val joinResponse = mockk<JoinCallResponse>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, joinResponse)
+        coEvery { oldSession.fastReconnect(any()) } returns FastReconnectResult.Failed(
+            Exception("PARTICIPANT_NOT_FOUND"),
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+        )
+        coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+        reconnector().reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+            "thaw",
+        )
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { oldSession.fastReconnect(any()) }
+        coVerify(exactly = 1) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        assertThat(sessionManager.session.value).isSameInstanceAs(newSession)
+        // The escalation skips the retry delay, so no virtual time passed.
+        assertThat(testScheduler.currentTime).isEqualTo(0L)
+    }
+
+    @Test
+    fun `a fast failure without a strategy still waits before the next attempt`() = runTest(
+        testDispatcher,
+    ) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+        coEvery { oldSession.fastReconnect(any()) } returnsMany listOf(
+            FastReconnectResult.Failed(Exception("socket dropped")),
+            FastReconnectResult.Connected,
+        )
+
+        reconnector().reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+            "network",
+        )
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { oldSession.fastReconnect(any()) }
+        assertThat(testScheduler.currentTime).isEqualTo(500L)
+        coVerify(exactly = 0) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    @Test
+    fun `a rejoin requested while the loop runs is applied on the next iteration`() = runTest(
+        testDispatcher,
+    ) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+        val fastAttemptGate = CompletableDeferred<Unit>()
+        coEvery { oldSession.fastReconnect(any()) } coAnswers {
+            fastAttemptGate.await()
+            FastReconnectResult.Failed(Exception("no subscriber offer"))
+        }
+        coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+        val reconnector = reconnector()
+
+        val loop = launch {
+            reconnector.reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                "thaw",
+            )
+        }
+        runCurrent()
+        // PARTICIPANT_NOT_FOUND on a publisher RPC arrives while the FAST attempt is in flight.
+        reconnector.reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+            "PARTICIPANT_NOT_FOUND",
+        )
+        // A later FAST request must not downgrade the pending REJOIN.
+        reconnector.reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+            "network",
+        )
+        fastAttemptGate.complete(Unit)
+        advanceUntilIdle()
+        loop.join()
+
+        coVerify(exactly = 1) { oldSession.fastReconnect(any()) }
+        coVerify(exactly = 1) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        assertThat(sessionManager.session.value).isSameInstanceAs(newSession)
+    }
+
+    @Test
+    fun `a fast request while the loop runs does not become a rejoin`() = runTest(
+        testDispatcher,
+    ) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+        val fastAttemptGate = CompletableDeferred<Unit>()
+        coEvery { oldSession.fastReconnect(any()) } coAnswers {
+            fastAttemptGate.await()
+            FastReconnectResult.Failed(Exception("socket dropped"))
+        }
+        coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+        val reconnector = reconnector()
+
+        val loop = launch {
+            reconnector.reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                "thaw",
+            )
+        }
+        runCurrent()
+        reconnector.reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+            "network",
+        )
+        // The first attempt fails; the loop must retry FAST rather than rejoin.
+        coEvery { oldSession.fastReconnect(any()) } returns FastReconnectResult.Connected
+        fastAttemptGate.complete(Unit)
+        advanceUntilIdle()
+        loop.join()
+
+        coVerify(exactly = 0) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    @Test
+    fun `a pending rejoin does not outlive a cancelled loop`() = runTest(testDispatcher) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+        val neverCompletes = CompletableDeferred<Unit>()
+        coEvery { oldSession.fastReconnect(any()) } coAnswers {
+            neverCompletes.await()
+            FastReconnectResult.Connected
+        }
+        val reconnector = reconnector()
+
+        val loop = launch {
+            reconnector.reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                "thaw",
+            )
+        }
+        runCurrent()
+        reconnector.reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+            "PARTICIPANT_NOT_FOUND",
+        )
+        loop.cancelAndJoin()
+
+        // The mutex is free again and the stale REJOIN is gone: this FAST stays FAST.
+        coEvery { oldSession.fastReconnect(any()) } returns FastReconnectResult.Connected
+        reconnector.reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+            "network",
+        )
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { oldSession.fastReconnect(any()) }
+        coVerify(exactly = 0) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    @Test
+    fun `three failed fast attempts escalate to rejoin before the sfu deadline`() = runTest(
+        testDispatcher,
+    ) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+        coEvery { oldSession.fastReconnect(any()) } returns
+            FastReconnectResult.Failed(Exception("socket dropped"))
+        coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+        reconnector().reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+            "network",
+        )
+        advanceUntilIdle()
+
+        // The deadline is a minute away, so only the failure count can have escalated.
+        coVerify(exactly = 3) { oldSession.fastReconnect(any()) }
+        coVerify(exactly = 1) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        assertThat(sessionManager.session.value).isSameInstanceAs(newSession)
+    }
+
+    @Test
+    fun `rejoin failures do not count towards the fast attempt limit`() = runTest(
+        testDispatcher,
+    ) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+        coEvery { newSession.connectInternal(any(), any()) } returnsMany listOf(
+            SfuConnectionResult.Failure(
+                Exception("one"),
+                SfuConnectFailureCause.RecoverableSocketFailure,
+            ),
+            SfuConnectionResult.Failure(
+                Exception("two"),
+                SfuConnectFailureCause.RecoverableSocketFailure,
+            ),
+            SfuConnectionResult.Failure(
+                Exception("three"),
+                SfuConnectFailureCause.RecoverableSocketFailure,
+            ),
+            SfuConnectionResult.Success,
+        )
+
+        reconnector().reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+            "rejoin",
+        )
+        advanceUntilIdle()
+
+        // Four rejoins in a row: failed REJOINs never fall back to FAST or give up early.
+        coVerify(exactly = 4) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        coVerify(exactly = 0) { oldSession.fastReconnect(any()) }
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+    }
+
+    @Test
+    fun `an unrecoverable join on the rejoin after a fast failure gives up`() = runTest(
+        testDispatcher,
+    ) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+        coEvery { oldSession.fastReconnect(any()) } returns FastReconnectResult.Failed(
+            Exception("PARTICIPANT_NOT_FOUND"),
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+        )
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns refusedJoin("""{"code":17,"unrecoverable":true}""")
+
+        reconnector().reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+            "thaw",
+        )
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { oldSession.fastReconnect(any()) }
+        coVerify(exactly = 1) {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        assertThat(connectionFlow.value)
+            .isInstanceOf(RealtimeConnection.ReconnectingFailed::class.java)
+        verify { lifecycle.leave(any<CallLeaveReason>()) }
+        verify(
+            exactly = 0,
+        ) { sessionFactory.create(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a fast request before the sfu accepted the join rejoins without a fast attempt`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+            every { oldSession.isAwaitingSfuJoin } returns true
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+            reconnector().reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                "SFU:socket dropped:WEBSOCKET_RECONNECT_STRATEGY_FAST",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { oldSession.prepareReconnect() }
+            coVerify(exactly = 0) { oldSession.fastReconnect(any()) }
+            coVerify(exactly = 1) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            assertThat(sessionManager.session.value).isSameInstanceAs(newSession)
+            assertThat(testScheduler.currentTime).isEqualTo(0L)
+        }
+
+    @Test
+    fun `a join response timeout before the sfu accepted the join rejoins`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+            every { oldSession.isAwaitingSfuJoin } returns true
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+            // SfuSocket's join-response timeout always asks for FAST.
+            reconnector().reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                "SFU:${VideoErrorCode.SFU_JOIN_RESPONSE_TIMEOUT.description}:" +
+                    "WEBSOCKET_RECONNECT_STRATEGY_FAST",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { oldSession.fastReconnect(any()) }
+            coVerify(exactly = 1) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            assertThat(sessionManager.session.value).isSameInstanceAs(newSession)
+        }
+
+    @Test
+    fun `an unspecified strategy before the sfu accepted the join also rejoins`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+            every { oldSession.isAwaitingSfuJoin } returns true
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+            reconnector().reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED,
+                "SFU:socket dropped:WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { oldSession.fastReconnect(any()) }
+            coVerify(exactly = 1) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            }
+        }
+
+    @Test
+    fun `a fast request after the sfu accepted the join still fast reconnects`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+            every { oldSession.isAwaitingSfuJoin } returns false
+            coEvery { oldSession.fastReconnect(any()) } returns FastReconnectResult.Connected
+
+            reconnector().reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                "SFU:socket dropped:WEBSOCKET_RECONNECT_STRATEGY_FAST",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { oldSession.fastReconnect(any()) }
+            coVerify(exactly = 0) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            assertThat(sessionManager.session.value).isSameInstanceAs(oldSession)
+        }
+
+    @Test
+    fun `a reconnect after a pre-join rejoin fast reconnects the joined session`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+            every { oldSession.isAwaitingSfuJoin } returns true
+            every { newSession.isAwaitingSfuJoin } returns false
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+            coEvery { newSession.fastReconnect(any()) } returns FastReconnectResult.Connected
+            val reconnector = reconnector()
+
+            reconnector.reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                "SFU:timeout",
+            )
+            advanceUntilIdle()
+            reconnector.reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                "network",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { oldSession.fastReconnect(any()) }
+            coVerify(exactly = 1) { newSession.fastReconnect(any()) }
+            coVerify(exactly = 1) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            }
+        }
+
+    @Test
+    fun `requests during a pre-join rejoin neither block nor outlive the loop`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            val joinResponse = mockk<JoinCallResponse>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, joinResponse)
+            every { oldSession.isAwaitingSfuJoin } returns true
+            every { newSession.isAwaitingSfuJoin } returns false
+            val joinGate = CompletableDeferred<Unit>()
+            coEvery {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                joinGate.await()
+                Success(joinResponse)
+            }
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+            coEvery { newSession.fastReconnect(any()) } returns FastReconnectResult.Connected
+            val reconnector = reconnector()
+
+            val loop = launch {
+                reconnector.reconnect(
+                    WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                    "SFU:timeout",
+                )
+            }
+            runCurrent()
+            reconnector.reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                "PARTICIPANT_NOT_FOUND",
+            )
+            reconnector.reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                "network",
+            )
+            joinGate.complete(Unit)
+            advanceUntilIdle()
+            loop.join()
+
+            coVerify(exactly = 1) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            }
+
+            // The mutex is free and the pending REJOIN ended with the loop.
+            reconnector.reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                "network",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { newSession.fastReconnect(any()) }
+            coVerify(exactly = 1) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any())
+            }
+        }
 
     private fun refusedJoin(body: String) = Failure(
         Error.ThrowableError(

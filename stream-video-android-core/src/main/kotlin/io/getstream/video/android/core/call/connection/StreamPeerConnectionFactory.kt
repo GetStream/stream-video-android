@@ -27,6 +27,7 @@ import androidx.core.content.getSystemService
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.MediaManagerImpl
 import io.getstream.video.android.core.api.SignalServerService
+import io.getstream.video.android.core.call.components.IncomingAudioPreference
 import io.getstream.video.android.core.call.connection.coding.SelectiveVideoDecoderFactory
 import io.getstream.video.android.core.call.utils.addAndConvertBuffers
 import io.getstream.video.android.core.call.video.FilterVideoProcessor
@@ -706,6 +707,7 @@ public class StreamPeerConnectionFactory(
         sfuConnectionModule: SfuConnectionModule,
         e2eeManager: E2EEManager? = null,
         userIdForSession: (String) -> String? = { null },
+        incomingAudioPreference: IncomingAudioPreference,
     ): Subscriber {
         val peerConnection = Subscriber(
             sessionId = sessionId,
@@ -719,6 +721,7 @@ public class StreamPeerConnectionFactory(
             onIceCandidateRequest = onIceCandidateRequest,
             e2eeManager = e2eeManager,
             userIdForSession = userIdForSession,
+            incomingAudioPreference = incomingAudioPreference,
         )
         val connection = makePeerConnectionInternal(
             configuration = configuration,

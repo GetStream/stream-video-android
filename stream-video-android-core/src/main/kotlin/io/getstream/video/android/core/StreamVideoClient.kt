@@ -172,6 +172,7 @@ import java.util.*
 import java.util.concurrent.TimeUnit
 
 internal const val WAIT_FOR_CONNECTION_ID_TIMEOUT = 5000L
+internal const val DEFAULT_CONNECTION_TIMEOUT_MS = 10_000L
 internal const val MISSING_LOCATION = "missing-location"
 internal const val LOCATION_HINT_TIMEOUT_MS = 2_000L
 internal const val defaultAudioUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION
@@ -200,7 +201,7 @@ internal class StreamVideoClient internal constructor(
     internal val appName: String? = null,
     internal val audioProcessing: ManagedAudioProcessingFactory? = null,
     internal val loggingLevel: LoggingLevel = LoggingLevel(),
-    internal val connectionTimeoutInMs: Long = 5_000,
+    internal val connectionTimeoutInMs: Long = DEFAULT_CONNECTION_TIMEOUT_MS,
     internal val leaveAfterDisconnectSeconds: Long = 30,
     internal val ringStatePolling: RingStatePollingConfig? = RingStatePollingConfig(),
     internal val appVersion: String? = null,

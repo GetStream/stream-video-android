@@ -59,17 +59,24 @@ import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import okhttp3.Headers
+import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Before
@@ -82,6 +89,7 @@ import retrofit2.Response
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
 import kotlin.test.assertFailsWith
+import okhttp3.Response as OkHttpResponse
 
 /**
  * Tests the join orchestration in [CallJoinCoordinator]: the [join] retry loop, join-and-ring,
@@ -648,7 +656,7 @@ class CallJoinCoordinatorTest {
         coVerify(exactly = 1) {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
-        verify(exactly = 1) { joinAnalytics.onJoinRequestPermanentError(0, "SERVER_ERROR", any()) }
+        verify(exactly = 1) { joinAnalytics.onJoinRequestPermanentError(0, "403", any()) }
     }
 
     @Test
@@ -671,7 +679,7 @@ class CallJoinCoordinatorTest {
         verify(exactly = 1) {
             joinAnalytics.onJoinRequestRetryExhausted(
                 JoinRetryPolicy.MAX_ATTEMPTS,
-                "RETRY_EXHAUSTED",
+                "REQUEST_TIMEOUT",
                 any(),
             )
         }
@@ -703,12 +711,113 @@ class CallJoinCoordinatorTest {
         verify(exactly = 1) {
             joinAnalytics.onJoinRequestRetryExhausted(
                 JoinRetryPolicy.MAX_ATTEMPTS,
-                "RETRY_EXHAUSTED",
+                "REQUEST_TIMEOUT",
                 any(),
             )
         }
         assertThat(currentTime).isEqualTo(JoinRetryPolicy.MAX_JOIN_DURATION_MS)
     }
+
+    @Test
+    fun `a deadline cancellation wrapped by the safe call is a request timeout`() = runTest(
+        testDispatcher,
+    ) {
+        // safeSuspendingCallWithResult catches the deadline and returns it as a failure.
+        coEvery {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            try {
+                delay(10_000L)
+                timeoutFailure()
+            } catch (e: TimeoutCancellationException) {
+                Failure(Error.ThrowableError("Safe call failed with ${e.message}", e))
+            }
+        }
+        val joinAnalytics = stubJoinAnalytics()
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Failure::class.java)
+        assertThat((result as Failure).value.message).isEqualTo("Join timed out after 3 attempts")
+        verify(exactly = 0) {
+            joinAnalytics.onJoinRequestPermanentError(any(), "SERVER_ERROR", any())
+        }
+        verify(exactly = 1) {
+            joinAnalytics.onJoinRequestRetryExhausted(
+                JoinRetryPolicy.MAX_ATTEMPTS,
+                "REQUEST_TIMEOUT",
+                "Join timed out after 3 attempts",
+            )
+        }
+        assertThat(currentTime).isEqualTo(JoinRetryPolicy.MAX_JOIN_DURATION_MS)
+    }
+
+    @Test
+    fun `a timeout cancellation before the deadline is not reported as the join deadline`() =
+        runTest(testDispatcher) {
+            coEvery {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                try {
+                    withTimeout(1_000L) { delay(5_000L) }
+                    timeoutFailure()
+                } catch (e: TimeoutCancellationException) {
+                    Failure(Error.ThrowableError("Safe call failed with ${e.message}", e))
+                }
+            }
+            val joinAnalytics = stubJoinAnalytics()
+
+            val result = coordinator().join()
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            assertThat((result as Failure).value.message)
+                .isEqualTo("Join failed after ${JoinRetryPolicy.MAX_ATTEMPTS} attempts")
+            coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            verify(exactly = 0) {
+                joinAnalytics.onJoinRequestPermanentError(any(), any(), any())
+            }
+            verify(exactly = 1) {
+                joinAnalytics.onJoinRequestRetryExhausted(
+                    JoinRetryPolicy.MAX_ATTEMPTS,
+                    "RETRY_EXHAUSTED",
+                    "Join failed after ${JoinRetryPolicy.MAX_ATTEMPTS} attempts",
+                )
+            }
+            assertThat(currentTime).isLessThan(JoinRetryPolicy.MAX_JOIN_DURATION_MS)
+        }
+
+    @Test
+    fun `an outer cancellation wrapped by the safe call propagates without reporting SERVER_ERROR`() =
+        runTest(testDispatcher) {
+            val started = CompletableDeferred<Unit>()
+            coEvery {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                started.complete(Unit)
+                try {
+                    delay(10_000L)
+                    timeoutFailure()
+                } catch (e: CancellationException) {
+                    Failure(Error.ThrowableError("Safe call failed with ${e.message}", e))
+                }
+            }
+            val joinAnalytics = stubJoinAnalytics()
+
+            val joinJob = launch { coordinator().join() }
+            started.await()
+            joinJob.cancelAndJoin()
+
+            verify(exactly = 0) {
+                joinAnalytics.onJoinRequestPermanentError(any(), any(), any())
+            }
+            verify(exactly = 0) {
+                joinAnalytics.onJoinRequestRetryExhausted(any(), any(), any())
+            }
+        }
 
     @Test
     fun `join deadline cancels recovery rejoin so it cannot install a session after failure`() =
@@ -747,12 +856,20 @@ class CallJoinCoordinatorTest {
     @Test
     fun `fast failures get every attempt inside the time budget`() = runTest(testDispatcher) {
         stubJoinCall(httpFailure(503))
+        val joinAnalytics = stubJoinAnalytics()
 
         coordinator().join()
         advanceUntilIdle()
 
         coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        verify(exactly = 1) {
+            joinAnalytics.onJoinRequestRetryExhausted(
+                JoinRetryPolicy.MAX_ATTEMPTS,
+                "RETRY_EXHAUSTED",
+                any(),
+            )
         }
     }
 
@@ -771,7 +888,7 @@ class CallJoinCoordinatorTest {
         coVerify(exactly = 1) {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
-        verify(exactly = 1) { joinAnalytics.onJoinRequestPermanentError(0, "SERVER_ERROR", any()) }
+        verify(exactly = 1) { joinAnalytics.onJoinRequestPermanentError(0, "503", any()) }
     }
 
     @Test
@@ -816,12 +933,47 @@ class CallJoinCoordinatorTest {
         ),
     )
 
-    private fun httpFailure(code: Int, body: String = "{}") = Failure(
-        Error.ThrowableError(
-            "Safe call failed with HTTP $code",
-            HttpException(Response.error<Any>(code, body.toResponseBody())),
-        ),
-    )
+    private fun httpFailure(
+        code: Int,
+        body: String = "{}",
+        headers: Headers = Headers.headersOf(),
+    ): Failure {
+        val raw = OkHttpResponse.Builder()
+            .code(code)
+            .message("HTTP $code")
+            .protocol(Protocol.HTTP_1_1)
+            .request(Request.Builder().url("https://video.stream-io-api.com/join").build())
+            .headers(headers)
+            .build()
+        return Failure(
+            Error.ThrowableError(
+                "Safe call failed with HTTP $code",
+                HttpException(Response.error<Any>(body.toResponseBody(), raw)),
+            ),
+        )
+    }
+
+    @Test
+    fun `repeated 429 responses exhaust attempts and report 429`() =
+        runTest(testDispatcher) {
+            stubJoinCall(httpFailure(429))
+            val joinAnalytics = stubJoinAnalytics()
+
+            val result = coordinator().join()
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            verify(exactly = 1) {
+                joinAnalytics.onJoinRequestRetryExhausted(
+                    JoinRetryPolicy.MAX_ATTEMPTS,
+                    "429",
+                    any(),
+                )
+            }
+        }
 
     @Test
     fun `concurrent joins issue a single coordinator join and share one session`() = runTest(

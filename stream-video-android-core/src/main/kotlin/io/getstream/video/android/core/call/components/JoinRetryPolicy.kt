@@ -17,12 +17,15 @@
 package io.getstream.video.android.core.call.components
 
 import io.getstream.result.Error
+import io.getstream.video.android.core.analytics.reporting.model.AnalyticsCallAbortReason
 import io.getstream.video.android.core.utils.peekErrorBody
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import retrofit2.HttpException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.security.cert.CertificateException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.random.Random
@@ -89,6 +92,29 @@ internal object JoinRetryPolicy {
     }
 
     /**
+     * The `retry_failure_code` for a join that fails without another attempt. A client timeout is
+     * [AnalyticsCallAbortReason.REQUEST_TIMEOUT]. An HTTP response is reported by its status, so a
+     * gateway 502 with an HTML body is still distinguishable. Anything else stays
+     * [AnalyticsCallAbortReason.SERVER_ERROR].
+     */
+    fun failureCode(error: Error): String {
+        if (isClientTimeout(error)) return AnalyticsCallAbortReason.REQUEST_TIMEOUT.name
+        val status = httpStatus(error)
+        if (status != null && status > 0) return status.toString()
+        return AnalyticsCallAbortReason.SERVER_ERROR.name
+    }
+
+    /** True when the client gave up waiting, rather than receiving an HTTP response. */
+    fun isClientTimeout(error: Error): Boolean {
+        val cause = when (error) {
+            is Error.ThrowableError -> error.cause
+            is Error.NetworkError -> error.cause
+            else -> null
+        } ?: return false
+        return cause.causeChain().any { it is InterruptedIOException }
+    }
+
+    /**
      * True when the next attempt can start after [delayMs], [elapsedMs] into a join whose
      * deadline is [budgetMs]. The attempt itself runs until that deadline and is cancelled then,
      * so it does not have to fit a full request timeout.
@@ -110,10 +136,13 @@ internal object JoinRetryPolicy {
         return chain.none { it is HttpException } && chain.any { it is IOException }
     }
 
+    /** True when the coordinator refused the join with HTTP 429. */
+    fun isRateLimited(error: Error): Boolean = httpStatus(error) == HTTP_TOO_MANY_REQUESTS
+
     /**
      * Delay before the next attempt once [failedAttempts] attempts have failed, randomized to
-     * spread retries from many clients. Matches the JS SDK: 250–500 ms after the first failure,
-     * then a window that moves up by 2 s per failure, capped at 5 s.
+     * spread retries from many clients: 250–500 ms after the first failure, then a window that
+     * moves up by 2 s per failure, capped at 5 s.
      */
     fun retryDelayMs(failedAttempts: Int, random: Random = Random.Default): Long {
         val failedAttemptIndex = (failedAttempts - 1).coerceAtLeast(0)
@@ -126,6 +155,9 @@ internal object JoinRetryPolicy {
 
     private fun isRetryableCause(cause: Throwable): Boolean {
         val chain = cause.causeChain()
+        // A nested withTimeout inside an attempt produces a TimeoutCancellationException while the
+        // outer join coroutine stays active (the join's own deadline is rethrown by ensureActive).
+        if (chain.any { it is TimeoutCancellationException }) return true
         if (chain.any { it is CancellationException }) return false
         chain.firstNotNullOfOrNull { it as? HttpException }?.let {
             return isRetryableStatus(
@@ -134,6 +166,13 @@ internal object JoinRetryPolicy {
         }
         if (chain.any { it is SSLPeerUnverifiedException || it is CertificateException }) return false
         return chain.any { it is IOException }
+    }
+
+    private fun httpStatus(error: Error): Int? = when (error) {
+        is Error.NetworkError -> error.statusCode
+        is Error.ThrowableError ->
+            error.cause.causeChain().firstNotNullOfOrNull { it as? HttpException }?.code()
+        else -> null
     }
 
     private fun isRetryableStatus(statusCode: Int): Boolean =
