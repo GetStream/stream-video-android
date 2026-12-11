@@ -49,10 +49,50 @@ internal class JetpackTelecomRepository(
     private val _currentCall: MutableStateFlow<TelecomCall> = MutableStateFlow(TelecomCall.None)
     val currentCall = _currentCall.asStateFlow()
 
+    private enum class RegistrationState {
+        Idle,
+        InFlight,
+        CancelRequested,
+    }
+
     private val registrationStateLock = Any()
-    private var disconnectRequestedBeforeRegistration: Boolean = false
+    private var registrationState: RegistrationState = RegistrationState.Idle
+    private var pendingRegistrationToken: Any? = null
 
     internal fun isRegistered(): Boolean = _currentCall.value is TelecomCall.Registered
+
+    internal fun isRegistrationInFlight(): Boolean =
+        synchronized(registrationStateLock) { registrationState != RegistrationState.Idle }
+
+    /**
+     * Marks a Telecom registration as pending before [registerCall] begins on a background
+     * coroutine so an early [cancelPendingRegistration] can cancel it cleanly.
+     */
+    internal fun beginPendingRegistration(): Any {
+        val token = Any()
+        synchronized(registrationStateLock) {
+            if (_currentCall.value !is TelecomCall.Registered &&
+                registrationState == RegistrationState.Idle
+            ) {
+                pendingRegistrationToken = token
+                registrationState = RegistrationState.InFlight
+            }
+        }
+        return token
+    }
+
+    /**
+     * Releases a pending registration token if the registration coroutine completed without
+     * entering [registerCall].
+     */
+    internal fun clearPendingRegistration(token: Any) {
+        synchronized(registrationStateLock) {
+            if (pendingRegistrationToken === token) {
+                pendingRegistrationToken = null
+                registrationState = RegistrationState.Idle
+            }
+        }
+    }
 
     /**
      * Cancels an in-flight registration before Telecom enters [CallControlScope], or disconnects
@@ -60,8 +100,11 @@ internal class JetpackTelecomRepository(
      */
     internal fun cancelPendingRegistration() {
         val registeredCall = synchronized(registrationStateLock) {
-            disconnectRequestedBeforeRegistration = true
-            _currentCall.value as? TelecomCall.Registered
+            val registered = _currentCall.value as? TelecomCall.Registered
+            if (registered == null && registrationState == RegistrationState.InFlight) {
+                registrationState = RegistrationState.CancelRequested
+            }
+            registered
         }
         registeredCall?.processAction(
             TelecomCallAction.Disconnect(
@@ -102,10 +145,22 @@ internal class JetpackTelecomRepository(
         onException: (Exception) -> Unit,
     ) {
         logger.d { "[registerCall]" }
-        // For simplicity we don't support multiple calls
-        if (_currentCall.value is TelecomCall.Registered) {
-            logger.e { "[registerCall] There cannot be more than one call at the same time." }
-            return
+        val activeToken = synchronized(registrationStateLock) {
+            // For simplicity we don't support multiple calls
+            if (_currentCall.value is TelecomCall.Registered) {
+                logger.e { "[registerCall] There cannot be more than one call at the same time." }
+                return
+            }
+            if (registrationState == RegistrationState.CancelRequested) {
+                pendingRegistrationToken = null
+                registrationState = RegistrationState.Idle
+                logger.d { "[registerCall] Registration cancelled before addCall" }
+                return
+            }
+            val token = pendingRegistrationToken ?: Any()
+            pendingRegistrationToken = token
+            registrationState = RegistrationState.InFlight
+            token
         }
 
         // Create the call attributes
@@ -129,11 +184,6 @@ internal class JetpackTelecomRepository(
                 ),
         )
 
-        if (synchronized(registrationStateLock) { disconnectRequestedBeforeRegistration }) {
-            logger.d { "[registerCall] Registration cancelled before addCall" }
-            return
-        }
-
         // Creates a channel to send actions to the call scope.
         val actionSource = Channel<TelecomCallAction>(
             capacity = Channel.BUFFERED,
@@ -151,7 +201,7 @@ internal class JetpackTelecomRepository(
                 // Update the state to registered unless the call already left while addCall was
                 // in flight.
                 val cancelledDuringAddCall = synchronized(registrationStateLock) {
-                    if (disconnectRequestedBeforeRegistration) {
+                    if (registrationState == RegistrationState.CancelRequested) {
                         true
                     } else {
                         _currentCall.value = TelecomCall.Registered(
@@ -165,6 +215,10 @@ internal class JetpackTelecomRepository(
                             availableCallEndpoints = emptyList(),
                             actionSource = actionSource,
                         )
+                        if (pendingRegistrationToken === activeToken) {
+                            pendingRegistrationToken = null
+                            registrationState = RegistrationState.Idle
+                        }
                         false
                     }
                 }
@@ -210,7 +264,13 @@ internal class JetpackTelecomRepository(
             logger.e(ex) { "[registerCall] exception: ${ex.message}" }
         } finally {
             logger.d { "[registerCall] finally" }
-            _currentCall.value = TelecomCall.None
+            synchronized(registrationStateLock) {
+                _currentCall.value = TelecomCall.None
+                if (pendingRegistrationToken === activeToken) {
+                    pendingRegistrationToken = null
+                    registrationState = RegistrationState.Idle
+                }
+            }
         }
     }
 

@@ -93,6 +93,7 @@ internal class AudioSwitchController(
                     try {
                         switch.stop()
                     } catch (t: Throwable) {
+                        logger.e(t) { "[stop] Failed to stop AudioSwitch" }
                         firstError = t
                     }
                 }
@@ -103,6 +104,7 @@ internal class AudioSwitchController(
                         try {
                             deferred.stop()
                         } catch (t: Throwable) {
+                            logger.e(t) { "[stop] Failed to stop deferred AudioSwitch" }
                             if (firstError == null) {
                                 firstError = t
                             } else {

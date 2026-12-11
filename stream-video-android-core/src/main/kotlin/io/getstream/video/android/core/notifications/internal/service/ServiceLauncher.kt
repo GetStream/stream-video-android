@@ -162,9 +162,14 @@ internal class ServiceLauncher(private val client: StreamVideoClient) {
         if (telecomPermissions.canUseTelecom(callConfig, context)) {
             if (telecomHelper.canUseJetpackTelecom()) {
                 val existingRegistration = call.state.outgoingTelecomRegistration
-                val alreadyRegistered =
-                    call.state.jetpackTelecomRepository?.isRegistered() == true
-                if (existingRegistration?.isActive == true || alreadyRegistered || !call.scope.isActive) {
+                val existingRepository = call.state.jetpackTelecomRepository
+                val alreadyRegisteredOrInFlight =
+                    existingRepository?.isRegistered() == true ||
+                        existingRepository?.isRegistrationInFlight() == true
+                if (existingRegistration?.isActive == true ||
+                    alreadyRegisteredOrInFlight ||
+                    !call.scope.isActive
+                ) {
                     return
                 }
 
@@ -176,6 +181,7 @@ internal class ServiceLauncher(private val client: StreamVideoClient) {
                     callDisplayName?.takeIf { it.isNotBlank() } ?: DEFAULT_CALL_TEXT
 
                 val registration = CompletableDeferred<Boolean>()
+                val registrationToken = jetpackTelecomRepository.beginPendingRegistration()
                 call.state.outgoingTelecomRegistration = registration
                 call.state.jetpackTelecomRepository = jetpackTelecomRepository
 
@@ -202,7 +208,10 @@ internal class ServiceLauncher(private val client: StreamVideoClient) {
                         logger.d { "Telecom is activated: $result" }
                     }
                 }
-                registrationJob.invokeOnCompletion { registration.complete(false) }
+                registrationJob.invokeOnCompletion {
+                    jetpackTelecomRepository.clearPendingRegistration(registrationToken)
+                    registration.complete(false)
+                }
             }
         }
     }

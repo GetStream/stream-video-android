@@ -235,6 +235,49 @@ class AudioSwitchCoroutineDecoratorTest {
         verify(exactly = 0) { controller.stop() }
     }
 
+    @Test
+    fun `deferred stop runs afterStop once when the audio scope is cancelled before launch`() =
+        runTest {
+            val cancelledScope = CoroutineScope(
+                coroutineContext.minusKey(Job) + Job().apply { cancel() },
+            )
+            every { audioExecutionContext.createChildScope() } returns cancelledScope
+            val order = mutableListOf<String>()
+            every { controller.stop(releaseActiveAudioRouting = false) } answers {
+                order.add("stop")
+            }
+
+            handler.stop(releaseActiveAudioRouting = false) {
+                order.add("afterStop")
+            }
+            advanceUntilIdle()
+
+            kotlin.test.assertEquals(listOf("stop", "afterStop"), order)
+        }
+
+    @Test
+    fun `deferred stop runs afterStop without throwing when launch fails synchronously`() =
+        runTest {
+            val failingDispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+                override fun dispatch(
+                    context: kotlin.coroutines.CoroutineContext,
+                    block: Runnable,
+                ) {
+                    throw java.util.concurrent.RejectedExecutionException("dispatcher shut down")
+                }
+            }
+            val failingScope = CoroutineScope(SupervisorJob() + failingDispatcher)
+            every { audioExecutionContext.createChildScope() } returns failingScope
+            var afterStopCount = 0
+
+            handler.stop(releaseActiveAudioRouting = false) {
+                afterStopCount += 1
+            }
+
+            kotlin.test.assertEquals(1, afterStopCount)
+            failingScope.cancel()
+        }
+
     @After
     fun tearDown() {
         unmockkAll()

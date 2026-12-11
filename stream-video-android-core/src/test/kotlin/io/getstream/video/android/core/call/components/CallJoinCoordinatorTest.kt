@@ -1462,6 +1462,90 @@ class CallJoinCoordinatorTest {
         }
 
     @Test
+    fun `joinAndRing coalesced onto an in-flight join still rings members and registers outgoing call`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            val joinGate = CompletableDeferred<Unit>()
+            coEvery {
+                apiClient.joinRequest(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } coAnswers {
+                joinGate.await()
+                Success(mockJoinResponse)
+            }
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Success(mockk<RingCallResponse>(relaxed = true))
+
+            val subject = coordinator()
+            val plainJoin = async { subject.join() }
+            runCurrent()
+            val ringJoin = async { subject.joinAndRing(members = listOf("u1")) }
+            runCurrent()
+
+            joinGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertThat(plainJoin.await()).isInstanceOf(Success::class.java)
+            assertThat(ringJoin.await()).isInstanceOf(Success::class.java)
+            coVerify(exactly = 1) { apiClient.ring(any<RingCallRequest>()) }
+            verify(exactly = 1) { callRegistry.registerOutgoingRing() }
+            verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+        }
+
+    @Test
+    fun `plain join coalesced onto an in-flight joinAndRing returns join success even when ring fails`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            val joinGate = CompletableDeferred<Unit>()
+            coEvery {
+                apiClient.joinRequest(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } coAnswers {
+                joinGate.await()
+                Success(mockJoinResponse)
+            }
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Failure(Error.GenericError("ring failed"))
+
+            val subject = coordinator()
+            val ringJoin = async { subject.joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            val plainJoin = async { subject.join() }
+            runCurrent()
+
+            joinGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertThat(ringJoin.await()).isInstanceOf(Failure::class.java)
+            assertThat(plainJoin.await()).isInstanceOf(Success::class.java)
+            coVerify(exactly = 1) { apiClient.ring(any<RingCallRequest>()) }
+        }
+
+    @Test
     fun `join awaits outgoing Telecom registration before initializing media`() =
         runTest(testDispatcher) {
             val callSettings = mockk<CallSettingsResponse>(relaxed = true)

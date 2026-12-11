@@ -17,15 +17,21 @@
 package io.getstream.video.android.core.audio
 
 import com.twilio.audioswitch.AudioDevice
+import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class AudioSwitchDecorator(private val controller: AudioSwitchController) :
     AudioHandler {
 
+    private val logger by taggedLogger("Audio:SwitchDecorator")
     private var scope: CoroutineScope? = null
 
     /**
@@ -61,37 +67,59 @@ internal class AudioSwitchDecorator(private val controller: AudioSwitchControlle
     }
 
     /**
-     * @param afterStop Invoked after the controller stop attempt, including when that attempt
-     * throws and when there is no audio scope. Callers that must run only once listeners are
-     * detached (and must still run if detach fails) pass that work here. [stop] with no argument
-     * does not take this callback.
+     * @param afterStop Invoked once after the controller stop attempt, including when that attempt
+     * throws, when the audio scope is missing or cancelled, or when launching fails. Callers that
+     * must run only once listeners are detached (and must still run if detach fails) pass that
+     * work here. [stop] with no argument does not take this callback.
      */
+    @OptIn(DelicateCoroutinesApi::class)
     fun stop(releaseActiveAudioRouting: Boolean, afterStop: (() -> Unit)? = null) {
+        val afterStopRan = AtomicBoolean(false)
+        val runAfterStopOnce: () -> Unit = {
+            if (afterStop != null && afterStopRan.compareAndSet(false, true)) {
+                try {
+                    afterStop.invoke()
+                } catch (after: Throwable) {
+                    logger.e(after) { "[stop] afterStop callback failed" }
+                }
+            }
+        }
         val scope = ensureScope()
         if (scope == null) {
-            afterStop?.invoke()
+            runAfterStopOnce()
             return
         }
         try {
-            scope.launch {
+            val job = scope.launch(start = CoroutineStart.ATOMIC) {
                 try {
                     if (releaseActiveAudioRouting) {
                         controller.stop()
                     } else {
                         controller.stop(releaseActiveAudioRouting = false)
                     }
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    logger.e(t) {
+                        "[stop] Failed to stop AudioSwitchController " +
+                            "(releaseActiveAudioRouting=$releaseActiveAudioRouting)"
+                    }
                 } finally {
-                    afterStop?.invoke()
+                    runAfterStopOnce()
                 }
             }
-        } catch (t: Throwable) {
-            // launch failed before the coroutine could run its own finally.
-            try {
-                afterStop?.invoke()
-            } catch (after: Throwable) {
-                t.addSuppressed(after)
+            job.invokeOnCompletion {
+                runAfterStopOnce()
             }
+        } catch (t: CancellationException) {
+            runAfterStopOnce()
             throw t
+        } catch (t: Throwable) {
+            logger.e(t) {
+                "[stop] Failed to launch AudioSwitch stop " +
+                    "(releaseActiveAudioRouting=$releaseActiveAudioRouting)"
+            }
+            runAfterStopOnce()
         }
     }
 

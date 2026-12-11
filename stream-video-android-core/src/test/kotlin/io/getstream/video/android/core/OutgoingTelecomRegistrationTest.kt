@@ -134,15 +134,25 @@ internal class OutgoingTelecomRegistrationTest {
         }
 
     @Test
-    fun `awaitOutgoingTelecomRegistration bounds stalled registration by timeout`() = runTest {
-        val callState = CallState(client, call, user, backgroundScope)
-        callState.outgoingTelecomRegistration = CompletableDeferred()
+    fun `awaitOutgoingTelecomRegistration bounds stalled registration by timeout and completes deferred`() =
+        runTest {
+            val callState = CallState(client, call, user, backgroundScope)
+            val pending = CompletableDeferred<Boolean>()
+            callState.outgoingTelecomRegistration = pending
 
-        val registered = callState.awaitOutgoingTelecomRegistration(timeoutMs = 1_500L)
+            val firstResult = callState.awaitOutgoingTelecomRegistration(timeoutMs = 1_500L)
 
-        assertFalse(registered)
-        assertEquals(1_500L, currentTime)
-    }
+            assertFalse(firstResult)
+            assertEquals(1_500L, currentTime)
+            assertTrue(pending.isCompleted)
+            assertFalse(pending.getCompleted())
+
+            // A subsequent caller (e.g. join() after create(ring = true)) returns immediately.
+            val secondResult = callState.awaitOutgoingTelecomRegistration(timeoutMs = 1_500L)
+
+            assertFalse(secondResult)
+            assertEquals(1_500L, currentTime)
+        }
 
     @Test
     fun `cleanup completes pending outgoing Telecom registration with false and clears it`() =

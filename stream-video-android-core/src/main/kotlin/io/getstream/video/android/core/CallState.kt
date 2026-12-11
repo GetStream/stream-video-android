@@ -951,6 +951,7 @@ public class CallState(
                 "[awaitOutgoingTelecomRegistration] Timed out after ${timeoutMs}ms waiting for " +
                     "outgoing Telecom registration; falling back to default audio setup"
             }
+            registration.complete(false)
             return false
         }
         return registered
