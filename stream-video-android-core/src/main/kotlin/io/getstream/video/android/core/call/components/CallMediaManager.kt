@@ -458,6 +458,8 @@ internal class CallMediaManager(
     }
 
     fun cleanup(releaseAudioRouting: Boolean = true) {
+        headsetMonitorJob?.cancel()
+        headsetMonitorJob = null
         // The wanted state must not outlive the call: a reused Call would otherwise re-apply it
         // to the factory built for the next session.
         resetDesiredAudioProcessing()

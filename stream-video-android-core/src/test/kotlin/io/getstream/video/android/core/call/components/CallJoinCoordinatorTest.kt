@@ -1626,6 +1626,66 @@ class CallJoinCoordinatorTest {
         }
 
     @Test
+    fun `coalesced join cancelled while awaiting Telecom preserves deferred media init for a later join`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            val joinGate = CompletableDeferred<Unit>()
+            val telecomGate = CompletableDeferred<Unit>()
+            var telecomWaits = 0
+            coEvery {
+                apiClient.joinRequest(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } coAnswers {
+                joinGate.await()
+                Success(mockJoinResponse)
+            }
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { callRegistry.awaitOutgoingTelecomRegistration() } coAnswers {
+                telecomWaits += 1
+                if (telecomWaits == 1) {
+                    telecomGate.await()
+                }
+            }
+
+            val subject = coordinator()
+            val ringJoin = async { subject.joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            val firstPlainJoin = async { subject.join() }
+            runCurrent()
+
+            // Cancel joinAndRing before the shared join finishes so firstPlainJoin takes over
+            // deferred media initialization.
+            ringJoin.cancel()
+            runCurrent()
+            joinGate.complete(Unit)
+            runCurrent()
+
+            // Cancel firstPlainJoin while it is suspended in awaitOutgoingTelecomRegistration().
+            firstPlainJoin.cancel()
+            runCurrent()
+            assertFailsWith<CancellationException> { firstPlainJoin.await() }
+            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
+
+            // A subsequent join must still initialize media once Telecom settles.
+            val recoveryJoin = subject.join()
+            advanceUntilIdle()
+
+            assertThat(recoveryJoin).isInstanceOf(Success::class.java)
+            verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+        }
+
+    @Test
     fun `HLS playback joins without an SFU connection`() = runTest(testDispatcher) {
         stubHlsPlayback()
 

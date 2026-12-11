@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.ParcelUuid
 import androidx.core.telecom.CallAttributesCompat
 import androidx.core.telecom.CallControlScope
+import androidx.core.telecom.CallEndpointCompat
 import androidx.core.telecom.CallsManager
 import io.getstream.video.android.core.notifications.internal.telecom.IncomingCallTelecomAction
 import io.getstream.video.android.model.StreamCallId
@@ -31,8 +32,11 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -367,4 +371,116 @@ class JetpackTelecomRepositoryTest {
 
         coVerify(exactly = 1) { callControlScope.disconnect(any()) }
     }
+
+    @Test
+    fun `registerCall resets pending registration state on failure so a subsequent registration succeeds`() =
+        runTest {
+            repository.beginPendingRegistration()
+            assertTrue(repository.isRegistrationInFlight())
+
+            val failure = IllegalStateException("Telecom rejected call")
+            coEvery {
+                callsManager.addCall(any(), any(), any(), any(), any(), any())
+            } throws failure
+            val capturedErrors = mutableListOf<Exception>()
+
+            repository.registerCall(
+                displayName = "Caller",
+                address = Uri.parse("stream:call-id"),
+                isIncoming = false,
+                isVideoCall = true,
+                onRegistered = { error("Registration must not succeed") },
+                onException = { capturedErrors += it },
+            )
+
+            assertEquals(listOf<Exception>(failure), capturedErrors)
+            assertFalse(repository.isRegistrationInFlight())
+            assertTrue(repository.currentCall.value is TelecomCall.None)
+
+            val scopeJob = Job()
+            val callControlScope = mockk<CallControlScope>(relaxed = true) {
+                every { coroutineContext } returns scopeJob + UnconfinedTestDispatcher(testScheduler)
+                every { getCallId() } returns ParcelUuid(UUID.randomUUID())
+                every { currentCallEndpoint } returns emptyFlow()
+                every { availableEndpoints } returns emptyFlow()
+                every { isMuted } returns emptyFlow()
+            }
+            coEvery {
+                callsManager.addCall(any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                arg<CallControlScope.() -> Unit>(5).invoke(callControlScope)
+            }
+            var secondRegistered = false
+
+            repository.registerCall(
+                displayName = "Caller",
+                address = Uri.parse("stream:call-id"),
+                isIncoming = false,
+                isVideoCall = true,
+                onRegistered = { secondRegistered = true },
+                onException = { throw AssertionError("Unexpected failure", it) },
+            )
+            scopeJob.cancel()
+
+            assertTrue(secondRegistered)
+            assertFalse(repository.isRegistrationInFlight())
+        }
+
+    @Test
+    fun `processCallActions catches action failure without aborting call or subsequent actions`() =
+        runTest {
+            val speakerId = ParcelUuid(UUID.fromString("22222222-2222-2222-2222-222222222222"))
+            val speaker = CallEndpointCompat("Speaker", CallEndpointCompat.TYPE_SPEAKER, speakerId)
+            val holdOpen = CompletableDeferred<Unit>()
+            val scopeJob = Job()
+            val callControlScope = mockk<CallControlScope>(relaxed = true) {
+                every { coroutineContext } returns scopeJob + UnconfinedTestDispatcher(testScheduler)
+                every { getCallId() } returns ParcelUuid(UUID.randomUUID())
+                every { currentCallEndpoint } returns emptyFlow()
+                every { availableEndpoints } returns flowOf(listOf(speaker))
+                every { isMuted } returns emptyFlow()
+            }
+            coEvery { callControlScope.requestEndpointChange(speaker) } throws
+                IllegalStateException("endpoint switch failed")
+
+            var onExceptionCalled = false
+            coEvery {
+                callsManager.addCall(any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                arg<CallControlScope.() -> Unit>(5).invoke(callControlScope)
+                holdOpen.await()
+            }
+
+            val registrationJob = launch {
+                repository.registerCall(
+                    displayName = "Caller",
+                    address = Uri.parse("stream:call-id"),
+                    isIncoming = false,
+                    isVideoCall = false,
+                    onRegistered = {},
+                    onException = { onExceptionCalled = true },
+                )
+            }
+            testScheduler.runCurrent()
+
+            val registered = repository.currentCall.value as TelecomCall.Registered
+            registered.processAction(TelecomCallAction.SwitchAudioEndpoint(speakerId))
+            testScheduler.runCurrent()
+
+            // A failing endpoint switch must not abort the Telecom call or its action collector.
+            assertFalse(onExceptionCalled)
+            assertTrue(repository.isRegistered())
+            assertFalse((repository.currentCall.value as TelecomCall.Registered).isMuted)
+
+            // Subsequent actions on the same call still process normally.
+            (repository.currentCall.value as TelecomCall.Registered)
+                .processAction(TelecomCallAction.ToggleMute(true))
+            testScheduler.runCurrent()
+
+            assertTrue((repository.currentCall.value as TelecomCall.Registered).isMuted)
+
+            holdOpen.complete(Unit)
+            scopeJob.cancel()
+            registrationJob.join()
+        }
 }

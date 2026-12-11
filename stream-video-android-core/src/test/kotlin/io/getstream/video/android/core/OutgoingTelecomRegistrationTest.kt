@@ -295,6 +295,27 @@ internal class OutgoingTelecomRegistrationTest {
             }
         }
 
+    @Test
+    fun `failing telecomRepositoryListener does not skip later listeners or throw from setter`() =
+        runTest {
+            val callState = CallState(client, call, user, backgroundScope)
+            val receivedBySecond = mutableListOf<JetpackTelecomRepository?>()
+            callState.addTelecomRepositoryListener {
+                throw IllegalStateException("listener failed")
+            }
+            callState.addTelecomRepositoryListener { repo ->
+                receivedBySecond += repo
+            }
+
+            val repository = mockk<JetpackTelecomRepository>(relaxed = true) {
+                every { currentCall } returns MutableStateFlow<TelecomCall>(TelecomCall.None)
+            }
+
+            callState.jetpackTelecomRepository = repository
+
+            assertEquals(listOf<JetpackTelecomRepository?>(repository), receivedBySecond)
+        }
+
     private fun createMicrophone(
         scope: CoroutineScope,
         callState: CallState,

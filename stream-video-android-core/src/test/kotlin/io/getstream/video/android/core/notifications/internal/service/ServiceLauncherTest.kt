@@ -477,6 +477,73 @@ class ServiceLauncherTest {
             }
         }
 
+    @Test
+    fun `showOutgoingCall does not throw when JetpackTelecomRepositoryProvider throws`() = runTest {
+        var storedRegistration: CompletableDeferred<Boolean>? = null
+        val callState = mockk<CallState>(relaxed = true) {
+            every { outgoingTelecomRegistration } answers { storedRegistration }
+            every { outgoingTelecomRegistration = any() } answers { storedRegistration = firstArg() }
+            every { jetpackTelecomRepository } returns null
+        }
+        val call = mockk<Call>(relaxed = true)
+        every { call.state } returns callState
+        every { call.scope } returns TestScope(StandardTestDispatcher(testScheduler))
+        every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
+        every { call.cid } returns "default:cid-123"
+        every { anyConstructed<JetpackTelecomRepositoryProvider>().get(any()) } throws
+            SecurityException("Telecom registration unsupported")
+
+        serviceLauncher.showOutgoingCall(call, "outgoing_call")
+
+        verify(exactly = 1) { ContextCompat.startForegroundService(context, any<Intent>()) }
+        assertNull(storedRegistration)
+        coVerify(exactly = 0) {
+            jetpackTelecomRepository.registerCall(any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    @Test
+    fun `showOutgoingCall cleans up pending registration when coroutine launch throws synchronously`() =
+        runTest {
+            val failingDispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+                override fun dispatch(
+                    context: kotlin.coroutines.CoroutineContext,
+                    block: Runnable,
+                ) {
+                    throw java.util.concurrent.RejectedExecutionException("dispatcher shut down")
+                }
+            }
+            DispatcherProvider.Default = failingDispatcher
+            val callScope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + failingDispatcher,
+            )
+
+            val token = Any()
+            every { jetpackTelecomRepository.beginPendingRegistration() } returns token
+
+            var storedRegistration: CompletableDeferred<Boolean>? = null
+            val callState = mockk<CallState>(relaxed = true) {
+                every { outgoingTelecomRegistration } answers { storedRegistration }
+                every { outgoingTelecomRegistration = any() } answers {
+                    storedRegistration = firstArg()
+                }
+                every { jetpackTelecomRepository } returns null
+            }
+            val call = mockk<Call>(relaxed = true)
+            every { call.state } returns callState
+            every { call.scope } returns callScope
+            every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
+            every { call.cid } returns "default:cid-123"
+
+            serviceLauncher.showOutgoingCall(call, "outgoing_call")
+
+            val registration = assertNotNull(storedRegistration)
+            assertTrue(registration.isCompleted)
+            assertFalse(registration.await())
+            verify(exactly = 1) { jetpackTelecomRepository.clearPendingRegistration(token) }
+            callScope.cancel()
+        }
+
     // endregion
 
     private fun ongoingCall(

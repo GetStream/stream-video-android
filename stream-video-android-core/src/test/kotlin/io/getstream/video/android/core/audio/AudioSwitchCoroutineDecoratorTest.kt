@@ -278,6 +278,114 @@ class AudioSwitchCoroutineDecoratorTest {
             failingScope.cancel()
         }
 
+    @Test
+    fun `no-arg stop catches controller failure without propagating uncaught exception`() = runTest {
+        var uncaught: Throwable? = null
+        val audioScope = CoroutineScope(
+            coroutineContext.minusKey(Job) +
+                SupervisorJob() +
+                CoroutineExceptionHandler { _, throwable -> uncaught = throwable },
+        )
+        every { audioExecutionContext.createChildScope() } returns audioScope
+        every { controller.stop() } throws IllegalStateException("stop failed")
+
+        handler.stop()
+        advanceUntilIdle()
+
+        verify(exactly = 1) { controller.stop() }
+        kotlin.test.assertNull(uncaught)
+        audioScope.cancel()
+    }
+
+    @Test
+    fun `no-arg stop catches synchronous launch failure without throwing`() = runTest {
+        val failingDispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(
+                context: kotlin.coroutines.CoroutineContext,
+                block: Runnable,
+            ) {
+                throw java.util.concurrent.RejectedExecutionException("dispatcher shut down")
+            }
+        }
+        val failingScope = CoroutineScope(SupervisorJob() + failingDispatcher)
+        every { audioExecutionContext.createChildScope() } returns failingScope
+
+        handler.stop()
+
+        failingScope.cancel()
+    }
+
+    @Test
+    fun `start catches controller failure and synchronous launch failure without throwing`() =
+        runTest {
+            var uncaught: Throwable? = null
+            val audioScope = CoroutineScope(
+                coroutineContext.minusKey(Job) +
+                    SupervisorJob() +
+                    CoroutineExceptionHandler { _, throwable -> uncaught = throwable },
+            )
+            every { audioExecutionContext.createChildScope() } returns audioScope
+            every { controller.start() } throws SecurityException("start failed")
+
+            handler.start()
+            advanceUntilIdle()
+
+            verify(exactly = 1) { controller.start() }
+            kotlin.test.assertNull(uncaught)
+            audioScope.cancel()
+
+            val failingDispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+                override fun dispatch(
+                    context: kotlin.coroutines.CoroutineContext,
+                    block: Runnable,
+                ) {
+                    throw java.util.concurrent.RejectedExecutionException("dispatcher shut down")
+                }
+            }
+            val failingScope = CoroutineScope(SupervisorJob() + failingDispatcher)
+            every { audioExecutionContext.createChildScope() } returns failingScope
+
+            handler.start()
+
+            failingScope.cancel()
+        }
+
+    @Test
+    fun `selectDevice catches controller failure and synchronous launch failure without throwing`() =
+        runTest {
+            var uncaught: Throwable? = null
+            val audioScope = CoroutineScope(
+                coroutineContext.minusKey(Job) +
+                    SupervisorJob() +
+                    CoroutineExceptionHandler { _, throwable -> uncaught = throwable },
+            )
+            every { audioExecutionContext.createChildScope() } returns audioScope
+            val device = mockk<AudioDevice>()
+            every { controller.selectDevice(device) } throws IllegalStateException("select failed")
+
+            handler.selectDevice(device)
+            advanceUntilIdle()
+
+            verify(exactly = 1) { controller.selectDevice(device) }
+            kotlin.test.assertNull(uncaught)
+            audioScope.cancel()
+
+            val failingDispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+                override fun dispatch(
+                    context: kotlin.coroutines.CoroutineContext,
+                    block: Runnable,
+                ) {
+                    throw java.util.concurrent.RejectedExecutionException("dispatcher shut down")
+                }
+            }
+            val failingScope = CoroutineScope(SupervisorJob() + failingDispatcher)
+            every { audioExecutionContext.createChildScope() } returns failingScope
+
+            handler.selectDevice(device)
+
+            failingScope.cancel()
+        }
+
     @After
     fun tearDown() {
         unmockkAll()
