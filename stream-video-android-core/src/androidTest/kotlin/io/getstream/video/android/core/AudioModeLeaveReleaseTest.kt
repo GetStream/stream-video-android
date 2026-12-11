@@ -19,6 +19,7 @@ package io.getstream.video.android.core
 import android.Manifest
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.getSystemService
 import androidx.test.rule.GrantPermissionRule
@@ -66,10 +67,15 @@ class AudioModeLeaveReleaseTest : IntegrationTestBase(connectCoordinatorWS = fal
     }
 
     @get:Rule
-    val runtimePermissionRule: GrantPermissionRule = GrantPermissionRule.grant(
-        Manifest.permission.RECORD_AUDIO,
-        Manifest.permission.BLUETOOTH_CONNECT,
-    )
+    val runtimePermissionRule: GrantPermissionRule =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            GrantPermissionRule.grant(
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            )
+        } else {
+            GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)
+        }
 
     private lateinit var audioManager: AudioManager
 

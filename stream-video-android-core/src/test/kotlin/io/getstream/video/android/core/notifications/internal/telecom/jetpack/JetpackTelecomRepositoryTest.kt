@@ -25,13 +25,16 @@ import androidx.core.telecom.CallsManager
 import io.getstream.video.android.core.notifications.internal.telecom.IncomingCallTelecomAction
 import io.getstream.video.android.model.StreamCallId
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.runner.RunWith
@@ -42,6 +45,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -176,5 +180,191 @@ class JetpackTelecomRepositoryTest {
         }
 
         verify(exactly = 0) { onException(any()) }
+    }
+
+    @Test
+    fun `cancelPendingRegistration before registerCall skips addCall and resets for next call`() =
+        runTest {
+            repository.beginPendingRegistration()
+            repository.cancelPendingRegistration()
+            var firstRegistered = false
+
+            repository.registerCall(
+                displayName = "Caller",
+                address = Uri.parse("stream:call-id"),
+                isIncoming = false,
+                isVideoCall = true,
+                onRegistered = { firstRegistered = true },
+                onException = { throw AssertionError("Unexpected failure", it) },
+            )
+
+            assertFalse(firstRegistered)
+            assertFalse(repository.isRegistered())
+            coVerify(exactly = 0) {
+                callsManager.addCall(any(), any(), any(), any(), any(), any())
+            }
+
+            // A subsequent registration on the same repository must not stay blocked.
+            val scopeJob = Job()
+            val callControlScope = mockk<CallControlScope>(relaxed = true) {
+                every { coroutineContext } returns scopeJob + UnconfinedTestDispatcher(testScheduler)
+                every { getCallId() } returns ParcelUuid(UUID.randomUUID())
+                every { currentCallEndpoint } returns emptyFlow()
+                every { availableEndpoints } returns emptyFlow()
+                every { isMuted } returns emptyFlow()
+            }
+            coEvery {
+                callsManager.addCall(any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                arg<CallControlScope.() -> Unit>(5).invoke(callControlScope)
+            }
+            var secondRegistered = false
+
+            repository.registerCall(
+                displayName = "Caller",
+                address = Uri.parse("stream:call-id"),
+                isIncoming = true,
+                isVideoCall = false,
+                onRegistered = { secondRegistered = true },
+                onException = { throw AssertionError("Unexpected failure", it) },
+            )
+            scopeJob.cancel()
+
+            assertTrue(secondRegistered)
+            coVerify(exactly = 1) {
+                callsManager.addCall(any(), any(), any(), any(), any(), any())
+            }
+        }
+
+    @Test
+    fun `cancelPendingRegistration while idle does not block a subsequent registerCall`() =
+        runTest {
+            // Simulates leaveCall() on a reused, already-disconnected repository before a new ring.
+            repository.cancelPendingRegistration()
+
+            val scopeJob = Job()
+            val callControlScope = mockk<CallControlScope>(relaxed = true) {
+                every { coroutineContext } returns scopeJob + UnconfinedTestDispatcher(testScheduler)
+                every { getCallId() } returns ParcelUuid(UUID.randomUUID())
+                every { currentCallEndpoint } returns emptyFlow()
+                every { availableEndpoints } returns emptyFlow()
+                every { isMuted } returns emptyFlow()
+            }
+            coEvery {
+                callsManager.addCall(any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                arg<CallControlScope.() -> Unit>(5).invoke(callControlScope)
+            }
+            var registered = false
+
+            repository.registerCall(
+                displayName = "Caller",
+                address = Uri.parse("stream:call-id"),
+                isIncoming = true,
+                isVideoCall = true,
+                onRegistered = { registered = true },
+                onException = { throw AssertionError("Unexpected failure", it) },
+            )
+            scopeJob.cancel()
+
+            assertTrue(registered)
+            coVerify(exactly = 1) {
+                callsManager.addCall(any(), any(), any(), any(), any(), any())
+            }
+        }
+
+    @Test
+    fun `cancelPendingRegistration while addCall is in flight disconnects without publishing Registered`() =
+        runTest {
+            val scopeJob = Job()
+            val callControlScope = mockk<CallControlScope>(relaxed = true) {
+                every { coroutineContext } returns scopeJob + UnconfinedTestDispatcher(testScheduler)
+                every { getCallId() } returns ParcelUuid(UUID.randomUUID())
+                every { currentCallEndpoint } returns emptyFlow()
+                every { availableEndpoints } returns emptyFlow()
+                every { isMuted } returns emptyFlow()
+            }
+            coEvery {
+                callsManager.addCall(any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                // Leave happens after addCall started, before CallControlScope enters.
+                repository.cancelPendingRegistration()
+                arg<CallControlScope.() -> Unit>(5).invoke(callControlScope)
+            }
+            var registered = false
+
+            repository.registerCall(
+                displayName = "Caller",
+                address = Uri.parse("stream:call-id"),
+                isIncoming = false,
+                isVideoCall = true,
+                onRegistered = { registered = true },
+                onException = { throw AssertionError("Unexpected failure", it) },
+            )
+            scopeJob.cancel()
+
+            assertFalse(registered)
+            assertFalse(repository.isRegistered())
+            coVerify(exactly = 1) { callControlScope.disconnect(any()) }
+
+            // Next registration on the same repository succeeds once the cancelled call cleaned up.
+            val nextScopeJob = Job()
+            val nextControlScope = mockk<CallControlScope>(relaxed = true) {
+                every { coroutineContext } returns nextScopeJob + UnconfinedTestDispatcher(testScheduler)
+                every { getCallId() } returns ParcelUuid(UUID.randomUUID())
+                every { currentCallEndpoint } returns emptyFlow()
+                every { availableEndpoints } returns emptyFlow()
+                every { isMuted } returns emptyFlow()
+            }
+            coEvery {
+                callsManager.addCall(any(), any(), any(), any(), any(), any())
+            } coAnswers {
+                arg<CallControlScope.() -> Unit>(5).invoke(nextControlScope)
+            }
+            var nextRegistered = false
+
+            repository.registerCall(
+                displayName = "Caller",
+                address = Uri.parse("stream:call-id"),
+                isIncoming = true,
+                isVideoCall = true,
+                onRegistered = { nextRegistered = true },
+                onException = { throw AssertionError("Unexpected failure", it) },
+            )
+            nextScopeJob.cancel()
+
+            assertTrue(nextRegistered)
+        }
+
+    @Test
+    fun `cancelPendingRegistration after registration dispatches Disconnect`() = runTest {
+        val scopeJob = Job()
+        val callControlScope = mockk<CallControlScope>(relaxed = true) {
+            every { coroutineContext } returns scopeJob + UnconfinedTestDispatcher(testScheduler)
+            every { getCallId() } returns ParcelUuid(UUID.randomUUID())
+            every { currentCallEndpoint } returns emptyFlow()
+            every { availableEndpoints } returns emptyFlow()
+            every { isMuted } returns emptyFlow()
+        }
+        coEvery {
+            callsManager.addCall(any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            arg<CallControlScope.() -> Unit>(5).invoke(callControlScope)
+        }
+
+        repository.registerCall(
+            displayName = "Caller",
+            address = Uri.parse("stream:call-id"),
+            isIncoming = false,
+            isVideoCall = false,
+            onRegistered = {
+                assertTrue(repository.isRegistered())
+                repository.cancelPendingRegistration()
+            },
+            onException = { throw AssertionError("Unexpected failure", it) },
+        )
+        scopeJob.cancel()
+
+        coVerify(exactly = 1) { callControlScope.disconnect(any()) }
     }
 }

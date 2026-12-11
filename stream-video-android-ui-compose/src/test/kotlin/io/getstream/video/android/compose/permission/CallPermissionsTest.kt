@@ -30,7 +30,7 @@ internal class CallPermissionsTest {
 
     @Test
     @Config(sdk = [Build.VERSION_CODES.S])
-    fun `audio calls request bluetooth connect permission on Android 12`() {
+    fun `audio calls do not request bluetooth connect permission on Android 12`() {
         val permissions = getDefaultPermissionList(
             context = RuntimeEnvironment.getApplication(),
             isVideoCall = false,
@@ -38,7 +38,6 @@ internal class CallPermissionsTest {
 
         assertThat(permissions).containsExactly(
             Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.BLUETOOTH_CONNECT,
         ).inOrder()
     }
 
@@ -55,7 +54,7 @@ internal class CallPermissionsTest {
 
     @Test
     @Config(sdk = [Build.VERSION_CODES.S])
-    fun `video calls retain camera and audio permissions`() {
+    fun `video calls retain camera and audio permissions without bluetooth connect`() {
         val permissions = getDefaultPermissionList(
             context = RuntimeEnvironment.getApplication(),
             isVideoCall = true,
@@ -64,7 +63,6 @@ internal class CallPermissionsTest {
         assertThat(permissions).containsExactly(
             Manifest.permission.CAMERA,
             Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.BLUETOOTH_CONNECT,
         ).inOrder()
     }
 }

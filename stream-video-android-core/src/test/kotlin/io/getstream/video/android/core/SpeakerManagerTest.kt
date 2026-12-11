@@ -198,6 +198,85 @@ class SpeakerManagerTest {
     }
 
     @Test
+    fun `setSpeakerPhone to false prefers connected bluetooth headset over saved earpiece`() = runTest {
+        val mediaManager = mockk<MediaManagerImpl>(relaxed = true)
+        val microphoneManager = mockk<MicrophoneManager>(relaxed = true)
+        val speakerManager = SpeakerManager(mediaManager, microphoneManager)
+
+        val audioDevice = mockk<AudioDevice>()
+        val speakerDevice = StreamAudioDevice.Speakerphone("Speaker", audioDevice)
+        val earpieceDevice = StreamAudioDevice.Earpiece("Earpiece", audioDevice)
+        val bluetoothDevice = StreamAudioDevice.BluetoothHeadset("Headset", audioDevice)
+        speakerManager.selectedBeforeSpeaker = earpieceDevice
+
+        val deviceSlot = slot<StreamAudioDevice>()
+        every { microphoneManager.enforceSetup(any(), any()) } answers {
+            secondArg<() -> Unit>().invoke()
+        }
+        every {
+            microphoneManager.devices.value
+        } returns listOf(speakerDevice, earpieceDevice, bluetoothDevice)
+        every { microphoneManager.selectedDevice.value } returns speakerDevice
+        every { microphoneManager.select(capture(deviceSlot)) } answers { Unit }
+
+        speakerManager.setSpeakerPhone(false)
+
+        assertEquals(bluetoothDevice, deviceSlot.captured)
+        assertEquals(false, speakerManager.speakerPhoneEnabled.value)
+    }
+
+    @Test
+    fun `setSpeakerPhone to false prefers wired headset over earpiece when no bluetooth connected`() = runTest {
+        val mediaManager = mockk<MediaManagerImpl>(relaxed = true)
+        val microphoneManager = mockk<MicrophoneManager>(relaxed = true)
+        val speakerManager = SpeakerManager(mediaManager, microphoneManager)
+
+        val audioDevice = mockk<AudioDevice>()
+        val speakerDevice = StreamAudioDevice.Speakerphone("Speaker", audioDevice)
+        val earpieceDevice = StreamAudioDevice.Earpiece("Earpiece", audioDevice)
+        val wiredDevice = StreamAudioDevice.WiredHeadset("Wired", audioDevice)
+        speakerManager.selectedBeforeSpeaker = earpieceDevice
+
+        val deviceSlot = slot<StreamAudioDevice>()
+        every { microphoneManager.enforceSetup(any(), any()) } answers {
+            secondArg<() -> Unit>().invoke()
+        }
+        every { microphoneManager.devices.value } returns listOf(speakerDevice, earpieceDevice, wiredDevice)
+        every { microphoneManager.selectedDevice.value } returns speakerDevice
+        every { microphoneManager.select(capture(deviceSlot)) } answers { Unit }
+
+        speakerManager.setSpeakerPhone(false)
+
+        assertEquals(wiredDevice, deviceSlot.captured)
+    }
+
+    @Test
+    fun `setSpeakerPhone to false honors explicit defaultFallback even when bluetooth is connected`() = runTest {
+        val mediaManager = mockk<MediaManagerImpl>(relaxed = true)
+        val microphoneManager = mockk<MicrophoneManager>(relaxed = true)
+        val speakerManager = SpeakerManager(mediaManager, microphoneManager)
+
+        val audioDevice = mockk<AudioDevice>()
+        val speakerDevice = StreamAudioDevice.Speakerphone("Speaker", audioDevice)
+        val earpieceDevice = StreamAudioDevice.Earpiece("Earpiece", audioDevice)
+        val bluetoothDevice = StreamAudioDevice.BluetoothHeadset("Headset", audioDevice)
+
+        val deviceSlot = slot<StreamAudioDevice>()
+        every { microphoneManager.enforceSetup(any(), any()) } answers {
+            secondArg<() -> Unit>().invoke()
+        }
+        every {
+            microphoneManager.devices.value
+        } returns listOf(bluetoothDevice, speakerDevice, earpieceDevice)
+        every { microphoneManager.selectedDevice.value } returns speakerDevice
+        every { microphoneManager.select(capture(deviceSlot)) } answers { Unit }
+
+        speakerManager.setSpeakerPhone(false, defaultFallback = earpieceDevice)
+
+        assertEquals(earpieceDevice, deviceSlot.captured)
+    }
+
+    @Test
     fun `audioUsage initializes with value from audioUsageProvider`() = runTest {
         // Given
         val mediaManager = mockk<MediaManagerImpl>(relaxed = true)

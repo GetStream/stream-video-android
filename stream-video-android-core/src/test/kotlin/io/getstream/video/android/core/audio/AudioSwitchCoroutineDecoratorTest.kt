@@ -24,7 +24,11 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -75,6 +79,31 @@ class AudioSwitchCoroutineDecoratorTest {
         advanceUntilIdle()
 
         verify { controller.stop() }
+    }
+
+    @Test
+    fun `stop with releaseActiveAudioRouting false should delegate without releasing routing`() =
+        runTest {
+            every { audioExecutionContext.createChildScope() } returns this
+
+            handler.stop(releaseActiveAudioRouting = false)
+
+            advanceUntilIdle()
+
+            verify(exactly = 1) { controller.stop(releaseActiveAudioRouting = false) }
+            verify(exactly = 0) { controller.stop() }
+        }
+
+    @Test
+    fun `stop with releaseActiveAudioRouting true should delegate to full stop`() = runTest {
+        every { audioExecutionContext.createChildScope() } returns this
+
+        handler.stop(releaseActiveAudioRouting = true)
+
+        advanceUntilIdle()
+
+        verify(exactly = 1) { controller.stop() }
+        verify(exactly = 0) { controller.stop(releaseActiveAudioRouting = false) }
     }
 
     @Test
@@ -153,6 +182,101 @@ class AudioSwitchCoroutineDecoratorTest {
 
         verify(exactly = 1) { audioExecutionContext.createChildScope() }
     }
+
+    @Test
+    fun `deferred stop runs afterStop after the controller stops`() = runTest {
+        every { audioExecutionContext.createChildScope() } returns this
+        val order = mutableListOf<String>()
+        every { controller.stop(releaseActiveAudioRouting = false) } answers {
+            order.add("stop")
+        }
+
+        handler.stop(releaseActiveAudioRouting = false) {
+            order.add("afterStop")
+        }
+        advanceUntilIdle()
+
+        kotlin.test.assertEquals(listOf("stop", "afterStop"), order)
+        verify(exactly = 0) { controller.stop() }
+    }
+
+    @Test
+    fun `deferred stop runs afterStop when the controller stop throws`() = runTest {
+        val audioScope = CoroutineScope(
+            coroutineContext.minusKey(Job) + SupervisorJob() + CoroutineExceptionHandler { _, _ -> },
+        )
+        every { audioExecutionContext.createChildScope() } returns audioScope
+        val order = mutableListOf<String>()
+        every { controller.stop(releaseActiveAudioRouting = false) } answers {
+            order.add("stop")
+            throw IllegalStateException("stop failed")
+        }
+
+        handler.stop(releaseActiveAudioRouting = false) {
+            order.add("afterStop")
+        }
+        advanceUntilIdle()
+
+        kotlin.test.assertEquals(listOf("stop", "afterStop"), order)
+        audioScope.cancel()
+    }
+
+    @Test
+    fun `deferred stop runs afterStop when the audio scope is missing`() = runTest {
+        every { audioExecutionContext.createChildScope() } returns null
+        var ran = false
+
+        handler.stop(releaseActiveAudioRouting = false) {
+            ran = true
+        }
+
+        kotlin.test.assertTrue(ran)
+        verify(exactly = 0) { controller.stop(any()) }
+        verify(exactly = 0) { controller.stop() }
+    }
+
+    @Test
+    fun `deferred stop runs afterStop once when the audio scope is cancelled before launch`() =
+        runTest {
+            val cancelledScope = CoroutineScope(
+                coroutineContext.minusKey(Job) + Job().apply { cancel() },
+            )
+            every { audioExecutionContext.createChildScope() } returns cancelledScope
+            val order = mutableListOf<String>()
+            every { controller.stop(releaseActiveAudioRouting = false) } answers {
+                order.add("stop")
+            }
+
+            handler.stop(releaseActiveAudioRouting = false) {
+                order.add("afterStop")
+            }
+            advanceUntilIdle()
+
+            kotlin.test.assertEquals(listOf("stop", "afterStop"), order)
+        }
+
+    @Test
+    fun `deferred stop runs afterStop without throwing when launch fails synchronously`() =
+        runTest {
+            val failingDispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+                override fun dispatch(
+                    context: kotlin.coroutines.CoroutineContext,
+                    block: Runnable,
+                ) {
+                    throw java.util.concurrent.RejectedExecutionException("dispatcher shut down")
+                }
+            }
+            val failingScope = CoroutineScope(SupervisorJob() + failingDispatcher)
+            every { audioExecutionContext.createChildScope() } returns failingScope
+            var afterStopCount = 0
+
+            handler.stop(releaseActiveAudioRouting = false) {
+                afterStopCount += 1
+            }
+
+            kotlin.test.assertEquals(1, afterStopCount)
+            failingScope.cancel()
+        }
 
     @After
     fun tearDown() {

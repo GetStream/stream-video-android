@@ -49,12 +49,14 @@ import io.getstream.video.android.core.audio.AudioSwitchDecorator
 import io.getstream.video.android.core.audio.StreamAudioDevice
 import io.getstream.video.android.core.audio.StreamAudioDevice.Companion.fromAudio
 import io.getstream.video.android.core.audio.StreamAudioDevice.Companion.toAudioDevice
+import io.getstream.video.android.core.audio.TelecomAudioEndpointMapper
 import io.getstream.video.android.core.audio.UsbAudioInputDevice
 import io.getstream.video.android.core.audio.UsbAudioInputDevice.Companion.isUsbInputDevice
 import io.getstream.video.android.core.call.video.FilterVideoProcessor
 import io.getstream.video.android.core.camera.CameraCharacteristicsValidator
 import io.getstream.video.android.core.camera.DefaultCameraCharacteristicsValidator
 import io.getstream.video.android.core.dispatchers.DispatcherProvider
+import io.getstream.video.android.core.notifications.internal.telecom.jetpack.JetpackTelecomRepository
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCall
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCallAction
 import io.getstream.video.android.core.screenshare.StreamScreenShareService
@@ -146,6 +148,10 @@ class SpeakerManager(
 
     internal var selectedBeforeSpeaker: StreamAudioDevice? = null
 
+    internal fun updateSpeakerPhoneEnabled(enabled: Boolean) {
+        _speakerPhoneEnabled.value = enabled
+    }
+
     internal fun enable(fromUser: Boolean = true) {
         if (fromUser) {
             _status.value = DeviceStatus.Enabled
@@ -203,15 +209,21 @@ class SpeakerManager(
                 microphoneManager.select(speaker)
             } else {
                 _speakerPhoneEnabled.value = false
-                // swap back to the old one
+                // Prefer a connected headset (Bluetooth, then wired) when turning speaker off,
+                // unless the caller specified an explicit defaultFallback.
                 val defaultFallbackFromType = defaultFallback?.let {
                     devices.filterIsInstance(defaultFallback::class.java)
                 }?.firstOrNull()
+
+                val preferredHeadset =
+                    devices.filterIsInstance<StreamAudioDevice.BluetoothHeadset>().firstOrNull()
+                        ?: devices.filterIsInstance<StreamAudioDevice.WiredHeadset>().firstOrNull()
 
                 val firstNonSpeaker = devices.firstOrNull { it !is StreamAudioDevice.Speakerphone }
 
                 val fallback: StreamAudioDevice? = when {
                     defaultFallbackFromType != null -> defaultFallbackFromType
+                    preferredHeadset != null -> preferredHeadset
                     selectedBeforeSpeaker != null &&
                         selectedBeforeSpeaker !is StreamAudioDevice.Speakerphone &&
                         devices.contains(selectedBeforeSpeaker) -> selectedBeforeSpeaker
@@ -793,6 +805,12 @@ class MicrophoneManager(
     private val logger by taggedLogger("Media:MicrophoneManager")
 
     private var audioHandler: AudioSwitchDecorator? = null
+    private val handedOffAudioHandlers = mutableListOf<AudioSwitchDecorator>()
+    private var telecomAudioObserverJob: Job? = null
+    private var observedTelecomRepository: JetpackTelecomRepository? = null
+    private var telecomRepositoryListener: ((JetpackTelecomRepository?) -> Unit)? = null
+    private var telecomAudioRoutingActive: Boolean = false
+    private var pendingTelecomSetupCallback: (() -> Unit)? = null
 
     private var setupCompleted = AtomicBoolean(false)
     private val telecomEndpointSwitchCoordinator = TelecomEndpointSwitchCoordinator()
@@ -957,12 +975,14 @@ class MicrophoneManager(
      */
     fun select(device: StreamAudioDevice?) {
         logger.i { "[select] selecting device $device" }
-        ifAudioHandlerInitialized { it.selectDevice(device?.toAudioDevice()) }
+        val telecomOwned = synchronized(this) { isTelecomOwnedRoutingLocked() }
+        if (!telecomOwned) {
+            ifAudioHandlerInitialized { it.selectDevice(device?.toAudioDevice()) }
+        }
 
-        // For Telecom-managed calls (e.g. audio calls registered as CALL_TYPE_AUDIO_CALL),
-        // the Telecom framework controls audio routing and has higher priority than
-        // AudioManager.setCommunicationDevice(). Route the switch through the Telecom API
-        // so the OS honours it on all devices including Samsung S21 Ultra (Android 14).
+        // For Telecom-managed calls, the Telecom framework is the sole owner of audio routing.
+        // Route the switch through the Telecom API without invoking AudioSwitch so the two
+        // routing layers do not fight each other.
         val pendingEndpointWaitJob = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val requestToken = telecomEndpointSwitchCoordinator.beginRequest {
                 _selectedDevice.value = device
@@ -988,30 +1008,25 @@ class MicrophoneManager(
     }
 
     /**
-     * When a call is registered with the Android Telecom framework (e.g. audio calls use
-     * CALL_TYPE_AUDIO_CALL), the framework owns audio routing and can override
-     * AudioManager.setCommunicationDevice(). This function mirrors any device selection to the
-     * Telecom endpoint API so the routing is actually honoured.
+     * When a call is registered with the Android Telecom framework, the framework owns audio
+     * routing. This function routes device selections through the Telecom endpoint API.
      */
     @RequiresApi(Build.VERSION_CODES.O)
     private fun requestTelecomEndpointSwitch(
         device: StreamAudioDevice?,
         requestToken: TelecomEndpointSwitchCoordinator.RequestToken,
     ): Job? {
+        if (device == null) return null
         val telecomRepository = mediaManager.call.state.jetpackTelecomRepository ?: return null
         val telecomCall =
             telecomRepository.currentCall.value as? TelecomCall.Registered ?: return null
 
-        val targetEndpointType = when (device) {
-            is StreamAudioDevice.Speakerphone -> CallEndpointCompat.TYPE_SPEAKER
-            is StreamAudioDevice.Earpiece -> CallEndpointCompat.TYPE_EARPIECE
-            is StreamAudioDevice.BluetoothHeadset -> CallEndpointCompat.TYPE_BLUETOOTH
-            is StreamAudioDevice.WiredHeadset -> CallEndpointCompat.TYPE_WIRED_HEADSET
-            else -> return null
-        }
+        val targetEndpointType = TelecomAudioEndpointMapper.toEndpointType(device) ?: return null
 
-        val endpoint = telecomCall.availableCallEndpoints
-            .firstOrNull { it.type == targetEndpointType }
+        val endpoint = TelecomAudioEndpointMapper.findMatchingEndpoint(
+            telecomCall.availableCallEndpoints,
+            device,
+        )
 
         if (endpoint == null) {
             logger.w {
@@ -1026,7 +1041,9 @@ class MicrophoneManager(
                         (call as? TelecomCall.Registered)
                             ?.takeIf { it.id == telecomCall.id }
                             ?.availableCallEndpoints
-                            ?.firstOrNull { it.type == targetEndpointType }
+                            ?.let { endpoints ->
+                                TelecomAudioEndpointMapper.findMatchingEndpoint(endpoints, device)
+                            }
                     }.first()
                 }
 
@@ -1558,14 +1575,38 @@ class MicrophoneManager(
      * audio routing.
      */
     internal fun stopAudioRouting() {
+        val handlerToStop: AudioSwitchDecorator?
+        val handedOffToStop: List<AudioSwitchDecorator>
         synchronized(this) {
             telecomEndpointSwitchCoordinator.cancel()
-            val handler = audioHandler
+            stopTelecomAudioObserverLocked()
+            handlerToStop = audioHandler
             audioHandler = null
-            handler?.stop()
+            handedOffToStop = handedOffAudioHandlers.toList()
+            handedOffAudioHandlers.clear()
             cleanupUsbDeviceDetection()
             setupCompleted.set(false)
         }
+        var firstError: Throwable? = null
+        if (handlerToStop != null) {
+            try {
+                handlerToStop.stop()
+            } catch (t: Throwable) {
+                firstError = t
+            }
+        }
+        for (handedOff in handedOffToStop.asReversed()) {
+            try {
+                handedOff.stop()
+            } catch (t: Throwable) {
+                if (firstError == null) {
+                    firstError = t
+                } else {
+                    firstError.addSuppressed(t)
+                }
+            }
+        }
+        firstError?.let { throw it }
     }
 
     fun cleanup() {
@@ -1573,24 +1614,211 @@ class MicrophoneManager(
     }
 
     internal fun cleanup(releaseAudioRouting: Boolean) {
-        if (releaseAudioRouting) {
-            stopAudioRouting()
-        } else {
-            synchronized(this) {
-                telecomEndpointSwitchCoordinator.cancel()
-                val handler = audioHandler
-                audioHandler = null
-                handler?.stop(releaseActiveAudioRouting = false)
-                cleanupUsbDeviceDetection()
-                setupCompleted.set(false)
+        try {
+            if (releaseAudioRouting) {
+                stopAudioRouting()
+            } else {
+                val handlerToStop: AudioSwitchDecorator?
+                synchronized(this) {
+                    telecomEndpointSwitchCoordinator.cancel()
+                    stopTelecomAudioObserverLocked()
+                    handlerToStop = audioHandler
+                    audioHandler = null
+                    // Another call now owns process-wide audio routing: discard handed-off
+                    // AudioSwitch handles without releasing active routing (their listeners were
+                    // already stopped during the Telecom handoff).
+                    handedOffAudioHandlers.clear()
+                    cleanupUsbDeviceDetection()
+                    setupCompleted.set(false)
+                }
+                handlerToStop?.stop(releaseActiveAudioRouting = false)
             }
+        } finally {
+            // Dropped with the call that captured it, so a value remembered from a call that ended
+            // in music cannot be put back onto the next one.
+            noiseCancellationBeforeMusic = null
         }
-        // Dropped with the call that captured it, so a value remembered from a call that ended in
-        // music cannot be put back onto the next one.
-        noiseCancellationBeforeMusic = null
+    }
+
+    private fun stopTelecomAudioObserverLocked() {
+        telecomRepositoryListener?.let { listener ->
+            mediaManager.call.state.removeTelecomRepositoryListener(listener)
+        }
+        telecomRepositoryListener = null
+        telecomAudioObserverJob?.cancel()
+        telecomAudioObserverJob = null
+        observedTelecomRepository = null
+        telecomAudioRoutingActive = false
+        pendingTelecomSetupCallback = null
     }
 
     fun canHandleDeviceSwitch() = audioUsageProvider.invoke() != AudioAttributes.USAGE_MEDIA
+
+    internal fun isTelecomOwnedRouting(): Boolean = synchronized(this) {
+        isTelecomOwnedRoutingLocked()
+    }
+
+    private fun isTelecomOwnedRoutingLocked(): Boolean {
+        if (telecomAudioRoutingActive) return true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return mediaManager.call.state.jetpackTelecomRepository?.currentCall?.value is
+        TelecomCall.Registered
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun startTelecomAudioObserverLocked() {
+        val callState = mediaManager.call.state
+        if (telecomRepositoryListener == null) {
+            val listener: (JetpackTelecomRepository?) -> Unit = { repo ->
+                synchronized(this@MicrophoneManager) {
+                    if (telecomRepositoryListener != null) {
+                        attachTelecomRepositoryLocked(repo)
+                    }
+                }
+            }
+            telecomRepositoryListener = listener
+            callState.addTelecomRepositoryListener(listener)
+        }
+        attachTelecomRepositoryLocked(callState.jetpackTelecomRepository)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun attachTelecomRepositoryLocked(repo: JetpackTelecomRepository?) {
+        if (repo === observedTelecomRepository) return
+        telecomAudioObserverJob?.cancel()
+        telecomAudioObserverJob = null
+        observedTelecomRepository = repo
+        if (repo == null) return
+
+        // Only start collecting when the repository actually belongs to a call with a real
+        // currentCall flow (or already holds a Registered call); non-Telecom calls have repo == null.
+        telecomAudioObserverJob = mediaManager.scope.launch {
+            repo.currentCall.collect { telecomCall ->
+                handleTelecomCallState(telecomCall)
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun handleTelecomCallState(telecomCall: TelecomCall) {
+        var callbackToInvoke: (() -> Unit)? = null
+        var handlerToStop: AudioSwitchDecorator? = null
+
+        synchronized(this) {
+            when (telecomCall) {
+                is TelecomCall.Registered -> {
+                    if (!telecomAudioRoutingActive) {
+                        logger.i {
+                            "[telecomAudio] Telecom call registered; taking ownership of audio routing"
+                        }
+                        telecomAudioRoutingActive = true
+                        // Detach AudioSwitch so it cannot race with Telecom. Leave audio mode and
+                        // audio focus in place while capture is live. The app communication device
+                        // is cleared after listener detach. Retain the handle so focus, mode, and
+                        // any deferred route are released when the call ends.
+                        handlerToStop = audioHandler
+                        audioHandler = null
+                        handlerToStop?.let { handedOffAudioHandlers.add(it) }
+                    }
+                    callbackToInvoke = applyTelecomEndpointsLocked(telecomCall)
+                }
+
+                TelecomCall.None,
+                is TelecomCall.Unregistered,
+                -> {
+                    if (telecomAudioRoutingActive) {
+                        logger.d {
+                            "[telecomAudio] Telecom call unregistered; releasing Telecom audio ownership"
+                        }
+                        telecomAudioRoutingActive = false
+                        pendingTelecomSetupCallback = null
+                    }
+                }
+            }
+        }
+
+        // Outside the lock so an AudioSwitch callback cannot re-enter it. The handle was retained
+        // above, before either step. stop(false) only schedules listener detach; the trailing
+        // block runs after that detach (and still runs if detach throws) so AudioSwitch cannot
+        // set a communication device again. Only run when this MicrophoneManager actually handed
+        // off an AudioSwitch handle, so re-registrations without a local AudioSwitch do not clear
+        // another call's route. clearCommunicationDevice() drops only the calling uid's request,
+        // so Telecom's route from another uid stays. Mode and audio focus are not touched.
+        // Nothing set is a no-op, and a thrown clear does not fail the handoff.
+        handlerToStop?.stop(releaseActiveAudioRouting = false) {
+            clearCallingUidCommunicationDevice()
+        }
+        callbackToInvoke?.invoke()
+    }
+
+    /**
+     * Drops this process's communication-device request after Telecom takes routing.
+     *
+     * API 31+ only. Older releases have no such request to clear; headset SCO stays on the
+     * existing leave path. Safe when nothing is set: the platform does nothing and this does
+     * not fail the handoff.
+     */
+    private fun clearCallingUidCommunicationDevice() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val am = audioManager ?: mediaManager.context.getSystemService<AudioManager>()
+        if (am == null) {
+            logger.w {
+                "[telecomAudio] AudioManager unavailable; left the app communication device unchanged"
+            }
+            return
+        }
+        try {
+            // No return value in the platform stub. Nothing set means the call does nothing
+            // and must not fail the handoff.
+            am.clearCommunicationDevice()
+        } catch (t: Exception) {
+            logger.w { "[telecomAudio] clearCommunicationDevice failed: ${t.message}" }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun applyTelecomEndpointsLocked(registered: TelecomCall.Registered): (() -> Unit)? {
+        val mappedDevices = TelecomAudioEndpointMapper.toOrderedStreamAudioDevices(
+            registered.availableCallEndpoints,
+        )
+        val mappedCurrent = registered.currentCallEndpoint?.let { current ->
+            val mapped = TelecomAudioEndpointMapper.toStreamAudioDevice(current)
+            mapped?.let { candidate ->
+                mappedDevices.firstOrNull { it == candidate } ?: candidate
+            }
+        }
+
+        // The first Registered emission often has no endpoints yet. Writing that empty list
+        // would drop the AudioSwitch devices already shown for the call.
+        if (mappedDevices.isNotEmpty()) {
+            _devices.value = mappedDevices
+        }
+        if (mappedCurrent != null) {
+            _selectedDevice.value = mappedCurrent
+            syncSpeakerStatusWithDevice(mappedCurrent)
+        }
+
+        return if (mappedDevices.isNotEmpty()) {
+            setupCompleted.set(true)
+            val callback = pendingTelecomSetupCallback
+            pendingTelecomSetupCallback = null
+            callback
+        } else {
+            null
+        }
+    }
+
+    private fun syncSpeakerStatusWithDevice(device: StreamAudioDevice) {
+        if (device is StreamAudioDevice.Speakerphone) {
+            mediaManager.speaker._status.value = DeviceStatus.Enabled
+            mediaManager.speaker.updateSpeakerPhoneEnabled(true)
+        } else {
+            if (mediaManager.speaker.isEnabled.value) {
+                mediaManager.speaker._status.value = DeviceStatus.Disabled
+            }
+            mediaManager.speaker.updateSpeakerPhoneEnabled(false)
+        }
+    }
 
     // Internal logic
     internal fun setup(preferSpeaker: Boolean = false, onAudioDevicesUpdate: (() -> Unit)? = null) {
@@ -1609,65 +1837,90 @@ class MicrophoneManager(
                     setupUsbDeviceDetection()
                 }
 
-                if (canHandleDeviceSwitch() && audioHandler == null) {
-                    lateinit var createdHandler: AudioSwitchDecorator
-                    createdHandler = AudioSwitchDecorator(
-                        AudioSwitchController(
-                            context = mediaManager.context,
-                            preferredDeviceList = listOf(
-                                AudioDevice.BluetoothHeadset::class.java,
-                                AudioDevice.WiredHeadset::class.java,
-                            ) + if (preferSpeaker) {
-                                listOf(
-                                    AudioDevice.Speakerphone::class.java,
-                                    AudioDevice.Earpiece::class.java,
-                                )
-                            } else {
-                                listOf(
-                                    AudioDevice.Earpiece::class.java,
-                                    AudioDevice.Speakerphone::class.java,
-                                )
-                            },
-                            audioDeviceChangeListener = { devices, selected ->
-                                var pendingCallback: (() -> Unit)? = null
-                                val shouldInvoke = synchronized(this@MicrophoneManager) {
-                                    if (audioHandler !== createdHandler) {
-                                        logger.d {
-                                            "[audioSwitch] Ignoring audio devices update for stopped audio handler"
-                                        }
-                                        false
-                                    } else {
-                                        logger.i {
-                                            "[audioSwitch] audio devices. selected $selected, available devices are $devices"
-                                        }
-
-                                        _devices.value = devices.map { it.fromAudio() }
-                                        _selectedDevice.value = selected?.fromAudio()
-
-                                        setupCompleted.set(true)
-                                        pendingCallback = capturedOnAudioDevicesUpdate
-                                        capturedOnAudioDevicesUpdate = null
-                                        true
-                                    }
-                                }
-                                if (shouldInvoke) {
-                                    pendingCallback?.invoke()
-                                }
-                            },
-                        ),
-                    )
-                    audioHandler = createdHandler
-
-                    // A mode chosen before routing existed was reported but never applied. Hand it to
-                    // the handler that can now hold it, rather than leaving the flow claiming a state
-                    // the device is not in. Set before starting so the handler re-applies it over the
-                    // communication mode it enters when it activates a device.
-                    if (!_communicationAudioModeEnabled.value) {
-                        createdHandler.setCommunicationModeEnabled(false)
+                if (canHandleDeviceSwitch() && telecomAudioRoutingActive) {
+                    if (capturedOnAudioDevicesUpdate != null) {
+                        val previous = pendingTelecomSetupCallback
+                        pendingTelecomSetupCallback = {
+                            previous?.invoke()
+                            capturedOnAudioDevicesUpdate?.invoke()
+                        }
+                    }
+                } else if (canHandleDeviceSwitch() && audioHandler == null) {
+                    val registeredTelecomCall = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startTelecomAudioObserverLocked()
+                        mediaManager.call.state.jetpackTelecomRepository?.currentCall?.value
+                            as? TelecomCall.Registered
+                    } else {
+                        null
                     }
 
-                    logger.d { "[setup] Calling start on instance $createdHandler" }
-                    createdHandler.start()
+                    if (registeredTelecomCall != null) {
+                        logger.i {
+                            "[setup] Telecom call already registered; skipping AudioSwitch startup"
+                        }
+                        telecomAudioRoutingActive = true
+                        pendingTelecomSetupCallback = capturedOnAudioDevicesUpdate
+                        immediateCallback = applyTelecomEndpointsLocked(registeredTelecomCall)
+                    } else {
+                        lateinit var createdHandler: AudioSwitchDecorator
+                        createdHandler = AudioSwitchDecorator(
+                            AudioSwitchController(
+                                context = mediaManager.context,
+                                preferredDeviceList = listOf(
+                                    AudioDevice.BluetoothHeadset::class.java,
+                                    AudioDevice.WiredHeadset::class.java,
+                                ) + if (preferSpeaker) {
+                                    listOf(
+                                        AudioDevice.Speakerphone::class.java,
+                                        AudioDevice.Earpiece::class.java,
+                                    )
+                                } else {
+                                    listOf(
+                                        AudioDevice.Earpiece::class.java,
+                                        AudioDevice.Speakerphone::class.java,
+                                    )
+                                },
+                                audioDeviceChangeListener = { devices, selected ->
+                                    var pendingCallback: (() -> Unit)? = null
+                                    val shouldInvoke = synchronized(this@MicrophoneManager) {
+                                        if (audioHandler !== createdHandler || telecomAudioRoutingActive) {
+                                            logger.d {
+                                                "[audioSwitch] Ignoring audio devices update for stopped audio handler"
+                                            }
+                                            false
+                                        } else {
+                                            logger.i {
+                                                "[audioSwitch] audio devices. selected $selected, available devices are $devices"
+                                            }
+
+                                            _devices.value = devices.map { it.fromAudio() }
+                                            _selectedDevice.value = selected?.fromAudio()
+
+                                            setupCompleted.set(true)
+                                            pendingCallback = capturedOnAudioDevicesUpdate
+                                            capturedOnAudioDevicesUpdate = null
+                                            true
+                                        }
+                                    }
+                                    if (shouldInvoke) {
+                                        pendingCallback?.invoke()
+                                    }
+                                },
+                            ),
+                        )
+                        audioHandler = createdHandler
+
+                        // A mode chosen before routing existed was reported but never applied. Hand it to
+                        // the handler that can now hold it, rather than leaving the flow claiming a state
+                        // the device is not in. Set before starting so the handler re-applies it over the
+                        // communication mode it enters when it activates a device.
+                        if (!_communicationAudioModeEnabled.value) {
+                            createdHandler.setCommunicationModeEnabled(false)
+                        }
+
+                        logger.d { "[setup] Calling start on instance $createdHandler" }
+                        createdHandler.start()
+                    }
                 } else {
                     logger.d { "[MediaManager#setup] Usage is MEDIA or audioHandler is already initialized" }
                     immediateCallback = capturedOnAudioDevicesUpdate

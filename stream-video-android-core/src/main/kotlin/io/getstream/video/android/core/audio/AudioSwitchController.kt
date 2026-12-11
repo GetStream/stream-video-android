@@ -34,6 +34,7 @@ internal class AudioSwitchController(
     private val logger by taggedLogger("Audio:SwitchController")
 
     private var audioSwitch: AudioSwitch? = null
+    private val pendingReleaseAudioSwitches = mutableListOf<AudioSwitch>()
     private var isActivated = false
 
     /**
@@ -65,25 +66,73 @@ internal class AudioSwitchController(
     /**
      * Stops device tracking and cleans up this controller.
      *
-     * When [releaseActiveAudioRouting] is `false` (a non-owning call tearing down while another
-     * call owns process-wide audio routing), [AudioSwitch.stop] is still invoked if this instance
-     * was only started and never activated (so its receivers/listeners are unregistered without
-     * touching audio mode or focus), and skipped if it was activated so `AudioSwitch.deactivate()`
-     * cannot reset the active call's audio mode or focus.
+     * When [releaseActiveAudioRouting] is `true`, invokes [AudioSwitch.stop] so active routing is
+     * deactivated and the prior audio state (audio focus, audio mode, microphone mute, and
+     * communication device / speakerphone) is restored, including any previously suspended
+     * [AudioSwitch] whose release was deferred by `stop(releaseActiveAudioRouting = false)`.
+     *
+     * When `false` (for example, when handing routing off to Telecom or tearing down a non-owning
+     * call while another call owns audio), invokes [AudioSwitch.stop] with
+     * `releaseAudioRouting = false` so all receivers and callbacks are unregistered without
+     * deactivating or releasing the active audio route. If [AudioSwitch] had already been
+     * activated, the instance is retained so a later `stop(releaseActiveAudioRouting = true)` can
+     * abandon audio focus and restore the saved audio state when the call ends.
      */
     fun stop(releaseActiveAudioRouting: Boolean) {
-        if (releaseActiveAudioRouting || !isActivated) {
-            audioSwitch?.stop()
+        val switch = audioSwitch
+        val wasActivated = isActivated
+        val deferredSwitches = if (releaseActiveAudioRouting) {
+            pendingReleaseAudioSwitches.toList()
         } else {
-            logger.w {
-                "[stop] Skipping AudioSwitch.stop() for activated non-owning call to preserve active call audio routing"
+            emptyList()
+        }
+        try {
+            if (releaseActiveAudioRouting) {
+                var firstError: Throwable? = null
+                if (switch != null) {
+                    try {
+                        switch.stop()
+                    } catch (t: Throwable) {
+                        logger.e(t) { "[stop] Failed to stop AudioSwitch" }
+                        firstError = t
+                    }
+                }
+                // Release deferred switches in reverse order so the earliest pre-call audio
+                // snapshot is restored last.
+                for (deferred in deferredSwitches.asReversed()) {
+                    if (deferred !== switch) {
+                        try {
+                            deferred.stop()
+                        } catch (t: Throwable) {
+                            logger.e(t) { "[stop] Failed to stop deferred AudioSwitch" }
+                            if (firstError == null) {
+                                firstError = t
+                            } else {
+                                firstError.addSuppressed(t)
+                            }
+                        }
+                    }
+                }
+                firstError?.let { throw it }
+            } else {
+                switch?.stop(releaseAudioRouting = false)
+            }
+        } finally {
+            audioSwitch = null
+            isActivated = false
+            // AudioSwitch restores the mode it saved before activating, so a request from this
+            // session must not be re-applied over the mode the next one starts from.
+            requestedAudioMode = null
+            if (releaseActiveAudioRouting) {
+                pendingReleaseAudioSwitches.clear()
+            } else if (
+                switch != null &&
+                wasActivated &&
+                pendingReleaseAudioSwitches.none { it === switch }
+            ) {
+                pendingReleaseAudioSwitches.add(switch)
             }
         }
-        audioSwitch = null
-        isActivated = false
-        // AudioSwitch restores the mode it saved before activating, so a request from this session
-        // must not be re-applied over the mode the next one starts from.
-        requestedAudioMode = null
     }
 
     fun selectDevice(device: AudioDevice?) {

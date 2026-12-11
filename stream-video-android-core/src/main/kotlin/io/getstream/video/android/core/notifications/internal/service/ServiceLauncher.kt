@@ -40,6 +40,7 @@ import androidx.core.net.toUri
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.StreamVideoClient
+import io.getstream.video.android.core.dispatchers.DispatcherProvider
 import io.getstream.video.android.core.notifications.internal.Throttler
 import io.getstream.video.android.core.notifications.internal.VideoPushDelegate.Companion.DEFAULT_CALL_TEXT
 import io.getstream.video.android.core.notifications.internal.service.incomingcallcoordinator.Android17IncomingCallCoordinator
@@ -52,8 +53,9 @@ import io.getstream.video.android.core.notifications.internal.telecom.jetpack.Te
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCallAction
 import io.getstream.video.android.core.utils.isAndroid17OrHigher
 import io.getstream.video.android.model.StreamCallId
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 internal class ServiceLauncher(private val client: StreamVideoClient) {
@@ -159,6 +161,18 @@ internal class ServiceLauncher(private val client: StreamVideoClient) {
 
         if (telecomPermissions.canUseTelecom(callConfig, context)) {
             if (telecomHelper.canUseJetpackTelecom()) {
+                val existingRegistration = call.state.outgoingTelecomRegistration
+                val existingRepository = call.state.jetpackTelecomRepository
+                val alreadyRegisteredOrInFlight =
+                    existingRepository?.isRegistered() == true ||
+                        existingRepository?.isRegistrationInFlight() == true
+                if (existingRegistration?.isActive == true ||
+                    alreadyRegisteredOrInFlight ||
+                    !call.scope.isActive
+                ) {
+                    return
+                }
+
                 val jetpackTelecomRepository = jetpackTelecomRepositoryProvider.get(callId)
 
                 val appSchema = client.telecomConfig?.schema
@@ -166,16 +180,25 @@ internal class ServiceLauncher(private val client: StreamVideoClient) {
                 val formattedCallDisplayName =
                     callDisplayName?.takeIf { it.isNotBlank() } ?: DEFAULT_CALL_TEXT
 
+                val registration = CompletableDeferred<Boolean>()
+                val registrationToken = jetpackTelecomRepository.beginPendingRegistration()
+                call.state.outgoingTelecomRegistration = registration
                 call.state.jetpackTelecomRepository = jetpackTelecomRepository
 
-                call.scope.launch(Dispatchers.Default) {
+                val registrationJob = call.scope.launch(DispatcherProvider.Default) {
                     launch {
-                        jetpackTelecomRepository.registerCall(
-                            formattedCallDisplayName,
-                            addressUri,
-                            false,
-                            call.isVideoEnabled(),
-                        )
+                        try {
+                            jetpackTelecomRepository.registerCall(
+                                displayName = formattedCallDisplayName,
+                                address = addressUri,
+                                isIncoming = false,
+                                isVideoCall = call.isVideoEnabled(),
+                                onRegistered = { registration.complete(true) },
+                                onException = { registration.complete(false) },
+                            )
+                        } finally {
+                            registration.complete(false)
+                        }
                     }
                     launch {
                         delay(2000L)
@@ -184,6 +207,10 @@ internal class ServiceLauncher(private val client: StreamVideoClient) {
                         )
                         logger.d { "Telecom is activated: $result" }
                     }
+                }
+                registrationJob.invokeOnCompletion {
+                    jetpackTelecomRepository.clearPendingRegistration(registrationToken)
+                    registration.complete(false)
                 }
             }
         }
