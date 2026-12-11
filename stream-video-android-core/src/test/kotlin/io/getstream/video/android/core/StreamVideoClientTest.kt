@@ -27,6 +27,7 @@ import io.getstream.android.video.generated.models.UserResponse
 import io.getstream.android.video.generated.models.VideoEvent
 import io.getstream.video.android.core.call.CallBusyHandler
 import io.getstream.video.android.core.call.RtcSession
+import io.getstream.video.android.core.errors.VideoErrorCode
 import io.getstream.video.android.core.events.VideoEventListener
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
 import io.getstream.video.android.core.internal.module.CoordinatorRequestErrorInterceptor
@@ -52,10 +53,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Before
 import org.threeten.bp.OffsetDateTime
+import retrofit2.HttpException
+import retrofit2.Response
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
 import kotlin.test.Test
@@ -63,7 +68,9 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import okhttp3.Response as OkHttpResponse
 
 class StreamVideoClientTest {
     private lateinit var client: StreamVideoClient
@@ -498,5 +505,196 @@ class StreamVideoClientTest {
         // adopted identity automatically — no separate mirror to keep in sync.
         assertEquals("server_normalized_id", client.state.user.value?.id)
         assertEquals(UserType.Guest, client.state.user.value?.type)
+    }
+
+    @Test
+    fun `apiCall parses HTTP 403 Stream error body into NetworkError preserving HttpException cause`() =
+        runTest {
+            val body = """
+                {
+                  "code": 17,
+                  "message": "Can't join call, it has already ended",
+                  "StatusCode": 403,
+                  "more_info": "https://getstream.io/chat/docs/api_errors_response",
+                  "details": [{"code": 17, "messages": ["ended"]}],
+                  "unrecoverable": true
+                }
+            """.trimIndent()
+            val exception = httpException(
+                code = 403,
+                reason = "POST video.stream-io-api.com/video/call/livestream/live-1/join failed: Forbidden",
+                body = body,
+            )
+
+            val result = client.apiCall<String> { throw exception }
+
+            val failure = result as io.getstream.result.Result.Failure
+            val error = failure.value as io.getstream.result.Error.NetworkError
+            assertEquals("Can't join call, it has already ended", error.message)
+            assertEquals(17, error.serverErrorCode)
+            assertEquals(403, error.statusCode)
+            assertSame(exception, error.cause)
+        }
+
+    @Test
+    fun `apiCall parses HTTP 404 Stream error body into NetworkError`() = runTest {
+        val body = """{"code":16,"message":"Can't find call with id default:missing","StatusCode":404}"""
+        val exception = httpException(
+            code = 404,
+            reason = "POST video.stream-io-api.com/video/call/default/missing/join failed: Not Found",
+            body = body,
+        )
+
+        val result = client.apiCall<String> { throw exception }
+
+        val failure = result as io.getstream.result.Result.Failure
+        val error = failure.value as io.getstream.result.Error.NetworkError
+        assertEquals("Can't find call with id default:missing", error.message)
+        assertEquals(16, error.serverErrorCode)
+        assertEquals(404, error.statusCode)
+        assertSame(exception, error.cause)
+    }
+
+    @Test
+    fun `apiCall preserves HTTP status and cause for non-JSON error bodies`() = runTest {
+        val exception = httpException(
+            code = 502,
+            reason = "POST video.stream-io-api.com/video/call/default/call-1/join failed: Bad Gateway",
+            body = "<html>Bad Gateway</html>",
+        )
+
+        val result = client.apiCall<String> { throw exception }
+
+        val failure = result as io.getstream.result.Result.Failure
+        val error = failure.value as io.getstream.result.Error.NetworkError
+        assertEquals(
+            "HTTP 502 POST video.stream-io-api.com/video/call/default/call-1/join failed: Bad Gateway",
+            error.message,
+        )
+        assertEquals(VideoErrorCode.PARSER_ERROR.code, error.serverErrorCode)
+        assertEquals(502, error.statusCode)
+        assertSame(exception, error.cause)
+    }
+
+    @Test
+    fun `apiCall preserves HTTP status and cause for empty error bodies`() = runTest {
+        val exception = httpException(
+            code = 503,
+            reason = "POST video.stream-io-api.com/video/call/default/call-1/join failed: Service Unavailable",
+            body = "",
+        )
+
+        val result = client.apiCall<String> { throw exception }
+
+        val failure = result as io.getstream.result.Result.Failure
+        val error = failure.value as io.getstream.result.Error.NetworkError
+        assertEquals(
+            "HTTP 503 POST video.stream-io-api.com/video/call/default/call-1/join failed: Service Unavailable",
+            error.message,
+        )
+        assertEquals(VideoErrorCode.NO_ERROR_BODY.code, error.serverErrorCode)
+        assertEquals(503, error.statusCode)
+        assertSame(exception, error.cause)
+    }
+
+    @Test
+    fun `apiCall falls back to HTTP status and message when JSON error body omits them`() = runTest {
+        val exception = httpException(
+            code = 503,
+            reason = "POST video.stream-io-api.com/video/call/default/call-1/join failed: Service Unavailable",
+            body = """{"code":17,"unrecoverable":true}""",
+        )
+
+        val result = client.apiCall<String> { throw exception }
+
+        val failure = result as io.getstream.result.Result.Failure
+        val error = failure.value as io.getstream.result.Error.NetworkError
+        assertEquals(17, error.serverErrorCode)
+        assertEquals(503, error.statusCode)
+        assertEquals(
+            "HTTP 503 POST video.stream-io-api.com/video/call/default/call-1/join failed: Service Unavailable",
+            error.message,
+        )
+        assertSame(exception, error.cause)
+    }
+
+    @Test
+    fun `apiCall refreshes token on auth error and parses HttpException if the retry fails`() =
+        runTest {
+            val expiredException = httpException(
+                code = 401,
+                reason = "Unauthorized",
+                body = """{"code":${VideoErrorCode.TOKEN_EXPIRED.code},"message":"token expired","StatusCode":401}""",
+            )
+            val forbiddenException = httpException(
+                code = 403,
+                reason = "Forbidden",
+                body = """{"code":17,"message":"Can't join call, it has already ended","StatusCode":403}""",
+            )
+            every { client.tokenRepository.getToken() } returns "refreshed-token"
+
+            var attempts = 0
+            val result = client.apiCall<String> {
+                attempts++
+                if (attempts == 1) throw expiredException else throw forbiddenException
+            }
+
+            assertEquals(2, attempts)
+            val failure = result as io.getstream.result.Result.Failure
+            val error = failure.value as io.getstream.result.Error.NetworkError
+            assertEquals("Can't join call, it has already ended", error.message)
+            assertEquals(17, error.serverErrorCode)
+            assertEquals(403, error.statusCode)
+            assertSame(forbiddenException, error.cause)
+        }
+
+    @Test
+    fun `apiCall treats non-object JSON error body as parser error`() = runTest {
+        val exception = httpException(
+            code = 500,
+            reason = "Internal Server Error",
+            body = """["unexpected"]""",
+        )
+
+        val result = client.apiCall<String> { throw exception }
+
+        val failure = result as io.getstream.result.Result.Failure
+        val error = failure.value as io.getstream.result.Error.NetworkError
+        assertEquals("HTTP 500 Internal Server Error", error.message)
+        assertEquals(VideoErrorCode.PARSER_ERROR.code, error.serverErrorCode)
+        assertEquals(500, error.statusCode)
+        assertSame(exception, error.cause)
+    }
+
+    @Test
+    fun `apiCall falls back safely when JSON error fields are explicitly null`() = runTest {
+        val exception = httpException(
+            code = 500,
+            reason = "Internal Server Error",
+            body = """{"code":null,"message":null,"StatusCode":null}""",
+        )
+
+        val result = client.apiCall<String> { throw exception }
+
+        val failure = result as io.getstream.result.Result.Failure
+        val error = failure.value as io.getstream.result.Error.NetworkError
+        assertEquals("HTTP 500 Internal Server Error", error.message)
+        assertEquals(-1, error.serverErrorCode)
+        assertEquals(500, error.statusCode)
+        assertSame(exception, error.cause)
+    }
+
+    private fun httpException(code: Int, reason: String, body: String): HttpException {
+        val raw = OkHttpResponse.Builder()
+            .code(code)
+            .message(reason)
+            .protocol(Protocol.HTTP_1_1)
+            .request(
+                Request.Builder().url(
+                    "https://video.stream-io-api.com/video/call/default/call-1/join",
+                ).build(),
+            )
+            .build()
+        return HttpException(Response.error<Any>(body.toResponseBody(), raw))
     }
 }

@@ -892,6 +892,48 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `a 403 ended livestream NetworkError is returned verbatim with backend message and codes`() =
+        runTest(testDispatcher) {
+            val body =
+                """{"code":17,"message":"Can't join call, it has already ended","StatusCode":403,"unrecoverable":true}"""
+            val raw = OkHttpResponse.Builder()
+                .code(403)
+                .message("Forbidden")
+                .protocol(Protocol.HTTP_1_1)
+                .request(Request.Builder().url("https://video.stream-io-api.com/join").build())
+                .build()
+            val httpException = HttpException(Response.error<Any>(body.toResponseBody(), raw))
+            val networkError = Error.NetworkError(
+                message = "Can't join call, it has already ended",
+                serverErrorCode = 17,
+                statusCode = 403,
+                cause = httpException,
+            )
+            stubJoinCall(Failure(networkError))
+            val joinAnalytics = stubJoinAnalytics()
+
+            val result = coordinator().join()
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            val returnedError = (result as Failure).value as Error.NetworkError
+            assertThat(returnedError.message).isEqualTo("Can't join call, it has already ended")
+            assertThat(returnedError.serverErrorCode).isEqualTo(17)
+            assertThat(returnedError.statusCode).isEqualTo(403)
+            assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Failed(networkError))
+            coVerify(exactly = 1) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            verify(exactly = 1) {
+                joinAnalytics.onJoinRequestPermanentError(
+                    0,
+                    "403",
+                    "Can't join call, it has already ended",
+                )
+            }
+        }
+
+    @Test
     fun `a leave during the retry delay stops the join without another attempt`() = runTest(
         testDispatcher,
     ) {
