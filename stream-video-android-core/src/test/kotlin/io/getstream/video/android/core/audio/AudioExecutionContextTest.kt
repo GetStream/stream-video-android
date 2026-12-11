@@ -23,7 +23,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Before
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -37,6 +40,11 @@ class AudioExecutionContextTest {
     @Before
     fun setup() {
         context = AudioExecutionContext()
+    }
+
+    @After
+    fun tearDown() {
+        context.release()
     }
 
     @Test
@@ -111,5 +119,23 @@ class AudioExecutionContextTest {
         val child = context.createChildScope()
 
         assertNull(child)
+    }
+
+    @Test
+    fun `uncaught exception in child scope does not cancel scope or sibling coroutines`() {
+        val child = context.createChildScope()!!
+        val siblingCompleted = CountDownLatch(1)
+
+        val failingJob = child.launch {
+            throw RuntimeException("boom")
+        }
+        val siblingJob = child.launch {
+            siblingCompleted.countDown()
+        }
+
+        assertTrue(siblingCompleted.await(5, TimeUnit.SECONDS))
+        assertTrue(failingJob.isCompleted)
+        assertTrue(siblingJob.isCompleted)
+        assertTrue(child.isActive)
     }
 }

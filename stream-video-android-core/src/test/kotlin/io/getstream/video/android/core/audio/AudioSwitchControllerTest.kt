@@ -308,13 +308,66 @@ class AudioSwitchControllerTest {
         controller.selectDevice(mockk<AudioDevice>())
         controller.stop(releaseActiveAudioRouting = false)
 
-        val thrown = runCatching { controller.stop() }.exceptionOrNull()
-        assertTrue(thrown is IllegalStateException)
+        controller.stop()
         kotlin.test.assertEquals(listOf("second", "first"), releaseOrder)
 
         // Deferred list is cleared in finally even when a stop threw.
         controller.stop()
         verify(exactly = 1) { firstSwitch.stop() }
         verify(exactly = 1) { secondSwitch.stop() }
+    }
+
+    @Test
+    fun `stop catches active AudioSwitch failure without throwing and still releases deferred switches`() {
+        val deferredSwitch = mockk<AudioSwitch>(relaxed = true)
+        val activeSwitch = mockk<AudioSwitch>(relaxed = true)
+        every { activeSwitch.stop() } throws IllegalStateException("active stop failed")
+        every { controller.getAudioSwitch() } returnsMany listOf(deferredSwitch, activeSwitch)
+
+        controller.start()
+        controller.selectDevice(mockk<AudioDevice>())
+        controller.stop(releaseActiveAudioRouting = false)
+
+        controller.start()
+        controller.selectDevice(mockk<AudioDevice>())
+
+        controller.stop()
+
+        verify(exactly = 1) { activeSwitch.stop() }
+        verify(exactly = 1) { deferredSwitch.stop() }
+    }
+
+    @Test
+    fun `stop without releasing active routing catches failure and still retains activated switch for later release`() {
+        every { audioSwitch.stop(releaseAudioRouting = false) } throws
+            IllegalStateException("detach failed")
+
+        controller.start()
+        controller.selectDevice(mockk<AudioDevice>())
+
+        controller.stop(releaseActiveAudioRouting = false)
+
+        verify(exactly = 1) { audioSwitch.stop(releaseAudioRouting = false) }
+        verify(exactly = 0) { audioSwitch.stop() }
+
+        controller.stop()
+
+        verify(exactly = 1) { audioSwitch.stop() }
+    }
+
+    @Test
+    fun `start resets state when AudioSwitch start throws so a subsequent start retries`() {
+        val failingSwitch = mockk<AudioSwitch>(relaxed = true)
+        val workingSwitch = mockk<AudioSwitch>(relaxed = true)
+        every { failingSwitch.start(any()) } throws SecurityException("start failed")
+        every { controller.getAudioSwitch() } returnsMany listOf(failingSwitch, workingSwitch)
+
+        val thrown = runCatching { controller.start() }.exceptionOrNull()
+        assertTrue(thrown is SecurityException)
+
+        controller.start()
+
+        verify(exactly = 2) { controller.getAudioSwitch() }
+        verify(exactly = 1) { workingSwitch.start(any()) }
     }
 }

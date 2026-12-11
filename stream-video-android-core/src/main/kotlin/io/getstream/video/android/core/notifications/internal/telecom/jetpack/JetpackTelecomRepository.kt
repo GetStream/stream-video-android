@@ -163,33 +163,35 @@ internal class JetpackTelecomRepository(
             token
         }
 
-        // Create the call attributes
-        val attributes = CallAttributesCompat(
-            displayName = displayName,
-            address = address,
-            direction = if (isIncoming) {
-                CallAttributesCompat.DIRECTION_INCOMING
-            } else {
-                CallAttributesCompat.DIRECTION_OUTGOING
-            },
-            callType = if (isVideoCall) {
-                CallAttributesCompat.CALL_TYPE_VIDEO_CALL
-            } else {
-                CallAttributesCompat.CALL_TYPE_AUDIO_CALL
-            },
-            callCapabilities = (
-                CallAttributesCompat.SUPPORTS_SET_INACTIVE
-                    or CallAttributesCompat.SUPPORTS_STREAM
-                    or CallAttributesCompat.SUPPORTS_TRANSFER
-                ),
-        )
-
-        // Creates a channel to send actions to the call scope.
-        val actionSource = Channel<TelecomCallAction>(
-            capacity = Channel.BUFFERED,
-        )
         // Register the call and handle actions in the scope
         try {
+            // Create the call attributes inside the try block so validation/platform errors
+            // invoke onException and reset RegistrationState in finally.
+            val attributes = CallAttributesCompat(
+                displayName = displayName,
+                address = address,
+                direction = if (isIncoming) {
+                    CallAttributesCompat.DIRECTION_INCOMING
+                } else {
+                    CallAttributesCompat.DIRECTION_OUTGOING
+                },
+                callType = if (isVideoCall) {
+                    CallAttributesCompat.CALL_TYPE_VIDEO_CALL
+                } else {
+                    CallAttributesCompat.CALL_TYPE_AUDIO_CALL
+                },
+                callCapabilities = (
+                    CallAttributesCompat.SUPPORTS_SET_INACTIVE
+                        or CallAttributesCompat.SUPPORTS_STREAM
+                        or CallAttributesCompat.SUPPORTS_TRANSFER
+                    ),
+            )
+
+            // Creates a channel to send actions to the call scope.
+            val actionSource = Channel<TelecomCallAction>(
+                capacity = Channel.BUFFERED,
+            )
+
             logger.d { "[registerCall] addCall" }
             callsManager.addCall(
                 attributes,
@@ -260,8 +262,8 @@ internal class JetpackTelecomRepository(
         } catch (ex: CancellationException) {
             throw ex
         } catch (ex: Exception) {
-            onException(ex)
             logger.e(ex) { "[registerCall] exception: ${ex.message}" }
+            onException(ex)
         } finally {
             logger.d { "[registerCall] finally" }
             synchronized(registrationStateLock) {
@@ -281,66 +283,72 @@ internal class JetpackTelecomRepository(
     private suspend fun CallControlScope.processCallActions(actionSource: Flow<TelecomCallAction>) {
         actionSource.collect { action ->
             logger.d { "[processCallActions]: action: $action" }
-            when (action) {
-                is TelecomCallAction.Answer -> {
-                    doAnswer(action.isAudioCall)
-                }
-
-                is TelecomCallAction.Disconnect -> {
-                    doDisconnect(action)
-                }
-
-                is TelecomCallAction.SwitchAudioEndpoint -> {
-                    doSwitchEndpoint(action)
-                }
-
-                is TelecomCallAction.TransferCall -> {
-                    val call = _currentCall.value as? TelecomCall.Registered
-                    val endpoints = call?.availableCallEndpoints?.firstOrNull {
-                        it.identifier == action.endpointId
+            try {
+                when (action) {
+                    is TelecomCallAction.Answer -> {
+                        doAnswer(action.isAudioCall)
                     }
-                    requestEndpointChange(
-                        endpoint = endpoints ?: return@collect,
-                    )
-                }
 
-                TelecomCallAction.Hold -> {
-                    when (val result = setInactive()) {
-                        is CallControlResult.Success -> {
-                            onIsCallInactive()
+                    is TelecomCallAction.Disconnect -> {
+                        doDisconnect(action)
+                    }
+
+                    is TelecomCallAction.SwitchAudioEndpoint -> {
+                        doSwitchEndpoint(action)
+                    }
+
+                    is TelecomCallAction.TransferCall -> {
+                        val call = _currentCall.value as? TelecomCall.Registered
+                        val endpoints = call?.availableCallEndpoints?.firstOrNull {
+                            it.identifier == action.endpointId
                         }
+                        requestEndpointChange(
+                            endpoint = endpoints ?: return@collect,
+                        )
+                    }
 
-                        is CallControlResult.Error -> {
-                            updateCurrentCall {
-                                copy(errorCode = result.errorCode)
+                    TelecomCallAction.Hold -> {
+                        when (val result = setInactive()) {
+                            is CallControlResult.Success -> {
+                                onIsCallInactive()
+                            }
+
+                            is CallControlResult.Error -> {
+                                updateCurrentCall {
+                                    copy(errorCode = result.errorCode)
+                                }
                             }
                         }
                     }
-                }
 
-                TelecomCallAction.Activate -> {
-                    when (val result = setActive()) {
-                        is CallControlResult.Success -> {
-                            logger.d { "[processCallActions] CallControlResult.Success" }
-                            onIsCallActive()
-                        }
+                    TelecomCallAction.Activate -> {
+                        when (val result = setActive()) {
+                            is CallControlResult.Success -> {
+                                logger.d { "[processCallActions] CallControlResult.Success" }
+                                onIsCallActive()
+                            }
 
-                        is CallControlResult.Error -> {
-                            logger.d { "[processCallActions] CallControlResult.Error errorCode: ${result.errorCode}" }
-                            updateCurrentCall {
-                                copy(errorCode = result.errorCode)
+                            is CallControlResult.Error -> {
+                                logger.d { "[processCallActions] CallControlResult.Error errorCode: ${result.errorCode}" }
+                                updateCurrentCall {
+                                    copy(errorCode = result.errorCode)
+                                }
                             }
                         }
                     }
-                }
 
-                is TelecomCallAction.ToggleMute -> {
-                    // We cannot programmatically mute the telecom stack. Instead we just update
-                    // the state of the call and this will start/stop audio capturing.
-                    updateCurrentCall {
-                        copy(isMuted = !isMuted)
+                    is TelecomCallAction.ToggleMute -> {
+                        // We cannot programmatically mute the telecom stack. Instead we just update
+                        // the state of the call and this will start/stop audio capturing.
+                        updateCurrentCall {
+                            copy(isMuted = !isMuted)
+                        }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (ex: Exception) {
+                logger.e(ex) { "[processCallActions] Failed to process action: $action" }
             }
         }
     }

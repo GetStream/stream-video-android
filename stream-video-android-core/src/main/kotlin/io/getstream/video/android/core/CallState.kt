@@ -137,6 +137,7 @@ import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.toUser
 import io.getstream.video.android.model.StreamCallId
 import io.getstream.video.android.model.User
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -920,7 +921,15 @@ public class CallState(
                 telecomHoldObserverJob?.cancel()
                 telecomHoldObserverJob = null
             }
-            telecomRepositoryListeners.forEach { it(value) }
+            telecomRepositoryListeners.forEach { listener ->
+                try {
+                    listener(value)
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    logger.e(t) { "[jetpackTelecomRepository] Telecom repository listener failed" }
+                }
+            }
         }
 
     /**

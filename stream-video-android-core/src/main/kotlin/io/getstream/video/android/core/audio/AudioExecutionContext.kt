@@ -16,6 +16,9 @@
 
 package io.getstream.video.android.core.audio
 
+import io.getstream.log.StreamLog
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -34,15 +37,22 @@ internal class AudioExecutionContext {
         }.asCoroutineDispatcher()
     }
 
+    private val exceptionHandler = CoroutineExceptionHandler { coroutineContext, exception ->
+        val coroutineName = coroutineContext[CoroutineName]?.name ?: "stream-audio"
+        StreamLog.e("AudioExecutionContext", exception) {
+            "[AudioExecutionContext] Uncaught exception in coroutine $coroutineName: $exception"
+        }
+    }
+
     private val scope: CoroutineScope by lazy {
-        CoroutineScope(SupervisorJob() + dispatcher)
+        CoroutineScope(SupervisorJob() + dispatcher + exceptionHandler)
     }
 
     fun createChildScope(): CoroutineScope? {
         if (isReleased.get()) {
             return null
         }
-        return CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
+        return CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     }
 
     fun release() {

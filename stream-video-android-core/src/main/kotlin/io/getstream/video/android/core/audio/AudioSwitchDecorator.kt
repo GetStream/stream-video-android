@@ -21,6 +21,7 @@ import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -32,6 +33,9 @@ internal class AudioSwitchDecorator(private val controller: AudioSwitchControlle
     AudioHandler {
 
     private val logger by taggedLogger("Audio:SwitchDecorator")
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        logger.e(throwable) { "[AudioSwitchDecorator] Uncaught exception in audio coroutine" }
+    }
     private var scope: CoroutineScope? = null
 
     /**
@@ -58,12 +62,25 @@ internal class AudioSwitchDecorator(private val controller: AudioSwitchControlle
 
     override fun start() {
         val scope = ensureScope() ?: return
-        scope.launch { controller.start() }
+        try {
+            scope.launch(exceptionHandler) {
+                try {
+                    controller.start()
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    logger.e(t) { "[start] Failed to start AudioSwitchController" }
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            logger.e(t) { "[start] Failed to launch AudioSwitch start" }
+        }
     }
 
     override fun stop() {
-        val scope = ensureScope() ?: return
-        scope.launch { controller.stop() }
+        stop(releaseActiveAudioRouting = true)
     }
 
     /**
@@ -125,7 +142,21 @@ internal class AudioSwitchDecorator(private val controller: AudioSwitchControlle
 
     fun selectDevice(device: AudioDevice?) {
         val scope = ensureScope() ?: return
-        scope.launch { controller.selectDevice(device) }
+        try {
+            scope.launch(exceptionHandler) {
+                try {
+                    controller.selectDevice(device)
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    logger.e(t) { "[selectDevice] Failed to select audio device: $device" }
+                }
+            }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            logger.e(t) { "[selectDevice] Failed to launch audio device selection: $device" }
+        }
     }
 
     /**

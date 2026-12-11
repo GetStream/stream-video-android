@@ -68,6 +68,7 @@ import io.getstream.video.android.core.utils.mapState
 import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.safeCallWithDefault
 import io.getstream.video.android.core.utils.targetAudioMaxBitrateBps
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -1587,26 +1588,24 @@ class MicrophoneManager(
             cleanupUsbDeviceDetection()
             setupCompleted.set(false)
         }
-        var firstError: Throwable? = null
         if (handlerToStop != null) {
             try {
                 handlerToStop.stop()
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
-                firstError = t
+                logger.e(t) { "[stopAudioRouting] Failed to stop audio handler" }
             }
         }
         for (handedOff in handedOffToStop.asReversed()) {
             try {
                 handedOff.stop()
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
-                if (firstError == null) {
-                    firstError = t
-                } else {
-                    firstError.addSuppressed(t)
-                }
+                logger.e(t) { "[stopAudioRouting] Failed to stop handed-off audio handler" }
             }
         }
-        firstError?.let { throw it }
     }
 
     fun cleanup() {
@@ -1631,7 +1630,17 @@ class MicrophoneManager(
                     cleanupUsbDeviceDetection()
                     setupCompleted.set(false)
                 }
-                handlerToStop?.stop(releaseActiveAudioRouting = false)
+                if (handlerToStop != null) {
+                    try {
+                        handlerToStop.stop(releaseActiveAudioRouting = false)
+                    } catch (t: CancellationException) {
+                        throw t
+                    } catch (t: Throwable) {
+                        logger.e(t) {
+                            "[cleanup] Failed to stop audio handler without releasing routing"
+                        }
+                    }
+                }
             }
         } finally {
             // Dropped with the call that captured it, so a value remembered from a call that ended
@@ -1745,10 +1754,26 @@ class MicrophoneManager(
         // another call's route. clearCommunicationDevice() drops only the calling uid's request,
         // so Telecom's route from another uid stays. Mode and audio focus are not touched.
         // Nothing set is a no-op, and a thrown clear does not fail the handoff.
-        handlerToStop?.stop(releaseActiveAudioRouting = false) {
-            clearCallingUidCommunicationDevice()
+        handlerToStop?.let { handler ->
+            try {
+                handler.stop(releaseActiveAudioRouting = false) {
+                    clearCallingUidCommunicationDevice()
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                logger.e(t) { "[handleTelecomCallState] Failed to stop handed-off audio handler" }
+            }
         }
-        callbackToInvoke?.invoke()
+        callbackToInvoke?.let { callback ->
+            try {
+                callback.invoke()
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                logger.e(t) { "[handleTelecomCallState] Pending Telecom setup callback failed" }
+            }
+        }
     }
 
     /**
@@ -1840,9 +1865,26 @@ class MicrophoneManager(
                 if (canHandleDeviceSwitch() && telecomAudioRoutingActive) {
                     if (capturedOnAudioDevicesUpdate != null) {
                         val previous = pendingTelecomSetupCallback
+                        val next = capturedOnAudioDevicesUpdate
                         pendingTelecomSetupCallback = {
-                            previous?.invoke()
-                            capturedOnAudioDevicesUpdate?.invoke()
+                            if (previous != null) {
+                                try {
+                                    previous.invoke()
+                                } catch (t: CancellationException) {
+                                    throw t
+                                } catch (t: Throwable) {
+                                    logger.e(t) {
+                                        "[setup] Previous pending Telecom setup callback failed"
+                                    }
+                                }
+                            }
+                            try {
+                                next.invoke()
+                            } catch (t: CancellationException) {
+                                throw t
+                            } catch (t: Throwable) {
+                                logger.e(t) { "[setup] Pending Telecom setup callback failed" }
+                            }
                         }
                     }
                 } else if (canHandleDeviceSwitch() && audioHandler == null) {

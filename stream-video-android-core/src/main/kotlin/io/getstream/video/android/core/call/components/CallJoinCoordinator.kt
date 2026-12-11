@@ -192,10 +192,12 @@ internal class CallJoinCoordinator(
         // completing ring/media setup, finish media initialization for this live session.
         if (result is Success &&
             !state.isJoinAndRingInProgress.get() &&
-            pendingDeferredMediaInit.compareAndSet(true, false)
+            pendingDeferredMediaInit.get()
         ) {
             callRegistry.awaitOutgoingTelecomRegistration()
-            if (!lifecycle.hasLeaveStarted() && state._playbackType.value !is PlaybackType.Hls) {
+            if (lifecycle.hasLeaveStarted() || state._playbackType.value is PlaybackType.Hls) {
+                pendingDeferredMediaInit.set(false)
+            } else if (pendingDeferredMediaInit.compareAndSet(true, false)) {
                 initializeMediaFromSettings()
             }
         }

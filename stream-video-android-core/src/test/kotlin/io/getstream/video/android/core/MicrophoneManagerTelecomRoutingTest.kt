@@ -847,6 +847,143 @@ internal class MicrophoneManagerTelecomRoutingTest {
         }
     }
 
+    @Test
+    fun `stopAudioRouting stops both active and handed-off handlers without throwing when stops fail`() =
+        runTest {
+            mockkConstructor(AudioSwitchDecorator::class)
+            try {
+                every { anyConstructed<AudioSwitchDecorator>().start() } returns Unit
+                stubAudioSwitchStop()
+                var stopCount = 0
+                every { anyConstructed<AudioSwitchDecorator>().stop() } answers {
+                    stopCount += 1
+                    throw IllegalStateException("stop #$stopCount failed")
+                }
+
+                val currentCall = MutableStateFlow<TelecomCall>(TelecomCall.None)
+                val fixture = createFixture(
+                    scope = this,
+                    currentCall = currentCall,
+                    attachRepoInitially = false,
+                )
+
+                // First setup starts an AudioSwitchDecorator that is handed off when Telecom
+                // registers with an empty endpoint list (leaving setupCompleted == false).
+                fixture.microphone.setup()
+                runCurrent()
+                val emptyRegistered = registeredCall(
+                    currentEndpoint = null,
+                    availableEndpoints = emptyList(),
+                )
+                currentCall.value = emptyRegistered
+                fixture.notifyRepoAttached()
+                runCurrent()
+
+                // Telecom unregisters before endpoints arrive; a second setup starts a new active
+                // AudioSwitchDecorator while the first remains in handedOffAudioHandlers.
+                currentCall.value = TelecomCall.Unregistered(
+                    id = emptyRegistered.id,
+                    callAttributes = emptyRegistered.callAttributes,
+                    disconnectCause = android.telecom.DisconnectCause(
+                        android.telecom.DisconnectCause.LOCAL,
+                    ),
+                )
+                runCurrent()
+
+                fixture.microphone.setup()
+                runCurrent()
+
+                // Both active and handed-off handlers throw; stopAudioRouting must invoke both and
+                // return without rethrowing.
+                fixture.microphone.stopAudioRouting()
+
+                assertEquals(2, stopCount)
+            } finally {
+                unmockkConstructor(AudioSwitchDecorator::class)
+            }
+        }
+
+    @Test
+    fun `cleanup without releasing audio routing catches stop failure without throwing`() = runTest {
+        mockkConstructor(AudioSwitchDecorator::class)
+        try {
+            every { anyConstructed<AudioSwitchDecorator>().start() } returns Unit
+            every {
+                anyConstructed<AudioSwitchDecorator>().stop(releaseActiveAudioRouting = false)
+            } throws IllegalStateException("stop failed")
+
+            val currentCall = MutableStateFlow<TelecomCall>(TelecomCall.None)
+            val fixture = createFixture(
+                scope = this,
+                currentCall = currentCall,
+                attachRepoInitially = false,
+            )
+
+            fixture.microphone.setup()
+            runCurrent()
+
+            fixture.microphone.cleanup(releaseAudioRouting = false)
+
+            verify(exactly = 1) {
+                anyConstructed<AudioSwitchDecorator>().stop(releaseActiveAudioRouting = false)
+            }
+        } finally {
+            unmockkConstructor(AudioSwitchDecorator::class)
+        }
+    }
+
+    @Test
+    fun `failing pending Telecom setup callback does not skip later callbacks or kill observer`() =
+        runTest {
+            mockkConstructor(AudioSwitchDecorator::class)
+            try {
+                val registered =
+                    registeredCall(currentEndpoint = null, availableEndpoints = emptyList())
+                val currentCall = MutableStateFlow<TelecomCall>(registered)
+                val fixture = createFixture(scope = this, currentCall = currentCall)
+
+                var secondCallbackRan = false
+                fixture.microphone.setup(onAudioDevicesUpdate = {
+                    throw IllegalStateException("first callback failed")
+                })
+                fixture.microphone.setup(onAudioDevicesUpdate = {
+                    secondCallbackRan = true
+                })
+                runCurrent()
+
+                val earpiece = endpoint(
+                    CallEndpointCompat.TYPE_EARPIECE,
+                    "Earpiece",
+                    "11111111-1111-1111-1111-111111111111",
+                )
+                val speaker = endpoint(
+                    CallEndpointCompat.TYPE_SPEAKER,
+                    "Speaker",
+                    "22222222-2222-2222-2222-222222222222",
+                )
+                currentCall.value = registered.copy(
+                    currentCallEndpoint = earpiece,
+                    availableCallEndpoints = listOf(earpiece, speaker),
+                )
+                runCurrent()
+
+                assertTrue(secondCallbackRan)
+                assertEquals("Earpiece", fixture.microphone.selectedDevice.value?.name)
+
+                // Observer must still be alive for subsequent Telecom endpoint changes.
+                currentCall.value = registered.copy(
+                    currentCallEndpoint = speaker,
+                    availableCallEndpoints = listOf(earpiece, speaker),
+                )
+                runCurrent()
+
+                assertEquals("Speaker", fixture.microphone.selectedDevice.value?.name)
+                fixture.microphone.cleanup()
+            } finally {
+                unmockkConstructor(AudioSwitchDecorator::class)
+            }
+        }
+
     private data class Fixture(
         val microphone: MicrophoneManager,
         val speakerStatus: MutableStateFlow<DeviceStatus>,

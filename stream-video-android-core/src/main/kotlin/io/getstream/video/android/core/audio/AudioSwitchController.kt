@@ -25,6 +25,7 @@ import com.twilio.audioswitch.AudioSwitch
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.audio.AudioSwitchHandler.Companion.onAudioFocusChangeListener
 import io.getstream.video.android.core.utils.audioModeName
+import kotlinx.coroutines.CancellationException
 
 internal class AudioSwitchController(
     private val context: Context,
@@ -48,14 +49,21 @@ internal class AudioSwitchController(
     override fun start() {
         if (audioSwitch != null) return
 
-        audioSwitch = getAudioSwitch()
+        val switch = getAudioSwitch()
+        audioSwitch = switch
         isActivated = false
-        // Wrapped rather than handed over directly: activating AudioSwitch puts the device back in
-        // MODE_IN_COMMUNICATION, and route changes arrive here and nowhere else, so this is the
-        // only place an earlier request can be re-applied over them.
-        audioSwitch?.start { devices, selected ->
-            applyRequestedAudioMode()
-            audioDeviceChangeListener(devices, selected)
+        try {
+            // Wrapped rather than handed over directly: activating AudioSwitch puts the device back in
+            // MODE_IN_COMMUNICATION, and route changes arrive here and nowhere else, so this is the
+            // only place an earlier request can be re-applied over them.
+            switch.start { devices, selected ->
+                applyRequestedAudioMode()
+                audioDeviceChangeListener(devices, selected)
+            }
+        } catch (t: Throwable) {
+            audioSwitch = null
+            isActivated = false
+            throw t
         }
     }
 
@@ -88,13 +96,13 @@ internal class AudioSwitchController(
         }
         try {
             if (releaseActiveAudioRouting) {
-                var firstError: Throwable? = null
                 if (switch != null) {
                     try {
                         switch.stop()
+                    } catch (t: CancellationException) {
+                        throw t
                     } catch (t: Throwable) {
                         logger.e(t) { "[stop] Failed to stop AudioSwitch" }
-                        firstError = t
                     }
                 }
                 // Release deferred switches in reverse order so the earliest pre-call audio
@@ -103,19 +111,23 @@ internal class AudioSwitchController(
                     if (deferred !== switch) {
                         try {
                             deferred.stop()
+                        } catch (t: CancellationException) {
+                            throw t
                         } catch (t: Throwable) {
                             logger.e(t) { "[stop] Failed to stop deferred AudioSwitch" }
-                            if (firstError == null) {
-                                firstError = t
-                            } else {
-                                firstError.addSuppressed(t)
-                            }
                         }
                     }
                 }
-                firstError?.let { throw it }
-            } else {
-                switch?.stop(releaseAudioRouting = false)
+            } else if (switch != null) {
+                try {
+                    switch.stop(releaseAudioRouting = false)
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    logger.e(t) {
+                        "[stop] Failed to stop AudioSwitch without releasing audio routing"
+                    }
+                }
             }
         } finally {
             audioSwitch = null
