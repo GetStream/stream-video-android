@@ -117,6 +117,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -1271,6 +1272,7 @@ public open class RtcSession internal constructor(
     private var cameraStatusJob: Job? = null
     private var microphoneStatusJob: Job? = null
     private var screenShareStatusJob: Job? = null
+    private var captureFrameRateJob: Job? = null
 
     private fun listenToMediaChanges() {
         logger.d { "[trackPublishing] listenToMediaChanges" }
@@ -1315,6 +1317,17 @@ public open class RtcSession internal constructor(
                     setMuteState(isEnabled = false, TrackType.TRACK_TYPE_VIDEO)
                     publisher.value?.unpublishStream(TrackType.TRACK_TYPE_VIDEO)
                 }
+            }
+        }
+
+        // Keep the published encodings in step with the frame rate the camera really delivers.
+        // Combining with the publisher also covers publishers created after a rejoin.
+        captureFrameRateJob?.cancel()
+        captureFrameRateJob = mediaScope.launch {
+            combine(publisher, call.mediaManager.camera.captureFrameRate) { publisher, fps ->
+                publisher to fps
+            }.collect { (publisher, fps) ->
+                publisher?.updateCaptureFrameRate(fps)
             }
         }
 
