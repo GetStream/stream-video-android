@@ -252,4 +252,69 @@ class AudioSwitchControllerTest {
         verify(exactly = 2) { controller.getAudioSwitch() }
         verify(exactly = 2) { audioSwitch.activate() }
     }
+
+    @Test
+    fun `stop after stop without releasing active routing releases deferred activated AudioSwitch`() {
+        controller.start()
+        controller.selectDevice(mockk<AudioDevice>())
+
+        controller.stop(releaseActiveAudioRouting = false)
+
+        verify(exactly = 1) { audioSwitch.stop(releaseAudioRouting = false) }
+        verify(exactly = 0) { audioSwitch.stop() }
+
+        controller.stop()
+
+        verify(exactly = 1) { audioSwitch.stop() }
+
+        // Subsequent stop is idempotent once the deferred AudioSwitch has been released.
+        controller.stop()
+        verify(exactly = 1) { audioSwitch.stop() }
+    }
+
+    @Test
+    fun `stop after stop without releasing active routing does not call stop when never activated`() {
+        controller.start()
+
+        controller.stop(releaseActiveAudioRouting = false)
+
+        verify(exactly = 1) { audioSwitch.stop(releaseAudioRouting = false) }
+        verify(exactly = 0) { audioSwitch.stop() }
+
+        controller.stop()
+
+        verify(exactly = 0) { audioSwitch.stop() }
+    }
+
+    @Test
+    fun `stop releases multiple deferred AudioSwitches in reverse order even if one throws`() {
+        val firstSwitch = mockk<AudioSwitch>(relaxed = true)
+        val secondSwitch = mockk<AudioSwitch>(relaxed = true)
+        val releaseOrder = mutableListOf<String>()
+        every { secondSwitch.stop() } answers {
+            releaseOrder.add("second")
+            throw IllegalStateException("second failed")
+        }
+        every { firstSwitch.stop() } answers {
+            releaseOrder.add("first")
+        }
+        every { controller.getAudioSwitch() } returnsMany listOf(firstSwitch, secondSwitch)
+
+        controller.start()
+        controller.selectDevice(mockk<AudioDevice>())
+        controller.stop(releaseActiveAudioRouting = false)
+
+        controller.start()
+        controller.selectDevice(mockk<AudioDevice>())
+        controller.stop(releaseActiveAudioRouting = false)
+
+        val thrown = runCatching { controller.stop() }.exceptionOrNull()
+        assertTrue(thrown is IllegalStateException)
+        kotlin.test.assertEquals(listOf("second", "first"), releaseOrder)
+
+        // Deferred list is cleared in finally even when a stop threw.
+        controller.stop()
+        verify(exactly = 1) { firstSwitch.stop() }
+        verify(exactly = 1) { secondSwitch.stop() }
+    }
 }

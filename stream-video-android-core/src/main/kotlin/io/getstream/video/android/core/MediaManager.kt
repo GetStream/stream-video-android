@@ -805,6 +805,7 @@ class MicrophoneManager(
     private val logger by taggedLogger("Media:MicrophoneManager")
 
     private var audioHandler: AudioSwitchDecorator? = null
+    private val handedOffAudioHandlers = mutableListOf<AudioSwitchDecorator>()
     private var telecomAudioObserverJob: Job? = null
     private var observedTelecomRepository: JetpackTelecomRepository? = null
     private var telecomRepositoryListener: ((JetpackTelecomRepository?) -> Unit)? = null
@@ -1574,15 +1575,38 @@ class MicrophoneManager(
      * audio routing.
      */
     internal fun stopAudioRouting() {
+        val handlerToStop: AudioSwitchDecorator?
+        val handedOffToStop: List<AudioSwitchDecorator>
         synchronized(this) {
             telecomEndpointSwitchCoordinator.cancel()
             stopTelecomAudioObserverLocked()
-            val handler = audioHandler
+            handlerToStop = audioHandler
             audioHandler = null
-            handler?.stop()
+            handedOffToStop = handedOffAudioHandlers.toList()
+            handedOffAudioHandlers.clear()
             cleanupUsbDeviceDetection()
             setupCompleted.set(false)
         }
+        var firstError: Throwable? = null
+        if (handlerToStop != null) {
+            try {
+                handlerToStop.stop()
+            } catch (t: Throwable) {
+                firstError = t
+            }
+        }
+        for (handedOff in handedOffToStop.asReversed()) {
+            try {
+                handedOff.stop()
+            } catch (t: Throwable) {
+                if (firstError == null) {
+                    firstError = t
+                } else {
+                    firstError.addSuppressed(t)
+                }
+            }
+        }
+        firstError?.let { throw it }
     }
 
     fun cleanup() {
@@ -1590,22 +1614,30 @@ class MicrophoneManager(
     }
 
     internal fun cleanup(releaseAudioRouting: Boolean) {
-        if (releaseAudioRouting) {
-            stopAudioRouting()
-        } else {
-            synchronized(this) {
-                telecomEndpointSwitchCoordinator.cancel()
-                stopTelecomAudioObserverLocked()
-                val handler = audioHandler
-                audioHandler = null
-                handler?.stop(releaseActiveAudioRouting = false)
-                cleanupUsbDeviceDetection()
-                setupCompleted.set(false)
+        try {
+            if (releaseAudioRouting) {
+                stopAudioRouting()
+            } else {
+                val handlerToStop: AudioSwitchDecorator?
+                synchronized(this) {
+                    telecomEndpointSwitchCoordinator.cancel()
+                    stopTelecomAudioObserverLocked()
+                    handlerToStop = audioHandler
+                    audioHandler = null
+                    // Another call now owns process-wide audio routing: discard handed-off
+                    // AudioSwitch handles without releasing active routing (their listeners were
+                    // already stopped during the Telecom handoff).
+                    handedOffAudioHandlers.clear()
+                    cleanupUsbDeviceDetection()
+                    setupCompleted.set(false)
+                }
+                handlerToStop?.stop(releaseActiveAudioRouting = false)
             }
+        } finally {
+            // Dropped with the call that captured it, so a value remembered from a call that ended
+            // in music cannot be put back onto the next one.
+            noiseCancellationBeforeMusic = null
         }
-        // Dropped with the call that captured it, so a value remembered from a call that ended in
-        // music cannot be put back onto the next one.
-        noiseCancellationBeforeMusic = null
     }
 
     private fun stopTelecomAudioObserverLocked() {
@@ -1681,9 +1713,13 @@ class MicrophoneManager(
                         }
                         telecomAudioRoutingActive = true
                         // Detach AudioSwitch so it cannot race with Telecom; keep active routing
-                        // untouched because Telecom now owns the audio mode and route.
+                        // untouched because Telecom now owns the audio mode and route. Retain the
+                        // handle so any audio focus, audio mode, or communication device acquired
+                        // before Telecom registered (e.g. joinAndRing) is released when the call
+                        // ends.
                         handlerToStop = audioHandler
                         audioHandler = null
+                        handlerToStop?.let { handedOffAudioHandlers.add(it) }
                     }
                     callbackToInvoke = applyTelecomEndpointsLocked(telecomCall)
                 }
@@ -1719,7 +1755,9 @@ class MicrophoneManager(
             }
         }
 
-        if (mappedDevices.isNotEmpty() || _devices.value.isNotEmpty()) {
+        // The first Registered emission often has no endpoints yet. Writing that empty list
+        // would drop the AudioSwitch devices already shown for the call.
+        if (mappedDevices.isNotEmpty()) {
             _devices.value = mappedDevices
         }
         if (mappedCurrent != null) {

@@ -156,12 +156,19 @@ internal class SdkBluetoothRoutingWithoutPermissionDeviceTest :
                         it.currentCallEndpoint?.type == CallEndpointCompat.TYPE_SPEAKER
                 }
             }
+            withTimeout(10_000) {
+                call.mediaManager.microphone.selectedDevice.first {
+                    it is StreamAudioDevice.Speakerphone
+                }
+            }
             log(
                 "Speaker ON -> Telecom current=${(repo.currentCall.value as? TelecomCall.Registered)?.currentCallEndpoint?.name} sdkSelected=${call.mediaManager.microphone.selectedDevice.value}",
             )
-            assertTrue(
-                call.mediaManager.microphone.selectedDevice.value is StreamAudioDevice.Speakerphone,
-            )
+
+            // Let HFP SCO teardown complete after switching to SPEAKER before immediately
+            // requesting Bluetooth again, avoiding Telecom endpoint-switch rejection during
+            // BluetoothRouteManager's disconnect transition.
+            delay(1_000)
 
             // Toggle Speaker OFF -> must return to BluetoothHeadset, NOT Earpiece.
             call.mediaManager.speaker.setEnabled(false)
@@ -171,11 +178,13 @@ internal class SdkBluetoothRoutingWithoutPermissionDeviceTest :
                         it.currentCallEndpoint?.type == CallEndpointCompat.TYPE_BLUETOOTH
                 }
             }
+            withTimeout(10_000) {
+                call.mediaManager.microphone.selectedDevice.first {
+                    it is StreamAudioDevice.BluetoothHeadset
+                }
+            }
             log(
                 "Speaker OFF -> Telecom current=${(repo.currentCall.value as? TelecomCall.Registered)?.currentCallEndpoint?.name} sdkSelected=${call.mediaManager.microphone.selectedDevice.value}",
-            )
-            assertTrue(
-                call.mediaManager.microphone.selectedDevice.value is StreamAudioDevice.BluetoothHeadset,
             )
             log("RESULT_TELECOM PASS")
         } finally {
@@ -231,11 +240,13 @@ internal class SdkBluetoothRoutingWithoutPermissionDeviceTest :
             // Speaker OFF -> returns to Bluetooth headset, NOT earpiece
             call.mediaManager.speaker.setEnabled(false)
             waitUntilCommunicationDevice(audioManager, isBluetooth = true)
+            withTimeout(10_000) {
+                call.mediaManager.microphone.selectedDevice.first {
+                    it is StreamAudioDevice.BluetoothHeadset
+                }
+            }
             log(
                 "Non-Telecom Speaker OFF: commDevice=${audioManager.communicationDevice?.type}:${audioManager.communicationDevice?.productName}",
-            )
-            assertTrue(
-                call.mediaManager.microphone.selectedDevice.value is StreamAudioDevice.BluetoothHeadset,
             )
             log("RESULT_NON_TELECOM PASS")
         } finally {
