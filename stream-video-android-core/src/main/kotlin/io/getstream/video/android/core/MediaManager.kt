@@ -1712,11 +1712,10 @@ class MicrophoneManager(
                             "[telecomAudio] Telecom call registered; taking ownership of audio routing"
                         }
                         telecomAudioRoutingActive = true
-                        // Detach AudioSwitch so it cannot race with Telecom; keep active routing
-                        // untouched because Telecom now owns the audio mode and route. Retain the
-                        // handle so any audio focus, audio mode, or communication device acquired
-                        // before Telecom registered (e.g. joinAndRing) is released when the call
-                        // ends.
+                        // Detach AudioSwitch so it cannot race with Telecom. Leave audio mode and
+                        // audio focus in place while capture is live. The app communication device
+                        // is cleared after listener detach. Retain the handle so focus, mode, and
+                        // any deferred route are released when the call ends.
                         handlerToStop = audioHandler
                         audioHandler = null
                         handlerToStop?.let { handedOffAudioHandlers.add(it) }
@@ -1738,9 +1737,43 @@ class MicrophoneManager(
             }
         }
 
-        // Stop detached AudioSwitch outside the lock to avoid lock inversion with AudioSwitch callbacks.
-        handlerToStop?.stop(releaseActiveAudioRouting = false)
+        // Outside the lock so an AudioSwitch callback cannot re-enter it. The handle was retained
+        // above, before either step. stop(false) only schedules listener detach; the trailing
+        // block runs after that detach (and still runs if detach throws) so AudioSwitch cannot
+        // set a communication device again. Only run when this MicrophoneManager actually handed
+        // off an AudioSwitch handle, so re-registrations without a local AudioSwitch do not clear
+        // another call's route. clearCommunicationDevice() drops only the calling uid's request,
+        // so Telecom's route from another uid stays. Mode and audio focus are not touched.
+        // Nothing set is a no-op, and a thrown clear does not fail the handoff.
+        handlerToStop?.stop(releaseActiveAudioRouting = false) {
+            clearCallingUidCommunicationDevice()
+        }
         callbackToInvoke?.invoke()
+    }
+
+    /**
+     * Drops this process's communication-device request after Telecom takes routing.
+     *
+     * API 31+ only. Older releases have no such request to clear; headset SCO stays on the
+     * existing leave path. Safe when nothing is set: the platform does nothing and this does
+     * not fail the handoff.
+     */
+    private fun clearCallingUidCommunicationDevice() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val am = audioManager ?: mediaManager.context.getSystemService<AudioManager>()
+        if (am == null) {
+            logger.w {
+                "[telecomAudio] AudioManager unavailable; left the app communication device unchanged"
+            }
+            return
+        }
+        try {
+            // No return value in the platform stub. Nothing set means the call does nothing
+            // and must not fail the handoff.
+            am.clearCommunicationDevice()
+        } catch (t: Exception) {
+            logger.w { "[telecomAudio] clearCommunicationDevice failed: ${t.message}" }
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.O)

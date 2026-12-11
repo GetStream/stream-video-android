@@ -28,12 +28,14 @@ import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoClient
+import io.getstream.video.android.core.dispatchers.DispatcherProvider
 import io.getstream.video.android.core.notifications.internal.service.models.ServiceRoute
 import io.getstream.video.android.core.notifications.internal.telecom.TelecomHelper
 import io.getstream.video.android.core.notifications.internal.telecom.TelecomPermissions
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.JetpackTelecomRepository
 import io.getstream.video.android.core.utils.isAndroid17OrHigher
 import io.getstream.video.android.model.StreamCallId
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -42,7 +44,9 @@ import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -55,6 +59,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Focus on verifying key behaviors:
@@ -135,6 +143,8 @@ class ServiceLauncherTest {
 
     @After
     fun tearDown() {
+        DispatcherProvider.Default = Dispatchers.Default
+        DispatcherProvider.reset()
         Dispatchers.resetMain()
         unmockkAll()
     }
@@ -273,28 +283,38 @@ class ServiceLauncherTest {
 
     // endregion
 
-    //
-//    // endregion
-//
-//    // region showOutgoingCall()
-//
+    // region showOutgoingCall()
+
     @Test
     fun `showOutgoingCall launches foreground service and registers telecom`() = runTest {
-        val testDispatcher = StandardTestDispatcher(testScheduler)
-        val testScope = TestScope(testDispatcher)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        DispatcherProvider.set(dispatcher, dispatcher)
+        DispatcherProvider.Default = dispatcher
+        val testScope = TestScope(dispatcher)
 
+        var storedRegistration: CompletableDeferred<Boolean>? = null
+        val callState = mockk<CallState>(relaxed = true) {
+            every { outgoingTelecomRegistration } answers { storedRegistration }
+            every { outgoingTelecomRegistration = any() } answers { storedRegistration = firstArg() }
+            every { jetpackTelecomRepository } returns null
+        }
         val call = mockk<Call>(relaxed = true)
         every { streamVideo.call(any(), any()) } returns call
-        every { call.state } returns mockk(relaxed = true)
+        every { call.state } returns callState
         every { call.scope } returns testScope
-
         every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
         every { call.cid } returns "default:cid-123"
         every { call.isVideoEnabled() } returns true
+        coEvery {
+            jetpackTelecomRepository.registerCall(any(), any(), false, true, any(), any())
+        } coAnswers {
+            arg<() -> Unit>(4).invoke()
+        }
 
         serviceLauncher.showOutgoingCall(call, "outgoing_call")
 
         verify { ContextCompat.startForegroundService(context, any<Intent>()) }
+        val registration = assertNotNull(storedRegistration)
 
         testScheduler.advanceUntilIdle()
 
@@ -304,23 +324,158 @@ class ServiceLauncherTest {
                 any(),
                 false,
                 true,
+                any(),
+                any(),
             )
+        }
+        assertTrue(registration.isCompleted)
+        assertTrue(registration.await())
+    }
+
+    @Test
+    fun `showOutgoingCall completes outgoingTelecomRegistration with false on registration error`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            DispatcherProvider.set(dispatcher, dispatcher)
+            DispatcherProvider.Default = dispatcher
+            val testScope = TestScope(dispatcher)
+
+            var storedRegistration: CompletableDeferred<Boolean>? = null
+            val callState = mockk<CallState>(relaxed = true) {
+                every { outgoingTelecomRegistration } answers { storedRegistration }
+                every { outgoingTelecomRegistration = any() } answers { storedRegistration = firstArg() }
+                every { jetpackTelecomRepository } returns null
+            }
+            val call = mockk<Call>(relaxed = true)
+            every { call.state } returns callState
+            every { call.scope } returns testScope
+            every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
+            every { call.cid } returns "default:cid-123"
+            every { call.isVideoEnabled() } returns false
+            coEvery {
+                jetpackTelecomRepository.registerCall(any(), any(), false, false, any(), any())
+            } coAnswers {
+                arg<(Exception) -> Unit>(5).invoke(IllegalStateException("telecom failed"))
+            }
+
+            serviceLauncher.showOutgoingCall(call, "outgoing_call")
+            val registration = assertNotNull(storedRegistration)
+
+            testScheduler.advanceUntilIdle()
+
+            assertTrue(registration.isCompleted)
+            assertFalse(registration.await())
+        }
+
+    @Test
+    fun `showOutgoingCall completes outgoingTelecomRegistration with false when call scope is cancelled mid-registration`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            DispatcherProvider.set(dispatcher, dispatcher)
+            DispatcherProvider.Default = dispatcher
+            val callScope = TestScope(dispatcher)
+
+            var storedRegistration: CompletableDeferred<Boolean>? = null
+            val callState = mockk<CallState>(relaxed = true) {
+                every { outgoingTelecomRegistration } answers { storedRegistration }
+                every { outgoingTelecomRegistration = any() } answers { storedRegistration = firstArg() }
+                every { jetpackTelecomRepository } returns null
+            }
+            val call = mockk<Call>(relaxed = true)
+            every { call.state } returns callState
+            every { call.scope } returns callScope
+            every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
+            every { call.cid } returns "default:cid-123"
+            every { call.isVideoEnabled() } returns false
+
+            serviceLauncher.showOutgoingCall(call, "outgoing_call")
+            val registration = assertNotNull(storedRegistration)
+            callScope.cancel()
+            testScheduler.advanceUntilIdle()
+
+            assertTrue(registration.isCompleted)
+            assertFalse(registration.await())
+        }
+
+    @Test
+    fun `showOutgoingCall skips Telecom registration when call scope is already cancelled`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            DispatcherProvider.set(dispatcher, dispatcher)
+            DispatcherProvider.Default = dispatcher
+            val cancelledScope = TestScope(dispatcher)
+            cancelledScope.cancel()
+
+            var storedRegistration: CompletableDeferred<Boolean>? = null
+            val callState = mockk<CallState>(relaxed = true) {
+                every { outgoingTelecomRegistration } answers { storedRegistration }
+                every { outgoingTelecomRegistration = any() } answers { storedRegistration = firstArg() }
+                every { jetpackTelecomRepository } returns null
+            }
+            val call = mockk<Call>(relaxed = true)
+            every { call.state } returns callState
+            every { call.scope } returns cancelledScope
+            every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
+            every { call.cid } returns "default:cid-123"
+            every { call.isVideoEnabled() } returns false
+
+            serviceLauncher.showOutgoingCall(call, "outgoing_call")
+            testScheduler.advanceUntilIdle()
+
+            assertNull(storedRegistration)
+            coVerify(exactly = 0) {
+                jetpackTelecomRepository.registerCall(any(), any(), any(), any(), any(), any())
+            }
+        }
+
+    @Test
+    fun `showOutgoingCall skips duplicate Telecom registration while one is active`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        DispatcherProvider.set(dispatcher, dispatcher)
+        DispatcherProvider.Default = dispatcher
+        val testScope = TestScope(dispatcher)
+
+        val inFlight = CompletableDeferred<Boolean>()
+        val callState = mockk<CallState>(relaxed = true) {
+            every { outgoingTelecomRegistration } returns inFlight
+            every { jetpackTelecomRepository } returns null
+        }
+        val call = mockk<Call>(relaxed = true)
+        every { call.state } returns callState
+        every { call.scope } returns testScope
+        every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
+        every { call.cid } returns "default:cid-123"
+
+        serviceLauncher.showOutgoingCall(call, "outgoing_call")
+        testScheduler.advanceUntilIdle()
+
+        coVerify(exactly = 0) {
+            jetpackTelecomRepository.registerCall(any(), any(), any(), any(), any(), any())
         }
     }
 
-    //
     @Test
-    fun `showOutgoingCall skips telecom if permissions fail`() = runTest {
-        val call = mockk<Call>(relaxed = true)
-        every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
-        every { call.cid } returns "default:cid-123"
-        every { call.isVideoEnabled() } returns true
-        every { anyConstructed<TelecomPermissions>().canUseTelecom(any(), any()) } returns false
+    fun `showOutgoingCall skips telecom and leaves registration null if permissions fail`() =
+        runTest {
+            var storedRegistration: CompletableDeferred<Boolean>? = null
+            val callState = mockk<CallState>(relaxed = true) {
+                every { outgoingTelecomRegistration } answers { storedRegistration }
+                every { outgoingTelecomRegistration = any() } answers { storedRegistration = firstArg() }
+            }
+            val call = mockk<Call>(relaxed = true)
+            every { call.state } returns callState
+            every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
+            every { call.cid } returns "default:cid-123"
+            every { call.isVideoEnabled() } returns true
+            every { anyConstructed<TelecomPermissions>().canUseTelecom(any(), any()) } returns false
 
-        serviceLauncher.showOutgoingCall(call, "outgoing_call")
+            serviceLauncher.showOutgoingCall(call, "outgoing_call")
 
-        coVerify(exactly = 0) { jetpackTelecomRepository.registerCall(any(), any(), any(), any()) }
-    }
+            assertNull(storedRegistration)
+            coVerify(exactly = 0) {
+                jetpackTelecomRepository.registerCall(any(), any(), any(), any(), any(), any())
+            }
+        }
 
     // endregion
 

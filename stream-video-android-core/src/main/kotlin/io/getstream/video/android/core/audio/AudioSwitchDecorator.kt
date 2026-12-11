@@ -60,14 +60,38 @@ internal class AudioSwitchDecorator(private val controller: AudioSwitchControlle
         scope.launch { controller.stop() }
     }
 
-    fun stop(releaseActiveAudioRouting: Boolean) {
-        val scope = ensureScope() ?: return
-        scope.launch {
-            if (releaseActiveAudioRouting) {
-                controller.stop()
-            } else {
-                controller.stop(releaseActiveAudioRouting = false)
+    /**
+     * @param afterStop Invoked after the controller stop attempt, including when that attempt
+     * throws and when there is no audio scope. Callers that must run only once listeners are
+     * detached (and must still run if detach fails) pass that work here. [stop] with no argument
+     * does not take this callback.
+     */
+    fun stop(releaseActiveAudioRouting: Boolean, afterStop: (() -> Unit)? = null) {
+        val scope = ensureScope()
+        if (scope == null) {
+            afterStop?.invoke()
+            return
+        }
+        try {
+            scope.launch {
+                try {
+                    if (releaseActiveAudioRouting) {
+                        controller.stop()
+                    } else {
+                        controller.stop(releaseActiveAudioRouting = false)
+                    }
+                } finally {
+                    afterStop?.invoke()
+                }
             }
+        } catch (t: Throwable) {
+            // launch failed before the coroutine could run its own finally.
+            try {
+                afterStop?.invoke()
+            } catch (after: Throwable) {
+                t.addSuppressed(after)
+            }
+            throw t
         }
     }
 

@@ -25,7 +25,6 @@ import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.result.Result.Failure
 import io.getstream.result.Result.Success
-import io.getstream.result.flatMap
 import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.CallJoinInterceptor
 import io.getstream.video.android.core.CallLeaveReason
@@ -170,6 +169,29 @@ internal class CallJoinCoordinator(
         hintHighScaleLivestreamPublisher: Boolean? = null,
         enableHlsPlayback: Boolean = false,
         callJoinInterceptor: CallJoinInterceptor? = null,
+    ): Result<RtcSession> = joinWithFlight(
+        create = create,
+        createOptions = createOptions,
+        ring = ring,
+        notify = notify,
+        hintHighScaleLivestreamPublisher = hintHighScaleLivestreamPublisher,
+        enableHlsPlayback = enableHlsPlayback,
+        callJoinInterceptor = callJoinInterceptor,
+        initializeMedia = true,
+    )
+
+    private suspend fun joinWithFlight(
+        create: Boolean = false,
+        createOptions: CreateCallOptions? = null,
+        ring: Boolean = false,
+        notify: Boolean = false,
+        hintHighScaleLivestreamPublisher: Boolean? = null,
+        enableHlsPlayback: Boolean = false,
+        callJoinInterceptor: CallJoinInterceptor? = null,
+        beforeJoin: (() -> Unit)? = null,
+        initializeMedia: Boolean = true,
+        afterJoin: (suspend (RtcSession) -> Result<RtcSession>)? = null,
+        onDidNotSucceed: (() -> Unit)? = null,
     ): Result<RtcSession> {
         callAnalytics.joinAnalytics.onJoinFunctionStart()
         var coalesced = false
@@ -200,16 +222,29 @@ internal class CallJoinCoordinator(
             },
             cancelIfLastWaiter = false,
         ) {
+            var succeeded = false
             try {
-                executeJoin(
+                beforeJoin?.invoke()
+                val joinResult = executeJoin(
                     create,
                     createOptions,
                     ring,
                     notify,
                     hintHighScaleLivestreamPublisher,
                     enableHlsPlayback,
+                    initializeMedia = initializeMedia,
                 )
+                val finalResult = if (joinResult is Success && afterJoin != null) {
+                    afterJoin(joinResult.value)
+                } else {
+                    joinResult
+                }
+                succeeded = finalResult is Success
+                finalResult
             } finally {
+                if (!succeeded) {
+                    onDidNotSucceed?.invoke()
+                }
                 // Freeze the live selection onto CallState before the flight is removed.
                 syncCallJoinInterceptor()
             }
@@ -256,6 +291,7 @@ internal class CallJoinCoordinator(
         notify: Boolean,
         hintHighScaleLivestreamPublisher: Boolean?,
         enableHlsPlayback: Boolean,
+        initializeMedia: Boolean,
     ): Result<RtcSession> {
         // Subsequent join() calls while a session is live return that session instead of
         // building a second one. [joinInternal] repeats the same check for direct callers.
@@ -327,16 +363,10 @@ internal class CallJoinCoordinator(
                     if (state._playbackType.value is PlaybackType.Hls) {
                         return result
                     }
-                    // we initialise the camera, mic and other according to local + backend settings
-                    // only when the call is joined to make sure we don't switch and override
-                    // the settings during a call.
-                    val settings = state.settings.value
-                    if (settings != null) {
-                        media.updateMediaManagerFromSettings(settings)
-                    } else {
-                        logger.w {
-                            "[join] Call settings were null - this should never happen after a call" +
-                                "is joined. MediaManager will not be initialised with server settings."
+                    if (initializeMedia) {
+                        callRegistry.awaitOutgoingTelecomRegistration()
+                        if (!lifecycle.hasLeaveStarted()) {
+                            initializeMediaFromSettings()
                         }
                     }
                     return result
@@ -447,6 +477,21 @@ internal class CallJoinCoordinator(
         return Failure(value = Error.GenericError(errorMessage))
     }
 
+    private fun initializeMediaFromSettings() {
+        // We initialise the camera, mic and speaker according to local + backend settings
+        // only when the call is joined to make sure we don't switch and override
+        // the settings during a call.
+        val settings = state.settings.value
+        if (settings != null) {
+            media.updateMediaManagerFromSettings(settings)
+        } else {
+            logger.w {
+                "[join] Call settings were null - this should never happen after a call " +
+                    "is joined. MediaManager will not be initialised with server settings."
+            }
+        }
+    }
+
     suspend fun joinAndRing(
         members: List<String>,
         createOptions: CreateCallOptions? = CreateCallOptions(members),
@@ -454,36 +499,68 @@ internal class CallJoinCoordinator(
         callJoinInterceptor: CallJoinInterceptor? = null,
     ): Result<RtcSession> {
         logger.d { "[joinAndRing] #ringing; #track; members: $members, video: $video" }
-        state.toggleJoinAndRingProgress(true)
-        return join(
-            ring = false,
+        return joinWithFlight(
+            create = false,
             createOptions = createOptions,
+            ring = false,
+            notify = false,
+            hintHighScaleLivestreamPublisher = null,
+            enableHlsPlayback = false,
             callJoinInterceptor = callJoinInterceptor,
-        ).flatMap { rtcSession ->
-            logger.d { "[joinAndRing] Joined #ringing; #track; ring: $members" }
-            apiClient.ring(RingCallRequest(isVideoEnabled(), members)).map {
-                logger.d { "[joinAndRing] Ringed #ringing; #track; ring: $members" }
-                // registerOutgoingRing registers the ringing call AND starts the outgoing call
-                // foreground service, like the create-with-ring path does. markRinging alone
-                // never started the service here, so the caller had no outgoing notification
-                // (setActiveCall logs "Outgoing call service should already be running").
-                callRegistry.registerOutgoingRing()
-                // An event that arrived before the ring completed (e.g. call.session_started)
-                // computed the ringing state without the ringing call registered. Recompute so
-                // the state cannot stay Idle when no further coordinator event arrives.
-                state.updateRingingState()
-                rtcSession
-            }.onError {
-                logger.e { "[joinAndRing] Ring failed #ringing; #track; error: $it" }
-                state.toggleJoinAndRingProgress(false)
-                lifecycle.leave(
-                    CallLeaveReason.Backend(
-                        BackendCause.RING_FAILED,
-                        message = "ring-failed (${it.message})",
-                    ),
-                )
-            }
+            beforeJoin = { state.toggleJoinAndRingProgress(true) },
+            initializeMedia = false,
+            afterJoin = { rtcSession -> completeJoinAndRing(rtcSession, members) },
+            onDidNotSucceed = { state.toggleJoinAndRingProgress(false) },
+        )
+    }
+
+    private suspend fun completeJoinAndRing(
+        rtcSession: RtcSession,
+        members: List<String>,
+    ): Result<RtcSession> {
+        logger.d { "[joinAndRing] Joined #ringing; #track; ring: $members" }
+        val ringResult = apiClient.ring(RingCallRequest(isVideoEnabled(), members))
+        if (ringResult !is Success) {
+            val error = (ringResult as Failure).value
+            logger.e { "[joinAndRing] Ring failed #ringing; #track; error: $error" }
+            state.toggleJoinAndRingProgress(false)
+            lifecycle.leave(
+                CallLeaveReason.Backend(
+                    BackendCause.RING_FAILED,
+                    message = "ring-failed (${error.message})",
+                ),
+            )
+            return ringResult
         }
+
+        if (lifecycle.hasLeaveStarted()) {
+            logger.i { "[joinAndRing] Leave started during ring — skipping outgoing ring setup" }
+            return Failure(Error.GenericError("Call left during joinAndRing"))
+        }
+
+        logger.d { "[joinAndRing] Ringed #ringing; #track; ring: $members" }
+        // registerOutgoingRing registers the ringing call AND starts the outgoing call
+        // foreground service (which registers Telecom when available), like the create-with-ring
+        // path does. markRinging alone never started the service here, so the caller had no
+        // outgoing notification (setActiveCall logs "Outgoing call service should already be
+        // running").
+        callRegistry.registerOutgoingRing()
+        // Wait for Telecom registration to settle before initializing media so MicrophoneManager
+        // observes TelecomCall.Registered and skips starting AudioSwitch, letting Telecom own
+        // communication audio mode first.
+        callRegistry.awaitOutgoingTelecomRegistration()
+        if (lifecycle.hasLeaveStarted()) {
+            logger.i { "[joinAndRing] Leave started while awaiting Telecom — skipping media init" }
+            return Failure(Error.GenericError("Call left during joinAndRing"))
+        }
+        // An event that arrived before the ring completed (e.g. call.session_started)
+        // computed the ringing state without the ringing call registered. Recompute so
+        // the state cannot stay Idle when no further coordinator event arrives.
+        state.updateRingingState()
+        if (state._playbackType.value !is PlaybackType.Hls) {
+            initializeMediaFromSettings()
+        }
+        return Success(rtcSession)
     }
 
     fun isPermanentError(error: Any): Boolean =

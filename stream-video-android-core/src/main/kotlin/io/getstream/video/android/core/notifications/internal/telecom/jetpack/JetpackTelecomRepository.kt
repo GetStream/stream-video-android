@@ -49,6 +49,28 @@ internal class JetpackTelecomRepository(
     private val _currentCall: MutableStateFlow<TelecomCall> = MutableStateFlow(TelecomCall.None)
     val currentCall = _currentCall.asStateFlow()
 
+    private val registrationStateLock = Any()
+    private var disconnectRequestedBeforeRegistration: Boolean = false
+
+    internal fun isRegistered(): Boolean = _currentCall.value is TelecomCall.Registered
+
+    /**
+     * Cancels an in-flight registration before Telecom enters [CallControlScope], or disconnects
+     * immediately if registration already completed.
+     */
+    internal fun cancelPendingRegistration() {
+        val registeredCall = synchronized(registrationStateLock) {
+            disconnectRequestedBeforeRegistration = true
+            _currentCall.value as? TelecomCall.Registered
+        }
+        registeredCall?.processAction(
+            TelecomCallAction.Disconnect(
+                DisconnectCause(DisconnectCause.LOCAL),
+                InteractionSource.PHONE,
+            ),
+        )
+    }
+
     /**
      * Register a new call with the provided attributes.
      * Use the [currentCall] StateFlow to receive status updates and process call related actions.
@@ -107,6 +129,11 @@ internal class JetpackTelecomRepository(
                 ),
         )
 
+        if (synchronized(registrationStateLock) { disconnectRequestedBeforeRegistration }) {
+            logger.d { "[registerCall] Registration cancelled before addCall" }
+            return
+        }
+
         // Creates a channel to send actions to the call scope.
         val actionSource = Channel<TelecomCallAction>(
             capacity = Channel.BUFFERED,
@@ -121,23 +148,37 @@ internal class JetpackTelecomRepository(
                 onIsCallActive,
                 onIsCallInactive,
             ) {
+                // Update the state to registered unless the call already left while addCall was
+                // in flight.
+                val cancelledDuringAddCall = synchronized(registrationStateLock) {
+                    if (disconnectRequestedBeforeRegistration) {
+                        true
+                    } else {
+                        _currentCall.value = TelecomCall.Registered(
+                            id = getCallId(),
+                            isActive = false,
+                            isOnHold = false,
+                            callAttributes = attributes,
+                            isMuted = false,
+                            errorCode = null,
+                            currentCallEndpoint = null,
+                            availableCallEndpoints = emptyList(),
+                            actionSource = actionSource,
+                        )
+                        false
+                    }
+                }
+                if (cancelledDuringAddCall) {
+                    logger.d {
+                        "[registerCall] Registration cancelled while addCall was in flight; disconnecting"
+                    }
+                    launch { disconnect(DisconnectCause(DisconnectCause.LOCAL)) }
+                    return@addCall
+                }
                 // Consume the actions to interact with the call inside the scope
                 launch {
                     processCallActions(actionSource.consumeAsFlow())
                 }
-
-                // Update the state to registered with default values while waiting for Telecom updates
-                _currentCall.value = TelecomCall.Registered(
-                    id = getCallId(),
-                    isActive = false,
-                    isOnHold = false,
-                    callAttributes = attributes,
-                    isMuted = false,
-                    errorCode = null,
-                    currentCallEndpoint = null,
-                    availableCallEndpoints = emptyList(),
-                    actionSource = actionSource,
-                )
                 logger.d { "[registerCall] _currentCall set to Registered" }
                 onRegistered()
                 launch {

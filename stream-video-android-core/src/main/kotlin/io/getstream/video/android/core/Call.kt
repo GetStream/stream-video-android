@@ -258,6 +258,10 @@ public class Call(
             client.state.addRingingCall(this@Call, RingingState.Outgoing())
         }
 
+        override suspend fun awaitOutgoingTelecomRegistration() {
+            state.awaitOutgoingTelecomRegistration()
+        }
+
         override fun markActive() {
             client.state.setActiveCall(this@Call)
         }
