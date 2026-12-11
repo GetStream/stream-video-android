@@ -17,7 +17,6 @@
 package io.getstream.video.android.compose.permission
 
 import android.content.Context
-import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,7 +35,6 @@ import io.getstream.video.android.core.notifications.internal.telecom.TelecomPer
  *
  * - android.Manifest.permission.CAMERA
  * - android.Manifest.permission.RECORD_AUDIO
- * - android.Manifest.permission.BLUETOOTH_CONNECT on Android 12 and above
  *
  * You can request those permissions by invoking `launchPermissionRequest()` method.
  */
@@ -91,7 +89,6 @@ public fun rememberCallPermissionsState(
  * Remember the Android permissions required for an audio-only call:
  *
  * - android.Manifest.permission.RECORD_AUDIO
- * - android.Manifest.permission.BLUETOOTH_CONNECT on Android 12 and above
  *
  * Unlike [rememberCallPermissionsState], the camera permission is not requested.
  * You can request those permissions by invoking `launchPermissionRequest()` method.
@@ -137,9 +134,6 @@ internal fun getDefaultPermissionList(
     }
     permissionsList.add(android.Manifest.permission.RECORD_AUDIO)
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        permissionsList.add(android.Manifest.permission.BLUETOOTH_CONNECT)
-    }
     return permissionsList
 }
 
@@ -148,7 +142,6 @@ internal fun getDefaultPermissionList(
  *
  * - android.Manifest.permission.CAMERA
  * - android.Manifest.permission.RECORD_AUDIO
- * - android.Manifest.permission.BLUETOOTH_CONNECT on Android 12 and above
  */
 @Composable
 public fun LaunchCallPermissions(
@@ -169,7 +162,6 @@ public fun LaunchCallPermissions(
  * Launch the permission request for an audio-only call:
  *
  * - android.Manifest.permission.RECORD_AUDIO
- * - android.Manifest.permission.BLUETOOTH_CONNECT on Android 12 and above
  *
  * Unlike [LaunchCallPermissions], the camera permission is not requested.
  */

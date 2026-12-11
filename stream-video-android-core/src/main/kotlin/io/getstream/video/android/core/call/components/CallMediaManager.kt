@@ -32,6 +32,7 @@ import io.getstream.video.android.core.call.connection.StreamPeerConnectionFacto
 import io.getstream.video.android.core.call.utils.SoundInputProcessor
 import io.getstream.video.android.core.utils.RampValueUpAndDownHelper
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -73,6 +74,7 @@ internal class CallMediaManager(
 
     // peerConnectionFactory is nullable and recreated when audioBitrateProfile changes (before joining)
     private var _peerConnectionFactory: StreamPeerConnectionFactory? = null
+    private var headsetMonitorJob: Job? = null
 
     /**
      * Audio-processing state this call wants, remembered separately from the factory so it
@@ -231,7 +233,25 @@ internal class CallMediaManager(
                         callSettings.audio.speakerDefaultOn
                 }
 
-            speaker.setEnabled(enabled = enableSpeaker)
+            val currentDevices = microphone.devices.value
+            val headsetAlreadyAvailable = currentDevices.any {
+                it is StreamAudioDevice.BluetoothHeadset || it is StreamAudioDevice.WiredHeadset
+            }
+
+            if (headsetAlreadyAvailable) {
+                // Keep audio on the connected headset instead of forcing the speaker default over
+                // it, while remembering the call's preferred phone fallback if the headset drops.
+                val preferredFallback = if (enableSpeaker) {
+                    currentDevices.filterIsInstance<StreamAudioDevice.Speakerphone>().firstOrNull()
+                } else {
+                    currentDevices.filterIsInstance<StreamAudioDevice.Earpiece>().firstOrNull()
+                }
+                if (preferredFallback != null && microphone.nonHeadsetFallbackDevice == null) {
+                    microphone.nonHeadsetFallbackDevice = preferredFallback
+                }
+            } else {
+                speaker.setEnabled(enabled = enableSpeaker)
+            }
         }
 
         monitorHeadset()
@@ -257,7 +277,11 @@ internal class CallMediaManager(
 
     private fun monitorHeadset() {
         val microphone = mediaManager.microphone
-        microphone.devices.onEach { availableDevices ->
+        headsetMonitorJob?.cancel()
+        var previousDevices: List<StreamAudioDevice>? = null
+        headsetMonitorJob = microphone.devices.onEach { availableDevices ->
+            val previous = previousDevices
+            previousDevices = availableDevices
             logger.d {
                 "[monitorHeadset] new available devices, prev selected: ${microphone.nonHeadsetFallbackDevice}"
             }
@@ -265,13 +289,28 @@ internal class CallMediaManager(
             val bluetoothHeadset =
                 availableDevices.find { it is StreamAudioDevice.BluetoothHeadset }
             val wiredHeadset = availableDevices.find { it is StreamAudioDevice.WiredHeadset }
+            val hadBluetooth = previous?.any { it is StreamAudioDevice.BluetoothHeadset } == true
+            val hadWired = previous?.any { it is StreamAudioDevice.WiredHeadset } == true
 
             if (bluetoothHeadset != null) {
-                logger.d { "[monitorHeadset] BT headset selected" }
-                microphone.select(bluetoothHeadset)
+                if (previous == null || !hadBluetooth) {
+                    if (microphone.isTelecomOwnedRouting()) {
+                        // Let Telecom's audio route state machine switch to Bluetooth once
+                        // AudioService finishes registering the SCO route instead of racing it
+                        // with an immediate endpoint change request on device arrival.
+                        logger.d {
+                            "[monitorHeadset] Telecom owns audio routing; skipping automatic BT headset selection"
+                        }
+                    } else {
+                        logger.d { "[monitorHeadset] BT headset selected" }
+                        microphone.select(bluetoothHeadset)
+                    }
+                }
             } else if (wiredHeadset != null) {
-                logger.d { "[monitorHeadset] wired headset found" }
-                microphone.select(wiredHeadset)
+                if (previous == null || !hadWired) {
+                    logger.d { "[monitorHeadset] wired headset found" }
+                    microphone.select(wiredHeadset)
+                }
             } else {
                 logger.d { "[monitorHeadset] no headset found" }
 
@@ -419,6 +458,8 @@ internal class CallMediaManager(
     }
 
     fun cleanup(releaseAudioRouting: Boolean = true) {
+        headsetMonitorJob?.cancel()
+        headsetMonitorJob = null
         // The wanted state must not outlive the call: a reused Call would otherwise re-apply it
         // to the factory built for the next session.
         resetDesiredAudioProcessing()

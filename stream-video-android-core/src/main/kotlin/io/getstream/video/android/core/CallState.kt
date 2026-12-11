@@ -137,6 +137,8 @@ import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.toUser
 import io.getstream.video.android.model.StreamCallId
 import io.getstream.video.android.model.User
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
@@ -160,6 +162,7 @@ import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.threeten.bp.Clock
 import org.threeten.bp.OffsetDateTime
 import stream.video.sfu.models.Participant
@@ -171,6 +174,7 @@ import java.util.Locale
 import java.util.SortedMap
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.collections.map
@@ -896,6 +900,17 @@ public class CallState(
         TransitionToRingingStateStrategy.PUBLISHER_CONNECTED,
     )
 
+    private val telecomRepositoryListeners =
+        CopyOnWriteArrayList<(JetpackTelecomRepository?) -> Unit>()
+
+    internal fun addTelecomRepositoryListener(listener: (JetpackTelecomRepository?) -> Unit) {
+        telecomRepositoryListeners.addIfAbsent(listener)
+    }
+
+    internal fun removeTelecomRepositoryListener(listener: (JetpackTelecomRepository?) -> Unit) {
+        telecomRepositoryListeners.remove(listener)
+    }
+
     @InternalStreamVideoApi
     internal var jetpackTelecomRepository: JetpackTelecomRepository? = null
         set(value) {
@@ -906,7 +921,50 @@ public class CallState(
                 telecomHoldObserverJob?.cancel()
                 telecomHoldObserverJob = null
             }
+            telecomRepositoryListeners.forEach { listener ->
+                try {
+                    listener(value)
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    logger.e(t) { "[jetpackTelecomRepository] Telecom repository listener failed" }
+                }
+            }
         }
+
+    /**
+     * Tracks an outgoing Telecom registration initiated by [ServiceLauncher.showOutgoingCall].
+     * Completes with `true` once [TelecomCall.Registered] is published, or `false` if
+     * registration fails or is cancelled. `null` when Telecom is not used for this call.
+     */
+    @Volatile
+    internal var outgoingTelecomRegistration: CompletableDeferred<Boolean>? = null
+
+    /**
+     * Waits up to [timeoutMs] for an in-flight outgoing Telecom registration to settle so audio
+     * setup can observe [TelecomCall.Registered] and let Telecom own communication audio mode
+     * before AudioSwitch starts.
+     *
+     * Returns `false` immediately without suspending when no outgoing Telecom registration was
+     * started.
+     */
+    internal suspend fun awaitOutgoingTelecomRegistration(
+        timeoutMs: Long = OUTGOING_TELECOM_REGISTRATION_TIMEOUT_MS,
+    ): Boolean {
+        val registration = outgoingTelecomRegistration ?: return false
+        val registered = withTimeoutOrNull(timeoutMs) {
+            registration.await()
+        }
+        if (registered == null) {
+            logger.w {
+                "[awaitOutgoingTelecomRegistration] Timed out after ${timeoutMs}ms waiting for " +
+                    "outgoing Telecom registration; falling back to default audio setup"
+            }
+            registration.complete(false)
+            return false
+        }
+        return registered
+    }
 
     internal var incomingNotificationData = IncomingNotificationData(emptyMap())
     private val ringingLogger by taggedLogger("RingingState")
@@ -2435,6 +2493,8 @@ public class CallState(
         previousRingingStates.clear()
         _hlsPlaybackState.value = null
         _hlsPlaybackError.value = null
+        outgoingTelecomRegistration?.complete(false)
+        outgoingTelecomRegistration = null
         activeStateGate.cleanup()
         cancelTimeout()
     }
@@ -2456,3 +2516,4 @@ private fun MemberResponse.toMemberState(): MemberState {
 }
 
 private const val REJECT_REASON_TIMEOUT = "timeout"
+private const val OUTGOING_TELECOM_REGISTRATION_TIMEOUT_MS = 1_500L
