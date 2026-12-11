@@ -24,6 +24,7 @@ import io.getstream.video.android.core.api.SignalServerService
 import io.getstream.video.android.core.call.utils.RetryableSignalingServiceDecorator
 import io.getstream.video.android.core.header.HeadersUtil
 import io.getstream.video.android.core.internal.network.NetworkStateProvider
+import io.getstream.video.android.core.internal.network.SfuWireConverterFactory
 import io.getstream.video.android.core.socket.common.token.ConstantTokenProvider
 import io.getstream.video.android.core.socket.common.token.TokenRepository
 import io.getstream.video.android.core.socket.sfu.SfuSocketConnection
@@ -34,7 +35,6 @@ import io.getstream.video.android.model.SfuToken
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
-import retrofit2.converter.wire.WireConverterFactory
 import stream.video.sfu.models.Error
 import java.util.concurrent.TimeUnit
 
@@ -60,7 +60,7 @@ internal class SfuConnectionModule(
     }
 
     private val signalRetrofitClient: Retrofit by lazy {
-        Retrofit.Builder().client(signalHttp).addConverterFactory(WireConverterFactory.create())
+        Retrofit.Builder().client(signalHttp).addConverterFactory(SfuWireConverterFactory())
             .baseUrl("$apiUrl/").build()
     }
     private fun buildSfuOkHttpClient(): OkHttpClient {

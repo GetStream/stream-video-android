@@ -57,13 +57,19 @@ internal interface SfuParser : GenericParser<SfuDataRequest> {
             }
             return Result.Success(StreamWebSocketEvent.SfuMessage(RTCEventMapper.mapEvent(event)))
         } catch (e: Exception) {
-            val error = Error.NetworkError.fromVideoErrorCode(
-                VideoErrorCode.UNABLE_TO_PARSE_SOCKET_EVENT,
-                cause = e,
-            )
-            return Result.Failure(error)
+            return parseFailure(e)
+        } catch (e: StackOverflowError) {
+            // Wire's decoder recurses into nested groups, so a deeply nested frame overflows the stack.
+            return parseFailure(e)
         }
     }
+
+    private fun parseFailure(cause: Throwable): Result<StreamWebSocketEvent> = Result.Failure(
+        Error.NetworkError.fromVideoErrorCode(
+            VideoErrorCode.UNABLE_TO_PARSE_SOCKET_EVENT,
+            cause = cause,
+        ),
+    )
 
     fun toError(errorEvent: ErrorEvent?): Result<StreamWebSocketEvent> {
         if (errorEvent != null) {
