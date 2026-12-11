@@ -13,8 +13,6 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        // TODO(AND-2192): remove mavenLocal() once android-audioswitch snapshot/release is published
-        mavenLocal()
         google()
         mavenCentral()
         maven(url = "https://plugins.gradle.org/m2/")
