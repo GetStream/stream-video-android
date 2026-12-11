@@ -1,0 +1,419 @@
+/*
+ * Copyright (c) 2014-2026 Stream.io Inc. All rights reserved.
+ *
+ * Licensed under the Stream License;
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://github.com/GetStream/stream-video-android/blob/main/LICENSE
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.getstream.video.android.core
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.os.ParcelUuid
+import androidx.core.telecom.CallAttributesCompat
+import androidx.core.telecom.CallEndpointCompat
+import com.twilio.audioswitch.AudioDevice
+import io.getstream.video.android.core.audio.AudioSwitchDecorator
+import io.getstream.video.android.core.audio.StreamAudioDevice
+import io.getstream.video.android.core.notifications.internal.telecom.jetpack.JetpackTelecomRepository
+import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCall
+import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCallAction
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
+import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+internal class MicrophoneManagerTelecomRoutingTest {
+
+    private val audioUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION
+    private val audioUsageProvider = { AudioAttributes.USAGE_VOICE_COMMUNICATION }
+
+    @Test
+    fun `setup skips AudioSwitch and populates devices from Telecom when already registered`() = runTest {
+        mockkConstructor(AudioSwitchDecorator::class)
+        try {
+            val bt =
+                endpoint(
+                    CallEndpointCompat.TYPE_BLUETOOTH,
+                    "Headset Pro",
+                    "11111111-1111-1111-1111-111111111111",
+                )
+            val speaker =
+                endpoint(
+                    CallEndpointCompat.TYPE_SPEAKER,
+                    "Speaker",
+                    "22222222-2222-2222-2222-222222222222",
+                )
+            val earpiece =
+                endpoint(
+                    CallEndpointCompat.TYPE_EARPIECE,
+                    "Earpiece",
+                    "33333333-3333-3333-3333-333333333333",
+                )
+            val registered = registeredCall(
+                currentEndpoint = bt,
+                availableEndpoints = listOf(speaker, earpiece, bt),
+            )
+            val currentCall = MutableStateFlow<TelecomCall>(registered)
+            val fixture = createFixture(scope = this, currentCall = currentCall)
+
+            var callbackInvocations = 0
+            fixture.microphone.setup(onAudioDevicesUpdate = { callbackInvocations++ })
+            runCurrent()
+
+            verify(exactly = 0) { anyConstructed<AudioSwitchDecorator>().start() }
+            assertEquals(1, callbackInvocations)
+            assertEquals(
+                listOf(
+                    StreamAudioDevice.BluetoothHeadset::class.java,
+                    StreamAudioDevice.Earpiece::class.java,
+                    StreamAudioDevice.Speakerphone::class.java,
+                ),
+                fixture.microphone.devices.value.map { it::class.java },
+            )
+            assertEquals("Headset Pro", fixture.microphone.selectedDevice.value?.name)
+            assertTrue(
+                fixture.microphone.selectedDevice.value is StreamAudioDevice.BluetoothHeadset,
+            )
+
+            // Selecting Speaker routes through Telecom only, never AudioSwitch.
+            val speakerDevice = fixture.microphone.devices.value.first { it is StreamAudioDevice.Speakerphone }
+            fixture.microphone.select(speakerDevice)
+            runCurrent()
+
+            verify(exactly = 0) { anyConstructed<AudioSwitchDecorator>().selectDevice(any()) }
+            assertEquals(
+                TelecomCallAction.SwitchAudioEndpoint(speaker.identifier),
+                registered.actionSource.tryReceive().getOrNull(),
+            )
+
+            fixture.microphone.cleanup()
+        } finally {
+            unmockkConstructor(AudioSwitchDecorator::class)
+        }
+    }
+
+    @Test
+    fun `setup waits for first non-empty Telecom endpoints before invoking callback`() = runTest {
+        mockkConstructor(AudioSwitchDecorator::class)
+        try {
+            val bt =
+                endpoint(
+                    CallEndpointCompat.TYPE_BLUETOOTH,
+                    "Headset",
+                    "11111111-1111-1111-1111-111111111111",
+                )
+            val registered =
+                registeredCall(currentEndpoint = null, availableEndpoints = emptyList())
+            val currentCall = MutableStateFlow<TelecomCall>(registered)
+            val fixture = createFixture(scope = this, currentCall = currentCall)
+
+            var callbackInvocations = 0
+            fixture.microphone.setup(onAudioDevicesUpdate = { callbackInvocations++ })
+            runCurrent()
+            assertEquals(0, callbackInvocations)
+
+            currentCall.value = registered.copy(
+                currentCallEndpoint = bt,
+                availableCallEndpoints = listOf(bt),
+            )
+            runCurrent()
+
+            assertEquals(1, callbackInvocations)
+            assertEquals(1, fixture.microphone.devices.value.size)
+            assertEquals("Headset", fixture.microphone.selectedDevice.value?.name)
+
+            fixture.microphone.cleanup()
+        } finally {
+            unmockkConstructor(AudioSwitchDecorator::class)
+        }
+    }
+
+    @Test
+    fun `late Telecom registration stops AudioSwitch without releasing active routing`() = runTest {
+        mockkConstructor(AudioSwitchDecorator::class)
+        try {
+            every { anyConstructed<AudioSwitchDecorator>().start() } returns Unit
+            every { anyConstructed<AudioSwitchDecorator>().stop(any()) } returns Unit
+
+            val currentCall = MutableStateFlow<TelecomCall>(TelecomCall.None)
+            val fixture =
+                createFixture(scope = this, currentCall = currentCall, attachRepoInitially = false)
+
+            fixture.microphone.setup()
+            runCurrent()
+            verify(exactly = 1) { anyConstructed<AudioSwitchDecorator>().start() }
+            assertFalse(fixture.microphone.isTelecomOwnedRouting())
+
+            // Outgoing call registers with Telecom after setup() already ran.
+            val bt =
+                endpoint(
+                    CallEndpointCompat.TYPE_BLUETOOTH,
+                    "Headset",
+                    "11111111-1111-1111-1111-111111111111",
+                )
+            val speaker =
+                endpoint(
+                    CallEndpointCompat.TYPE_SPEAKER,
+                    "Speaker",
+                    "22222222-2222-2222-2222-222222222222",
+                )
+            currentCall.value = registeredCall(currentEndpoint = bt, availableEndpoints = listOf(bt, speaker))
+            fixture.notifyRepoAttached()
+            runCurrent()
+
+            verify(exactly = 1) {
+                anyConstructed<AudioSwitchDecorator>().stop(releaseActiveAudioRouting = false)
+            }
+            assertTrue(fixture.microphone.isTelecomOwnedRouting())
+            assertEquals("Headset", fixture.microphone.selectedDevice.value?.name)
+            assertEquals(2, fixture.microphone.devices.value.size)
+
+            fixture.microphone.cleanup()
+        } finally {
+            unmockkConstructor(AudioSwitchDecorator::class)
+        }
+    }
+
+    @Test
+    fun `external Telecom endpoint change updates selectedDevice and speaker status`() = runTest {
+        mockkConstructor(AudioSwitchDecorator::class)
+        try {
+            val bt =
+                endpoint(
+                    CallEndpointCompat.TYPE_BLUETOOTH,
+                    "Headset",
+                    "11111111-1111-1111-1111-111111111111",
+                )
+            val speaker =
+                endpoint(
+                    CallEndpointCompat.TYPE_SPEAKER,
+                    "Speaker",
+                    "22222222-2222-2222-2222-222222222222",
+                )
+            val registered =
+                registeredCall(currentEndpoint = bt, availableEndpoints = listOf(bt, speaker))
+            val currentCall = MutableStateFlow<TelecomCall>(registered)
+            val fixture = createFixture(scope = this, currentCall = currentCall)
+
+            fixture.microphone.setup()
+            runCurrent()
+            assertEquals(DeviceStatus.NotSelected, fixture.speakerStatus.value)
+
+            // OS switches call audio to Speaker.
+            currentCall.value = registered.copy(currentCallEndpoint = speaker)
+            runCurrent()
+            assertTrue(fixture.microphone.selectedDevice.value is StreamAudioDevice.Speakerphone)
+            assertEquals(DeviceStatus.Enabled, fixture.speakerStatus.value)
+
+            // OS switches back to Bluetooth.
+            currentCall.value = registered.copy(currentCallEndpoint = bt)
+            runCurrent()
+            assertTrue(
+                fixture.microphone.selectedDevice.value is StreamAudioDevice.BluetoothHeadset,
+            )
+            assertEquals(DeviceStatus.Disabled, fixture.speakerStatus.value)
+
+            fixture.microphone.cleanup()
+        } finally {
+            unmockkConstructor(AudioSwitchDecorator::class)
+        }
+    }
+
+    @Test
+    fun `selecting one of multiple bluetooth endpoints targets the matching endpoint id`() = runTest {
+        val watch =
+            endpoint(
+                CallEndpointCompat.TYPE_BLUETOOTH,
+                "Watch",
+                "11111111-1111-1111-1111-111111111111",
+            )
+        val earbuds =
+            endpoint(
+                CallEndpointCompat.TYPE_BLUETOOTH,
+                "Earbuds",
+                "22222222-2222-2222-2222-222222222222",
+            )
+        val registered =
+            registeredCall(currentEndpoint = watch, availableEndpoints = listOf(watch, earbuds))
+        val currentCall = MutableStateFlow<TelecomCall>(registered)
+        val fixture = createFixture(scope = this, currentCall = currentCall)
+
+        fixture.microphone.select(
+            StreamAudioDevice.BluetoothHeadset(
+                name = "Earbuds",
+                audio = AudioDevice.BluetoothHeadset("Earbuds"),
+            ),
+        )
+        runCurrent()
+
+        assertEquals(
+            TelecomCallAction.SwitchAudioEndpoint(earbuds.identifier),
+            registered.actionSource.tryReceive().getOrNull(),
+        )
+    }
+
+    @Test
+    fun `cleanup cancels telecom observer and drops pending callback when unregistered early`() = runTest {
+        mockkConstructor(AudioSwitchDecorator::class)
+        try {
+            val registered =
+                registeredCall(currentEndpoint = null, availableEndpoints = emptyList())
+            val currentCall = MutableStateFlow<TelecomCall>(registered)
+            val fixture = createFixture(scope = this, currentCall = currentCall)
+
+            var callbackInvocations = 0
+            fixture.microphone.setup(onAudioDevicesUpdate = { callbackInvocations++ })
+            runCurrent()
+            assertEquals(0, callbackInvocations)
+
+            // Early unregister before endpoints arrive must clear pending callback cleanly.
+            assertTrue(fixture.microphone.isTelecomOwnedRouting())
+            currentCall.value = TelecomCall.Unregistered(
+                id = registered.id,
+                callAttributes = registered.callAttributes,
+                disconnectCause = android.telecom.DisconnectCause(android.telecom.DisconnectCause.LOCAL),
+            )
+            runCurrent()
+            assertEquals(0, callbackInvocations)
+            assertFalse(fixture.microphone.isTelecomOwnedRouting())
+
+            fixture.microphone.cleanup()
+            assertFalse(fixture.hasActiveRepoListeners())
+
+            // Late updates after cleanup must not mutate microphone state.
+            val bt =
+                endpoint(
+                    CallEndpointCompat.TYPE_BLUETOOTH,
+                    "Late Headset",
+                    "11111111-1111-1111-1111-111111111111",
+                )
+            currentCall.value = registered.copy(currentCallEndpoint = bt, availableCallEndpoints = listOf(bt))
+            runCurrent()
+
+            assertNull(fixture.microphone.selectedDevice.value)
+            assertEquals(0, callbackInvocations)
+        } finally {
+            unmockkConstructor(AudioSwitchDecorator::class)
+        }
+    }
+
+    private data class Fixture(
+        val microphone: MicrophoneManager,
+        val speakerStatus: MutableStateFlow<DeviceStatus>,
+        val notifyRepoAttached: () -> Unit,
+        val hasActiveRepoListeners: () -> Boolean,
+    )
+
+    private fun createFixture(
+        scope: CoroutineScope,
+        currentCall: MutableStateFlow<TelecomCall>,
+        attachRepoInitially: Boolean = true,
+    ): Fixture {
+        val context = mockk<Context>(relaxed = true)
+        val audioManager = mockk<AudioManager>(relaxed = true)
+        every { context.getSystemService(any<String>()) } returns audioManager
+        every { context.getSystemService(AudioManager::class.java) } returns audioManager
+        every { context.getSystemServiceName(AudioManager::class.java) } returns Context.AUDIO_SERVICE
+
+        val repo = mockk<JetpackTelecomRepository>(relaxed = true)
+        every { repo.currentCall } returns currentCall
+
+        val listeners = mutableListOf<(JetpackTelecomRepository?) -> Unit>()
+        var currentRepo: JetpackTelecomRepository? = if (attachRepoInitially) repo else null
+
+        val callState = mockk<CallState>(relaxed = true)
+        every { callState.jetpackTelecomRepository } answers { currentRepo }
+        every { callState.addTelecomRepositoryListener(any()) } answers {
+            listeners.add(firstArg())
+            Unit
+        }
+        every { callState.removeTelecomRepositoryListener(any()) } answers {
+            listeners.remove(firstArg())
+            Unit
+        }
+
+        val call = mockk<Call>(relaxed = true)
+        every { call.state } returns callState
+
+        val speakerStatus = MutableStateFlow<DeviceStatus>(DeviceStatus.NotSelected)
+        val speaker = mockk<SpeakerManager>(relaxed = true)
+        every { speaker._status } returns speakerStatus
+        every { speaker.isEnabled } answers {
+            MutableStateFlow(speakerStatus.value is DeviceStatus.Enabled)
+        }
+
+        val mediaManager = mockk<MediaManagerImpl>(relaxed = true)
+        every { mediaManager.context } returns context
+        every { mediaManager.call } returns call
+        every { mediaManager.scope } returns scope
+        every { mediaManager.speaker } returns speaker
+
+        val microphone = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        return Fixture(
+            microphone = microphone,
+            speakerStatus = speakerStatus,
+            notifyRepoAttached = {
+                currentRepo = repo
+                listeners.toList().forEach { it(repo) }
+            },
+            hasActiveRepoListeners = { listeners.isNotEmpty() },
+        )
+    }
+
+    private fun registeredCall(
+        currentEndpoint: CallEndpointCompat?,
+        availableEndpoints: List<CallEndpointCompat>,
+    ): TelecomCall.Registered = TelecomCall.Registered(
+        id = ParcelUuid.fromString("99999999-9999-9999-9999-999999999999"),
+        isActive = true,
+        isOnHold = false,
+        callAttributes = CallAttributesCompat(
+            displayName = "Test",
+            address = Uri.parse("stream:test"),
+            direction = CallAttributesCompat.DIRECTION_INCOMING,
+            callType = CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
+            callCapabilities = CallAttributesCompat.SUPPORTS_SET_INACTIVE,
+        ),
+        isMuted = false,
+        errorCode = null,
+        currentCallEndpoint = currentEndpoint,
+        availableCallEndpoints = availableEndpoints,
+        actionSource = Channel(Channel.UNLIMITED),
+    )
+
+    private fun endpoint(type: Int, name: String, uuid: String): CallEndpointCompat =
+        mockk<CallEndpointCompat>(relaxed = true).also {
+            every { it.type } returns type
+            every { it.name } returns name
+            every { it.identifier } returns ParcelUuid.fromString(uuid)
+        }
+}

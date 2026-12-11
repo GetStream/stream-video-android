@@ -171,6 +171,7 @@ import java.util.Locale
 import java.util.SortedMap
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.collections.map
@@ -896,6 +897,17 @@ public class CallState(
         TransitionToRingingStateStrategy.PUBLISHER_CONNECTED,
     )
 
+    private val telecomRepositoryListeners =
+        CopyOnWriteArrayList<(JetpackTelecomRepository?) -> Unit>()
+
+    internal fun addTelecomRepositoryListener(listener: (JetpackTelecomRepository?) -> Unit) {
+        telecomRepositoryListeners.addIfAbsent(listener)
+    }
+
+    internal fun removeTelecomRepositoryListener(listener: (JetpackTelecomRepository?) -> Unit) {
+        telecomRepositoryListeners.remove(listener)
+    }
+
     @InternalStreamVideoApi
     internal var jetpackTelecomRepository: JetpackTelecomRepository? = null
         set(value) {
@@ -906,6 +918,7 @@ public class CallState(
                 telecomHoldObserverJob?.cancel()
                 telecomHoldObserverJob = null
             }
+            telecomRepositoryListeners.forEach { it(value) }
         }
 
     internal var incomingNotificationData = IncomingNotificationData(emptyMap())

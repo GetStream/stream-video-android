@@ -78,6 +78,31 @@ class AudioSwitchCoroutineDecoratorTest {
     }
 
     @Test
+    fun `stop with releaseActiveAudioRouting false should delegate without releasing routing`() =
+        runTest {
+            every { audioExecutionContext.createChildScope() } returns this
+
+            handler.stop(releaseActiveAudioRouting = false)
+
+            advanceUntilIdle()
+
+            verify(exactly = 1) { controller.stop(releaseActiveAudioRouting = false) }
+            verify(exactly = 0) { controller.stop() }
+        }
+
+    @Test
+    fun `stop with releaseActiveAudioRouting true should delegate to full stop`() = runTest {
+        every { audioExecutionContext.createChildScope() } returns this
+
+        handler.stop(releaseActiveAudioRouting = true)
+
+        advanceUntilIdle()
+
+        verify(exactly = 1) { controller.stop() }
+        verify(exactly = 0) { controller.stop(releaseActiveAudioRouting = false) }
+    }
+
+    @Test
     fun `selectDevice should delegate to controller`() = runTest {
         every { audioExecutionContext.createChildScope() } returns this
 

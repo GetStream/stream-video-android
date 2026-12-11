@@ -263,8 +263,10 @@ internal class JetpackTelecomRepository(
         action: TelecomCallAction.SwitchAudioEndpoint,
     ) {
         logger.d { "[doSwitchEndpoint], action: $action" }
-        // TODO once availableCallEndpoints is a state flow we can just get the value
-        val endpoints = (_currentCall.value as TelecomCall.Registered).availableCallEndpoints
+        // The call can already be Unregistered (remote hang-up, failed answer) when a late route
+        // change arrives; dropping it is correct, throwing would cancel the action collector.
+        val endpoints = (_currentCall.value as? TelecomCall.Registered)?.availableCallEndpoints
+            ?: return
 
         // Switch to the given endpoint or fallback to the best possible one.
         val newEndpoint = endpoints.firstOrNull { it.identifier == action.endpointId }

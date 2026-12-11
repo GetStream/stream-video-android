@@ -216,21 +216,40 @@ class AudioSwitchControllerTest {
     }
 
     @Test
-    fun `stop without releasing active routing still stops AudioSwitch when not activated`() {
+    fun `stop with releaseActiveAudioRouting true calls stop on AudioSwitch`() {
+        controller.start()
+        controller.selectDevice(mockk<AudioDevice>())
+
+        controller.stop(releaseActiveAudioRouting = true)
+
+        verify(exactly = 1) { audioSwitch.stop() }
+        verify(exactly = 0) { audioSwitch.stop(releaseAudioRouting = false) }
+    }
+
+    @Test
+    fun `stop without releasing active routing stops AudioSwitch with releaseAudioRouting false when not activated`() {
         controller.start()
 
         controller.stop(releaseActiveAudioRouting = false)
 
-        verify(exactly = 1) { audioSwitch.stop() }
+        verify(exactly = 1) { audioSwitch.stop(releaseAudioRouting = false) }
+        verify(exactly = 0) { audioSwitch.stop() }
     }
 
     @Test
-    fun `stop without releasing active routing skips AudioSwitch stop when already activated`() {
+    fun `stop without releasing active routing stops AudioSwitch with releaseAudioRouting false when already activated`() {
         controller.start()
         controller.selectDevice(mockk<AudioDevice>())
 
         controller.stop(releaseActiveAudioRouting = false)
 
+        verify(exactly = 1) { audioSwitch.stop(releaseAudioRouting = false) }
         verify(exactly = 0) { audioSwitch.stop() }
+
+        // Subsequent start creates a fresh AudioSwitch and re-activates cleanly.
+        controller.start()
+        controller.selectDevice(mockk<AudioDevice>())
+        verify(exactly = 2) { controller.getAudioSwitch() }
+        verify(exactly = 2) { audioSwitch.activate() }
     }
 }

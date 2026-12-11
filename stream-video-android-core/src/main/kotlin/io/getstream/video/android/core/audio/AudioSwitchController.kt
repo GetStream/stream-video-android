@@ -65,25 +65,27 @@ internal class AudioSwitchController(
     /**
      * Stops device tracking and cleans up this controller.
      *
-     * When [releaseActiveAudioRouting] is `false` (a non-owning call tearing down while another
-     * call owns process-wide audio routing), [AudioSwitch.stop] is still invoked if this instance
-     * was only started and never activated (so its receivers/listeners are unregistered without
-     * touching audio mode or focus), and skipped if it was activated so `AudioSwitch.deactivate()`
-     * cannot reset the active call's audio mode or focus.
+     * When [releaseActiveAudioRouting] is `true`, invokes [AudioSwitch.stop] so active routing is
+     * deactivated and the prior audio state is restored. When `false` (for example, when handing
+     * routing off to Telecom or tearing down a non-owning call while another call owns audio),
+     * invokes [AudioSwitch.stop] with `releaseAudioRouting = false` so all receivers and callbacks
+     * are unregistered without deactivating or releasing the active audio route.
      */
     fun stop(releaseActiveAudioRouting: Boolean) {
-        if (releaseActiveAudioRouting || !isActivated) {
-            audioSwitch?.stop()
-        } else {
-            logger.w {
-                "[stop] Skipping AudioSwitch.stop() for activated non-owning call to preserve active call audio routing"
+        val switch = audioSwitch
+        try {
+            if (releaseActiveAudioRouting) {
+                switch?.stop()
+            } else {
+                switch?.stop(releaseAudioRouting = false)
             }
+        } finally {
+            audioSwitch = null
+            isActivated = false
+            // AudioSwitch restores the mode it saved before activating, so a request from this
+            // session must not be re-applied over the mode the next one starts from.
+            requestedAudioMode = null
         }
-        audioSwitch = null
-        isActivated = false
-        // AudioSwitch restores the mode it saved before activating, so a request from this session
-        // must not be re-applied over the mode the next one starts from.
-        requestedAudioMode = null
     }
 
     fun selectDevice(device: AudioDevice?) {
