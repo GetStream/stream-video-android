@@ -39,38 +39,25 @@ import io.getstream.video.android.core.header.VersionPrefixHeader
 
 /**
  * Local providers for various properties we connect to our components, for styling.
+ *
+ * Every local has a safe default, so Stream components render with the default theme even when
+ * they are used outside a [VideoTheme]. Wrap your UI in [VideoTheme] to customize them.
  */
-private val LocalColors = compositionLocalOf<StreamDesign.Colors> {
-    error("No colors provided! Make sure to wrap all usages of Stream components in a VideoTheme.")
-}
+private val LocalColors = compositionLocalOf { StreamDesign.Colors.default() }
 
-private val LocalTypography = compositionLocalOf<StreamDesign.Typography> {
-    error(
-        "No typography provided! Make sure to wrap all usages of Stream components in a VideoTheme.",
-    )
-}
+private val LocalTypography = compositionLocalOf { StreamDesign.Typography.default() }
 
 /**
  * The local composition containing the current [VideoComponentFactory].
  */
 public val LocalComponentFactory: ProvidableCompositionLocal<VideoComponentFactory> =
-    compositionLocalOf {
-        error(
-            "No component factory provided! Make sure to wrap all usages of Stream components " +
-                "in a VideoTheme.",
-        )
-    }
+    compositionLocalOf { DefaultVideoComponentFactory }
 
 /**
  * The local composition containing the current [VideoUiConfig].
  */
 public val LocalVideoUiConfig: ProvidableCompositionLocal<VideoUiConfig> =
-    compositionLocalOf {
-        error(
-            "No VideoUiConfig provided! Make sure to wrap all usages of Stream components " +
-                "in a VideoTheme.",
-        )
-    }
+    compositionLocalOf { VideoUiConfig() }
 
 /**
  * Our theme that provides all the important properties for styling to the user.

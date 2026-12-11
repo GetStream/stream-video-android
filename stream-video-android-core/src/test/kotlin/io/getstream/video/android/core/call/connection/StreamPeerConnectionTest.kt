@@ -18,7 +18,9 @@ package io.getstream.video.android.core.call.connection
 
 import io.getstream.result.Result
 import io.getstream.video.android.core.model.StreamPeerType
+import io.getstream.webrtc.AudioTrack
 import io.getstream.webrtc.MediaConstraints
+import io.getstream.webrtc.MediaStream
 import io.getstream.webrtc.PeerConnection
 import io.getstream.webrtc.RtpParameters.Encoding
 import io.getstream.webrtc.RtpTransceiver.RtpTransceiverDirection
@@ -33,6 +35,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.spyk
+import io.mockk.verify
 import junit.framework.TestCase.assertEquals
 import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertTrue
@@ -278,7 +281,57 @@ class StreamPeerConnectionTest {
         assertEquals("Screenshare maxFramerate default", null, q.maxFramerate)
     }
 
+    @Test
+    fun `onAddTrack enables remote audio tracks by default`() {
+        val remoteAudioTrack = mockk<AudioTrack>(relaxed = true)
+        val stream = mediaStreamWithAudio("p1:1", remoteAudioTrack)
+
+        streamPeerConnection.onAddTrack(null, arrayOf(stream))
+
+        verify(exactly = 1) { remoteAudioTrack.setEnabled(true) }
+    }
+
+    @Test
+    fun `onAddTrack respects applyIncomingAudioTrack override without enabling muted tracks`() {
+        val mutedConnection = object : StreamPeerConnection(
+            type = StreamPeerType.SUBSCRIBER,
+            mediaConstraints = MediaConstraints(),
+            onStreamAdded = null,
+            onNegotiationNeeded = null,
+            onIceCandidate = null,
+            maxBitRate = 0,
+            onRejoinNeeded = {},
+            onFastReconnectNeeded = {},
+            tag = "test",
+            tracer = mockk(relaxed = true),
+        ) {
+            override fun applyIncomingAudioTrack(
+                mediaStream: MediaStream,
+                remoteAudioTrack: AudioTrack,
+            ) {
+                remoteAudioTrack.setEnabled(false)
+            }
+        }
+        val remoteAudioTrack = mockk<AudioTrack>(relaxed = true)
+        val stream = mediaStreamWithAudio("p1:1", remoteAudioTrack)
+
+        mutedConnection.onAddTrack(null, arrayOf(stream))
+
+        verify(exactly = 1) { remoteAudioTrack.setEnabled(false) }
+        verify(exactly = 0) { remoteAudioTrack.setEnabled(true) }
+    }
+
     // Utils
+
+    @Suppress("UNCHECKED_CAST")
+    private fun mediaStreamWithAudio(id: String, track: AudioTrack): MediaStream =
+        object : MediaStream(1L) {
+            override fun getId(): String = id
+        }.also { stream ->
+            val audioTracksField = MediaStream::class.java.getDeclaredField("audioTracks")
+            audioTracksField.isAccessible = true
+            (audioTracksField.get(stream) as MutableList<AudioTrack>).add(track)
+        }
 
     fun RtpTransceiverInit.actualDirection(): RtpTransceiverDirection? {
         val directionField = RtpTransceiverInit::class.java.getDeclaredField("direction")

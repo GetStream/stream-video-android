@@ -51,6 +51,8 @@ internal class CallRenderer(
     private val callAnalytics: CallAnalytics,
     private val eglBase: () -> EglBase,
     private val callSessionId: () -> String,
+    private val hasLeaveStarted: () -> Boolean,
+    private val withLeaveLock: (() -> Unit) -> Unit,
 ) {
     private val logger by taggedLogger("Call:Renderer:$type:$id")
 
@@ -207,16 +209,45 @@ internal class CallRenderer(
         )
     }
 
-    fun setIncomingAudioEnabled(enabled: Boolean, sessionIds: List<String>? = null) {
-        val participantTrackMap = sessionManager.session.value?.subscriber?.value?.tracks ?: return
+    /**
+     * @return `false` when the call has been left and the pause was ignored. The check and the
+     * write share [withLeaveLock] with the reset in `CallLifecycleManager.clearPlayback`, so a
+     * pause cannot land after that reset.
+     */
+    fun setHlsPlaybackPaused(paused: Boolean): Boolean {
+        var applied = false
+        withLeaveLock {
+            if (hasLeaveStarted()) return@withLeaveLock
+            sessionManager.hlsPaused.value = paused
+            sessionManager.hlsPlayer.value?.setPaused(paused)
+            applied = true
+        }
+        return applied
+    }
 
-        val targetTracks = when {
-            sessionIds != null -> sessionIds.mapNotNull { participantTrackMap[it] }
-            else -> participantTrackMap.values.toList()
+    fun setIncomingAudioEnabled(enabled: Boolean, sessionIds: List<String>? = null) {
+        sessionManager.updateIncomingAudioPreference(enabled, sessionIds)
+
+        // HLS has no per-participant audio, so only a call-wide change reaches the broadcast.
+        if (sessionIds == null) {
+            sessionManager.hlsPlayer.value?.setAudioEnabled(sessionManager.hlsAudioEnabled)
         }
 
-        targetTracks
-            .mapNotNull { it[TrackType.TRACK_TYPE_AUDIO] as? AudioTrack }
-            .forEach { it.enableAudio(enabled) }
+        val subscriber = sessionManager.session.value?.subscriber?.value ?: return
+        val participantTrackMap = subscriber.tracks
+
+        val targetSessionIds = sessionIds?.distinct() ?: participantTrackMap.keys.toList()
+        targetSessionIds.forEach { sessionId ->
+            val sessionTracks = participantTrackMap[sessionId] ?: return@forEach
+            val audioTracks = listOfNotNull(
+                sessionTracks[TrackType.TRACK_TYPE_AUDIO] as? AudioTrack,
+                sessionTracks[TrackType.TRACK_TYPE_SCREEN_SHARE_AUDIO] as? AudioTrack,
+            )
+            if (audioTracks.isEmpty()) return@forEach
+            sessionManager.incomingAudioPreference.applyFor(sessionId) { isEnabled ->
+                audioTracks.forEach { it.enableAudio(isEnabled) }
+            }
+        }
+        subscriber.applyPendingIncomingAudioPreference()
     }
 }

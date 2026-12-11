@@ -144,11 +144,11 @@ class ReconnectEscalationTest {
     }
 
     /**
-     * With a generic exception the loop retries FAST until MAX_RECONNECT_ATTEMPTS (10)
-     * is exhausted. Time-based escalation (reconnectDeadlineMillis) uses
-     * System.currentTimeMillis() which does not advance in virtual time, so the
-     * strategy remains FAST for the entire loop.
-     * After 10 failed attempts → ReconnectingFailed → leave() → Disconnected.
+     * A generic failure carries no SFU strategy. FAST is retried until
+     * MAX_FAST_RECONNECT_ATTEMPTS (3), then the loop escalates to REJOIN.
+     * Time-based escalation uses System.currentTimeMillis(), which does not
+     * advance in virtual time, so the attempt count is what escalates.
+     * REJOIN has no location here, so the loop gives up and leaves.
      */
     @Test
     fun `Failed result retries FAST before escalating to REJOIN`() = runTest(testDispatcher) {
@@ -162,7 +162,7 @@ class ReconnectEscalationTest {
         )
         advanceUntilIdle()
 
-        coVerify(exactly = 10) { mockSession.fastReconnect(any()) }
+        coVerify(exactly = 3) { mockSession.fastReconnect(any()) }
         assertThat(
             call.state.connection.value,
         ).isInstanceOf(RealtimeConnection.Disconnected::class.java)

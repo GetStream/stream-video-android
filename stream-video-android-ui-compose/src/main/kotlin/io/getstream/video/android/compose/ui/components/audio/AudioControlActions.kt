@@ -16,7 +16,6 @@
 
 package io.getstream.video.android.compose.ui.components.audio
 
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +29,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.getstream.video.android.compose.R
+import io.getstream.video.android.compose.pip.findComponentActivity
 import io.getstream.video.android.compose.ui.components.base.StreamButtonStyleDefaults
 import io.getstream.video.android.compose.ui.components.base.StreamTextButton
 import io.getstream.video.android.compose.ui.components.call.controls.actions.ToggleMicrophoneAction
@@ -56,7 +56,7 @@ public fun AudioControlActions(
     } else {
         call.microphone.isEnabled.collectAsStateWithLifecycle()
     }
-    val activity = LocalContext.current as? ComponentActivity
+    val activity = LocalContext.current.findComponentActivity()
     StreamTextButton(
         text = stringResource(
             id = io.getstream.video.android.ui.common.R.string.stream_video_audio_leave,

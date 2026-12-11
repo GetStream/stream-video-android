@@ -11,7 +11,7 @@ allureKotlin = "2.4.0"
 androidGradlePlugin = "8.10.1"
 cameraCamera2 = "1.3.4"
 spotless = "6.21.0"
-streamConventions = "1.0.1"
+streamConventions = "1.1.3"
 kotlin = "2.3.21"
 # Since 2.3.0, KSP versions are independent of Kotlin (see https://github.com/google/ksp/releases)
 ksp = "2.3.11"
@@ -51,7 +51,7 @@ tink = "1.9.0"
 turbine = "0.13.0"
 itu = "1.7.3"
 
-streamWebRTC = "145.19.0"
+streamWebRTC = "156.0.7"
 streamNoiseCancellation = "3.0.1"
 streamResult = "1.3.0"
 streamChat = "6.10.0"
@@ -71,6 +71,8 @@ androidxUiAutomator = "2.4.0-alpha01"
 androidxContraintLayout = "2.1.4"
 androidxEspresso = "3.5.1"
 androidxMedia = "1.7.0"
+# Same version stream-chat-android 7.13 depends on, so an app using both resolves one Media3.
+media3 = "1.6.1"
 paparazzi = "1.3.5"
 robolectric = "4.11.1"
 junit = "4.13.2"
@@ -124,6 +126,8 @@ androidx-hilt-navigation = { group = "androidx.hilt", name = "hilt-navigation-co
 androidx-compose-runtime = { group = "androidx.compose.runtime", name = "runtime" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
+androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
+androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
 androidx-compose-tracing = { group = "androidx.compose.runtime", name = "runtime-tracing", version.ref = "androidxComposeTracing" }
 compose-stable-marker = { group = "com.github.skydoves", name = "compose-stable-marker", version.ref = "composeStableMarker" }
@@ -152,12 +156,13 @@ okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhtt
 okhttp-logging = { group = "com.squareup.okhttp3", name = "logging-interceptor", version.ref = "okhttp" }
 moshi = { group = "com.squareup.moshi", name = "moshi", version.ref = "moshi" }
 moshi-kotlin = { group = "com.squareup.moshi", name = "moshi-kotlin", version.ref = "moshi" }
+moshi-kotlin-codegen = { group = "com.squareup.moshi", name = "moshi-kotlin-codegen", version.ref = "moshi" }
 moshi-adapters = { group = "com.squareup.moshi", name = "moshi-adapters", version.ref = "moshi" }
 tink = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
 turbine = { group = "app.cash.turbine", name = "turbine", version.ref = "turbine" }
 ituDate = { group = "com.ethlo.time", name = "itu", version.ref = "itu" }
 
- stream-webrtc = { group = "io.getstream", name = "stream-video-webrtc-android-repackaged", version.ref = "streamWebRTC" }
+stream-webrtc = { group = "io.getstream", name = "stream-video-webrtc-android-repackaged", version.ref = "streamWebRTC" }
 stream-result = { group = "io.getstream", name = "stream-result", version.ref = "streamResult" }
 stream-result-call = { group = "io.getstream", name = "stream-result-call", version.ref = "streamResult" }
 stream-renderscript = { group = "io.getstream", name = "stream-video-renderscript-android", version.ref = "streamRenderscript" }
@@ -174,6 +179,9 @@ stream-chat-compose = { group = "io.getstream", name = "stream-chat-android-comp
 stream-chat-offline = { group = "io.getstream", name = "stream-chat-android-offline", version.ref = "streamChat" }
 stream-chat-state = { group = "io.getstream", name = "stream-chat-android-state", version.ref = "streamChat" }
 stream-chat-ui-utils = { group = "io.getstream", name = "stream-chat-android-ui-utils", version.ref = "streamChat" }
+
+media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
+media3-exoplayer-hls = { group = "androidx.media3", name = "media3-exoplayer-hls", version.ref = "media3" }
 
 kotlin-test-junit = { group = "org.jetbrains.kotlin", name = "kotlin-test-junit",  version.ref = "kotlinTestJunit" }
 
@@ -200,6 +208,9 @@ androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-co
 androidx-media-media = { group = "androidx.media", name = "media", version.ref = "androidxMedia" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+# Espresso (pulled in by the Compose test rule) needs Hamcrest 2.x; JUnit 4 brings in 1.3.
+hamcrest = { group = "org.hamcrest", name = "hamcrest", version = "2.2" }
+hamcrest-core = { group = "org.hamcrest", name = "hamcrest-core", version = "2.2" }
 truth = { group = "com.google.truth", name = "truth", version.ref = "truth" }
 mockk = { group = "io.mockk", name = "mockk", version.ref = "mockk" }
 

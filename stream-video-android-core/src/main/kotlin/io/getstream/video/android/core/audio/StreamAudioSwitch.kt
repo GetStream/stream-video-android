@@ -175,6 +175,41 @@ internal class StreamAudioSwitch(
     }
 
     /**
+     * Stops monitoring audio devices without touching the process-wide audio route.
+     *
+     * Unlike [stop], the audio mode is not restored and the device manager's route (communication
+     * device, Bluetooth SCO, speakerphone) is not cleared, so another call that owns audio routing
+     * keeps its mode and output. The device callback, the device manager's listeners and this
+     * switch's own audio focus request are released.
+     */
+    public fun stopKeepingAudioRouting() {
+        synchronized(this) {
+            if (!isStarted) {
+                logger.w { "[stopKeepingAudioRouting] AudioSwitch not started" }
+                return
+            }
+
+            logger.d { "[stopKeepingAudioRouting] Stopping AudioSwitch, audio route left as is" }
+
+            // Only this switch's request: the call that owns routing keeps its own.
+            abandonAudioFocus()
+
+            unregisterDeviceCallback()
+
+            deviceManager?.release()
+            deviceManager = null
+
+            // The owning call's mode stays; a later stop() must not restore this snapshot.
+            previousAudioMode = null
+            audioDeviceChangeListener = null
+            isStarted = false
+            _availableDevices.value = emptyList()
+            _selectedDeviceState.value = null
+            previousDeviceBeforeBluetooth = null
+        }
+    }
+
+    /**
      * Selects an audio device for routing.
      * @param device The device to select, or null for automatic selection
      */

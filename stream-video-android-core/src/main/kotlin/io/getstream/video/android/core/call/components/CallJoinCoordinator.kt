@@ -17,6 +17,8 @@
 package io.getstream.video.android.core.call.components
 
 import io.getstream.android.video.api.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.PlaybackResponse
 import io.getstream.android.video.api.generated.models.RingCallRequest
 import io.getstream.log.taggedLogger
 import io.getstream.result.Error
@@ -29,6 +31,7 @@ import io.getstream.video.android.core.CallJoinInterceptor
 import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.CreateCallOptions
+import io.getstream.video.android.core.MISSING_LOCATION
 import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.analytics.call.CallAnalytics
@@ -38,16 +41,30 @@ import io.getstream.video.android.core.analytics.reporting.model.AnalyticsCallAb
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.SfuConnectFailureCause
 import io.getstream.video.android.core.call.SfuConnectionResult
+import io.getstream.video.android.core.call.hls.HlsPlaybackObserver
+import io.getstream.video.android.core.call.hls.HlsPlayer
+import io.getstream.video.android.core.call.hls.HlsStatsReporter
+import io.getstream.video.android.core.model.PlaybackType
 import io.getstream.video.android.core.model.toIceServer
 import io.getstream.video.android.core.ringing.RingJoinSource
 import io.getstream.video.android.core.utils.StreamRefCountedSingleFlightProcessor
+import io.getstream.video.android.core.utils.safeCall
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import stream.video.sfu.models.WebsocketReconnectStrategy
 
 /**
@@ -70,14 +87,30 @@ internal class CallJoinCoordinator(
     private val sessionMonitor: SessionMonitor,
     private val callRegistry: ClientCallRegistry,
     private val hasRequiredPermissions: () -> Boolean,
+    // Builds the EmptyRtcSession returned when the backend serves HLS playback.
+    private val createPlaybackSession: () -> RtcSession,
     // Reads and clears the source of a ring-driven join; see Call.consumeJoinSource.
     private val consumeJoinSource: () -> RingJoinSource? = { null },
+    // Returns the builder of the call's HLS player from a playlist URL, read at join time. Null
+    // when the app registered no HlsPlayerFactory. A join asks for HLS only when the caller
+    // passes enableHlsPlayback and this returns a player.
+    private val hlsPlayerFactory: () -> ((playlistUrl: String) -> HlsPlayer)? = { null },
+    // Builds the reporter of the HLS player's stats, or null when HLS stats are turned off, see
+    // HlsStatsConfig.from.
+    private val createHlsStatsReporter: (HlsPlayer, JoinCallResponse) -> HlsStatsReporter? =
+        { _, _ -> null },
+    // Monotonic milliseconds, for the join time budget.
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private companion object {
         const val JOIN_FLIGHT_KEY = "join"
     }
 
     private val logger by taggedLogger("Call:JoinCoordinator:$type:$id")
+
+    /** The join that granted HLS playback, kept to start a new stats session after a restart. */
+    @Volatile
+    private var playbackJoinResponse: JoinCallResponse? = null
 
     /**
      * Coalesces concurrent [join] calls into one attempt on the call [scope].
@@ -110,8 +143,9 @@ internal class CallJoinCoordinator(
      * / call-scope cleanup does. Incoming accept can finish/recreate the Activity after the
      * SFU session is already in; aborting then would leave ringing Idle (Connecting…) forever.
      *
-     * Concurrent callers share one attempt. Join flags (`create`, `ring`, …) come from the
-     * waiter that created the flight. [CallJoinInterceptor] is first-non-cancelled-wins:
+     * Concurrent callers share one attempt. Join flags (`create`, `ring`, `enableHlsPlayback`,
+     * …) come from the waiter that created the flight. [CallJoinInterceptor] is
+     * first-non-cancelled-wins:
      * the first waiter whose coroutine is still not cancelled supplies it. A coalesced
      * caller's interceptor is used only if every earlier waiter has been cancelled (e.g.
      * Activity recreation). `join(null)` does not erase an earlier interceptor.
@@ -134,6 +168,7 @@ internal class CallJoinCoordinator(
         ring: Boolean = false,
         notify: Boolean = false,
         hintHighScaleLivestreamPublisher: Boolean? = null,
+        enableHlsPlayback: Boolean = false,
         callJoinInterceptor: CallJoinInterceptor? = null,
     ): Result<RtcSession> {
         callAnalytics.joinAnalytics.onJoinFunctionStart()
@@ -172,6 +207,7 @@ internal class CallJoinCoordinator(
                     ring,
                     notify,
                     hintHighScaleLivestreamPublisher,
+                    enableHlsPlayback,
                 )
             } finally {
                 // Freeze the live selection onto CallState before the flight is removed.
@@ -219,14 +255,19 @@ internal class CallJoinCoordinator(
         ring: Boolean,
         notify: Boolean,
         hintHighScaleLivestreamPublisher: Boolean?,
+        enableHlsPlayback: Boolean,
     ): Result<RtcSession> {
         // Subsequent join() calls while a session is live return that session instead of
         // building a second one. [joinInternal] repeats the same check for direct callers.
-        sessionManager.session.value?.let { existing ->
+        joinedSession()?.let { existing ->
             logger.w { "[join] Call already joined — returning existing session" }
             existing.sfuTracer.trace("join-already-joined", "join() while session already live")
             return Success(existing)
         }
+
+        // Before any suspend: a leave that lands while this join waits (guest token, audio
+        // factory, coordinator request) must stay visible to the checks below, not be reset.
+        lifecycle.resetLeaveGuard()
 
         // Live-select before any suspend so coalesced waiters and SFU observers see the
         // first non-cancelled waiter's interceptor, not a stale leader after Activity death.
@@ -253,67 +294,154 @@ internal class CallJoinCoordinator(
         // Ensure factory is created with the current audioBitrateProfile before joining
         media.ensureFactoryMatchesAudioProfile()
 
-        // the join flow should retry up to 3 times
-        // if the error is not permanent
-        // and fail immediately on permanent errors
+        // Up to JoinRetryPolicy.MAX_ATTEMPTS attempts, inside JoinRetryPolicy.MAX_JOIN_DURATION_MS.
+        // A permanent error fails at once. The deadline cancels the attempt in flight, so a slow
+        // request uses whatever time is left.
         state._connection.value = RealtimeConnection.InProgress
-        var retryCount = 0
 
         // Read once, outside the loop: the source is one-shot, so consuming it per attempt would
         // leave every retry - and therefore the attempt that actually succeeds - unattributed.
         // Retries are the flaky-network case, which is exactly the population this measures.
         val joinSource = consumeJoinSource()
+        val budgetMs = JoinRetryPolicy.MAX_JOIN_DURATION_MS
+        val joinStartMs = clockMs()
+        var attemptsStarted = 0
+        var lastFailure: Error? = null
 
-        var result: Result<RtcSession>
-
-        lifecycle.resetLeaveGuard()
-        while (retryCount < 3) {
-            result = joinInternal(
-                create,
-                createOptions,
-                ring,
-                notify,
-                hintHighScaleLivestreamPublisher,
-                JoinAnalyticsModel(retryCount, JoinReason.FirstAttempt, joinSource),
-            )
-            if (result is Success) {
-                // we initialise the camera, mic and other according to local + backend settings
-                // only when the call is joined to make sure we don't switch and override
-                // the settings during a call.
-                val settings = state.settings.value
-                if (settings != null) {
-                    media.updateMediaManagerFromSettings(settings)
-                } else {
-                    logger.w {
-                        "[join] Call settings were null - this should never happen after a call" +
-                            "is joined. MediaManager will not be initialised with server settings."
+        suspend fun runAttempts(): Result<RtcSession> {
+            var result: Result<RtcSession>
+            while (attemptsStarted < JoinRetryPolicy.MAX_ATTEMPTS) {
+                val attemptIndex = attemptsStarted
+                attemptsStarted += 1
+                result = joinInternal(
+                    create,
+                    createOptions,
+                    ring,
+                    notify,
+                    hintHighScaleLivestreamPublisher,
+                    enableHlsPlayback,
+                    JoinAnalyticsModel(attemptIndex, JoinReason.FirstAttempt, joinSource),
+                )
+                if (result is Success) {
+                    // An HLS viewer publishes nothing, so local capture stays as it is.
+                    if (state._playbackType.value is PlaybackType.Hls) {
+                        return result
+                    }
+                    // we initialise the camera, mic and other according to local + backend settings
+                    // only when the call is joined to make sure we don't switch and override
+                    // the settings during a call.
+                    val settings = state.settings.value
+                    if (settings != null) {
+                        media.updateMediaManagerFromSettings(settings)
+                    } else {
+                        logger.w {
+                            "[join] Call settings were null - this should never happen after a call" +
+                                "is joined. MediaManager will not be initialised with server settings."
+                        }
+                    }
+                    return result
+                }
+                if (result is Failure) {
+                    // Leave wins over the join that was in flight. Setting Failed here would
+                    // overwrite the Disconnected state leave just published.
+                    if (lifecycle.hasLeaveStarted()) {
+                        logger.i { "[join] Leave started during join — discarding the result" }
+                        return result
+                    }
+                    // safeSuspendingCallWithResult catches CancellationException (including the
+                    // join deadline's TimeoutCancellationException) and returns it as a Failure.
+                    // Rethrow here so a cancelled coroutine exits to the outer handler instead of
+                    // reporting SERVER_ERROR.
+                    currentCoroutineContext().ensureActive()
+                    sessionManager.setActiveSession(null)
+                    logger.e { "Join failed with error $result" }
+                    lastFailure = result.value
+                    if (isPermanentError(result.value)) {
+                        state._connection.value = RealtimeConnection.Failed(result.value)
+                        callAnalytics.joinAnalytics.onJoinRequestPermanentError(
+                            attemptIndex,
+                            JoinRetryPolicy.failureCode(result.value),
+                            result.value.message,
+                        )
+                        return result
+                    }
+                    if (attemptsStarted < JoinRetryPolicy.MAX_ATTEMPTS) {
+                        val retryDelayMs = JoinRetryPolicy.retryDelayMs(attemptsStarted)
+                        val elapsedMs = clockMs() - joinStartMs
+                        if (!JoinRetryPolicy.hasTimeForAnotherAttempt(
+                                elapsedMs,
+                                retryDelayMs,
+                                budgetMs,
+                            )
+                        ) {
+                            logger.w { "[join] No time left for another attempt after ${elapsedMs}ms" }
+                            break
+                        }
+                        if (JoinRetryPolicy.isTransportFailure(result.value)) {
+                            clientImpl.evictIdleCoordinatorConnections()
+                        }
+                        delay(retryDelayMs)
+                        if (lifecycle.hasLeaveStarted()) {
+                            logger.i { "[join] Leave started before the retry — not retrying" }
+                            return result
+                        }
+                        logger.w { "[join] Retrying join (attempt ${attemptsStarted + 1})" }
                     }
                 }
-                return result
             }
-            if (result is Failure) {
-                sessionManager.setActiveSession(null)
-                logger.e { "Join failed with error $result" }
-                if (isPermanentError(result.value)) {
-                    state._connection.value = RealtimeConnection.Failed(result.value)
-                    callAnalytics.joinAnalytics.onJoinRequestPermanentError(
-                        retryCount,
-                        AnalyticsCallAbortReason.SERVER_ERROR.name,
-                        result.value.message,
-                    )
-                    return result
-                } else {
-                    retryCount += 1
-                }
-            }
-            delay((retryCount - 1) * 1000L)
+            return failJoinAfterAttempts(
+                attemptsStarted,
+                "Join failed after $attemptsStarted attempts",
+                exhaustedFailureCode(lastFailure),
+            )
+        }
+
+        return try {
+            withTimeout(budgetMs) { runAttempts() }
+        } catch (e: TimeoutCancellationException) {
+            // The deadline cancelled the attempt in flight. joinInternal already discarded a
+            // session it had installed; this records the failure.
+            logger.w { "[join] Join deadline of ${budgetMs}ms elapsed during attempt $attemptsStarted" }
+            failJoinAfterAttempts(
+                attemptsStarted,
+                "Join timed out after $attemptsStarted attempts",
+                AnalyticsCallAbortReason.REQUEST_TIMEOUT.name,
+            )
+        }
+    }
+
+    /**
+     * The code follows the last failed attempt. A last attempt that timed out is
+     * [AnalyticsCallAbortReason.REQUEST_TIMEOUT], including when earlier attempts received a
+     * response. A last attempt that was rate-limited (HTTP 429) is reported as `"429"`. Other
+     * exhausted responses, such as 503, stay [AnalyticsCallAbortReason.RETRY_EXHAUSTED].
+     */
+    private fun exhaustedFailureCode(error: Error?): String = when {
+        error != null && JoinRetryPolicy.isClientTimeout(error) ->
+            AnalyticsCallAbortReason.REQUEST_TIMEOUT.name
+        error != null && JoinRetryPolicy.isRateLimited(error) ->
+            JoinRetryPolicy.failureCode(error)
+        else -> AnalyticsCallAbortReason.RETRY_EXHAUSTED.name
+    }
+
+    /**
+     * Records a join that used up its attempts or its deadline. A leave that already started
+     * keeps the state it published.
+     */
+    private fun failJoinAfterAttempts(
+        attempts: Int,
+        errorMessage: String,
+        failureCode: String,
+    ): Failure {
+        if (lifecycle.hasLeaveStarted()) {
+            logger.i { "[join] Leave started before the join failure was recorded" }
+            return Failure(Error.GenericError(errorMessage))
         }
         sessionManager.setActiveSession(null)
-        val errorMessage = "Join failed after 3 retries"
         state._connection.value = RealtimeConnection.Failed(errorMessage)
         callAnalytics.joinAnalytics.onJoinRequestRetryExhausted(
-            retryCount,
-            AnalyticsCallAbortReason.RETRY_EXHAUSTED.name,
+            attempts,
+            failureCode,
             errorMessage,
         )
         return Failure(value = Error.GenericError(errorMessage))
@@ -358,12 +486,24 @@ internal class CallJoinCoordinator(
         }
     }
 
-    fun isPermanentError(error: Any): Boolean {
-        if (error is Error.ThrowableError && error.message.contains("Unable to resolve host")) {
-            return false
+    fun isPermanentError(error: Any): Boolean =
+        !(error is Error && JoinRetryPolicy.isRetryable(error))
+
+    /**
+     * The coordinator picks an SFU without a location hint, so a failed lookup falls back to
+     * [MISSING_LOCATION] instead of failing the join. A successful lookup is cached by
+     * [StreamVideoClient.getCachedLocation]; after a failed one, the next attempt looks up again.
+     */
+    private suspend fun resolveLocation(): String =
+        when (val result = clientImpl.getCachedLocation()) {
+            is Success -> result.value
+            is Failure -> {
+                logger.w {
+                    "[joinInternal] Location lookup failed, joining without a hint: ${result.value.message}"
+                }
+                MISSING_LOCATION
+            }
         }
-        return true
-    }
 
     /**
      * Performs one join attempt: coordinator round-trip, [RtcSession] creation and SFU connect.
@@ -377,12 +517,13 @@ internal class CallJoinCoordinator(
         ring: Boolean = false,
         notify: Boolean = false,
         hintHighScaleLivestreamPublisher: Boolean? = null,
+        enableHlsPlayback: Boolean = false,
         joinAnalyticsModel: JoinAnalyticsModel,
     ): Result<RtcSession> {
         // Gate before any teardown: cancelSfuObservers() would leave the live session without
         // its SFU event subscription, and only monitorSession() (further down, on the new-session
         // path) restores it.
-        sessionManager.session.value?.let { existing ->
+        joinedSession()?.let { existing ->
             logger.i { "[joinInternal] Call already joined — returning existing session" }
             existing.sfuTracer.trace(
                 "join-already-joined",
@@ -392,6 +533,7 @@ internal class CallJoinCoordinator(
         }
 
         sessionManager.nonFastReconnectAttempts = 0
+        sessionManager.rejoinRateLimiter.reset()
         sessionMonitor.cancelSfuObservers()
 
         logger.d {
@@ -401,11 +543,8 @@ internal class CallJoinCoordinator(
         sessionManager.connectStartTime = System.currentTimeMillis()
 
         // step 1. call the join endpoint to get a list of SFUs
-        val locationResult = clientImpl.getCachedLocation()
-        if (locationResult !is Success) {
-            return locationResult as Failure
-        }
-        sessionManager.location = locationResult.value
+        val location = resolveLocation()
+        sessionManager.location = location
 
         val options = createOptions
             ?: if (create) {
@@ -413,10 +552,18 @@ internal class CallJoinCoordinator(
             } else {
                 null
             }
+        // Declared only on this first join, and only when the caller opted in and a player
+        // exists to play the grant. Rejoin and migrate call joinRequest without capabilities,
+        // so they keep receiving SFU credentials. A grant without a player cannot fall back.
+        val playbackCapabilities = if (enableHlsPlayback) {
+            hlsPlayerFactory()?.let { listOf(PlaybackResponse.Type.Hls.value) }
+        } else {
+            null
+        }
         val result =
             apiClient.joinRequest(
                 options,
-                locationResult.value,
+                location,
                 ring = ring,
                 notify = notify,
                 hintHighScaleLivestreamPublisher = hintHighScaleLivestreamPublisher,
@@ -424,10 +571,21 @@ internal class CallJoinCoordinator(
                 // The coordinator rejects a join whose flag disagrees with the call. This is
                 // the first join; rejoin / migrate omit it and CallApiClient reads the manager.
                 e2ee = state.e2eeEnabled.value,
+                playbackCapabilities = playbackCapabilities,
             )
 
         if (result !is Success) {
             return result as Failure
+        }
+        result.value.playback?.let { playback ->
+            if (playbackCapabilities == null) {
+                logger.e {
+                    "[joinInternal] Playback granted for a join that did not opt into HLS " +
+                        "(type=${playback.type})"
+                }
+                return Failure(Error.GenericError("Unsupported playback type: ${playback.type}"))
+            }
+            return joinPlayback(playback, result.value)
         }
         val sfuToken = result.value.credentials.token
         val sfuUrl = result.value.credentials.server.url
@@ -458,12 +616,200 @@ internal class CallJoinCoordinator(
                 logger.w {
                     "[joinInternal] Join cancelled after session install — discarding session"
                 }
+                reconnector.cancelActiveReconnect()
                 discardFailedSession(localSession)
-                if (state._connection.value is RealtimeConnection.Joined) {
+                if (state._connection.value is RealtimeConnection.Joined ||
+                    state._connection.value is RealtimeConnection.Reconnecting
+                ) {
                     state._connection.value = RealtimeConnection.Disconnected
                 }
             }
             throw ce
+        }
+    }
+
+    private fun joinedSession(): RtcSession? =
+        sessionManager.session.value ?: sessionManager.playbackSession
+
+    /**
+     * Completes a join the backend served as HLS playback. No SFU connection is made, so the
+     * session monitor (SFU events, network-driven reconnects) and the stats reporter never start.
+     * The returned session is held as [CallSessionManager.playbackSession], never as the active
+     * session, and the call's [HlsPlayer] as [CallSessionManager.hlsPlayer].
+     */
+    private fun joinPlayback(
+        playback: PlaybackResponse,
+        joinResponse: JoinCallResponse,
+    ): Result<RtcSession> {
+        val playlistUrl = playback.playlistUrl
+        // Only an absolute https URL is played; a blank or malformed one fails the join.
+        val isHttpsUrl = playlistUrl.toHttpUrlOrNull()?.isHttps == true
+        val createPlayer = hlsPlayerFactory()
+        if (playback.type != PlaybackResponse.Type.Hls || !isHttpsUrl || createPlayer == null) {
+            logger.e {
+                "[joinInternal] Unsupported playback (type=${playback.type}, " +
+                    "hasHttpsUrl=$isHttpsUrl, hasPlayer=${createPlayer != null})"
+            }
+            return Failure(Error.GenericError("Unsupported playback type: ${playback.type}"))
+        }
+        // The grant is installed below without suspending, so a leave that started while
+        // joinRequest was in flight cannot cancel it. The lock keeps that leave from landing
+        // between the check and the writes.
+        return lifecycle.withLeaveLock {
+            if (lifecycle.hasLeaveStarted()) {
+                logger.w { "[joinPlayback] Leave already started — discarding HLS grant" }
+                return@withLeaveLock Failure(
+                    Error.GenericError("Call left before HLS playback started"),
+                )
+            }
+            val session = createPlaybackSession()
+            val player = try {
+                createPlayer(playlistUrl)
+            } catch (e: Exception) {
+                logger.e(e) { "[joinPlayback] Could not create the HLS player" }
+                session.cleanup()
+                return@withLeaveLock Failure(
+                    Error.ThrowableError("Could not create the HLS player", e),
+                )
+            }
+            logger.i { "[joinInternal] Joined with HLS playback (reason=${playback.reason})" }
+            sessionManager.playbackSession = session
+            installPlayer(player)
+            playbackJoinResponse = joinResponse
+            val reporter = startHlsStatsReporter(player, joinResponse)
+            sessionManager.hlsStatsReporter = reporter
+            observePlayback(player, reporter)
+            state._playbackType.value = PlaybackType.Hls(playlistUrl)
+            state._connection.value = RealtimeConnection.Joined(session)
+            callRegistry.markActive()
+            state._connection.value = RealtimeConnection.Connected
+            observePlaybackEnded()
+            observeLiveEnded()
+            Success(session)
+        }
+    }
+
+    /**
+     * Moves HLS playback to [playlistUrl] when the broadcast restarts. A restart writes a new
+     * playlist, so the player of the old one would stay ended. Each playlist is its own stats
+     * session: the current one sends `ended`, and the new player starts a new one. Ignored when the
+     * call is not playing HLS or already plays this playlist.
+     */
+    fun onHlsBroadcastingStarted(playlistUrl: String) {
+        val createPlayer = hlsPlayerFactory() ?: return
+        if (playlistUrl.toHttpUrlOrNull()?.isHttps != true) return
+        lifecycle.withLeaveLock {
+            if (lifecycle.hasLeaveStarted() || sessionManager.playbackSession == null) {
+                return@withLeaveLock
+            }
+            val current = state._playbackType.value as? PlaybackType.Hls ?: return@withLeaveLock
+            if (current.playlistUrl == playlistUrl) return@withLeaveLock
+            val player = try {
+                createPlayer(playlistUrl)
+            } catch (e: Exception) {
+                logger.e(e) { "[onHlsBroadcastingStarted] Could not create the HLS player" }
+                return@withLeaveLock
+            }
+            logger.i { "[onHlsBroadcastingStarted] Broadcast restarted — switching HLS playlist" }
+            // Closed first, so the old player cannot report into the new session.
+            sessionManager.hlsPlaybackObserver?.close()
+            sessionManager.hlsStatsReporter?.stop()
+            val previous = sessionManager.hlsPlayer.value
+            previous?.let { safeCall { it.setPlaybackListener(null) } }
+            installPlayer(player)
+            val reporter = playbackJoinResponse?.let { startHlsStatsReporter(player, it) }
+            sessionManager.hlsStatsReporter = reporter
+            observePlayback(player, reporter)
+            state._playbackType.value = PlaybackType.Hls(playlistUrl)
+            previous?.release()
+        }
+    }
+
+    /**
+     * Publishes [player] as the call's player, then applies the call's audio and pause settings
+     * to it. Published first: a concurrent `setIncomingAudioEnabled` or `setHlsPlaybackPaused`
+     * then either finds this player or has already stored the value read here.
+     */
+    private fun installPlayer(player: HlsPlayer) {
+        sessionManager.hlsPlayer.value = player
+        player.setAudioEnabled(sessionManager.hlsAudioEnabled)
+        player.setPaused(sessionManager.hlsPaused.value)
+    }
+
+    /** Stats reporting is best effort: a reporter that fails to start leaves playback running. */
+    private fun startHlsStatsReporter(
+        player: HlsPlayer,
+        joinResponse: JoinCallResponse,
+    ): HlsStatsReporter? = try {
+        createHlsStatsReporter(player, joinResponse)
+    } catch (e: Exception) {
+        logger.e(e) { "[joinPlayback] Could not start HLS stats reporting" }
+        null
+    }
+
+    /**
+     * Listens to [player] for the whole playback, with or without stats: publishes its state and
+     * errors to [CallState] and forwards them to [reporter]. A player that rejects the listener
+     * still plays; the call then publishes no playback state.
+     */
+    private fun observePlayback(player: HlsPlayer, reporter: HlsStatsReporter?) {
+        val observer = HlsPlaybackObserver(
+            playbackState = state._hlsPlaybackState,
+            playbackError = state._hlsPlaybackError,
+            statsReporter = reporter,
+        )
+        sessionManager.hlsPlaybackObserver = observer
+        try {
+            player.setPlaybackListener(observer)
+        } catch (e: Exception) {
+            logger.e(e) { "[joinPlayback] Could not listen to the HLS player" }
+        }
+    }
+
+    /**
+     * Leaves the call once its session ends while joined over HLS. With no SFU there is no SFU
+     * call-ended event, so a missed coordinator `call.ended` event would keep the viewer
+     * connected. Reads the session's end time rather than [CallState.endedAt], which is also
+     * set when the host goes back to backstage. That return to backstage is handled by
+     * [observeLiveEnded]. An end time already set at join does not count. Cancelled when
+     * playback is cleared, and leave runs only once, so this never leaves a second time
+     * after `call.ended`.
+     */
+    private fun observePlaybackEnded() {
+        val endedAtOnJoin = state.session.value?.endedAt
+        sessionManager.playbackEndedJob = scope.launch {
+            state.session.map { it?.endedAt }.first { it != null && it != endedAtOnJoin }
+            logger.i { "[joinPlayback] Call ended during HLS playback — leaving" }
+            lifecycle.leave(
+                CallLeaveReason.Backend(
+                    cause = BackendCause.CALL_ENDED_EVENT,
+                    message = "call-ended-during-hls-playback",
+                ),
+            )
+        }
+    }
+
+    /**
+     * Leaves an HLS viewer when the livestream stops and the call returns to backstage.
+     * WebRTC viewers get that from the SFU `callEnded` event. HLS has no SFU, so this watches
+     * [CallState.backstage]. The value already set when playback starts is ignored, so joining
+     * a call that is already backstage does not leave. A viewer with
+     * [OwnCapability.JoinBackstage] stays. Cancelled when playback is cleared.
+     */
+    private fun observeLiveEnded() {
+        sessionManager.liveEndedJob = scope.launch {
+            state.backstage.drop(1).collect { backstage ->
+                if (!backstage) return@collect
+                if (OwnCapability.JoinBackstage in state.ownCapabilities.value) return@collect
+                if (lifecycle.hasLeaveStarted()) return@collect
+                logger.i { "[joinPlayback] Live ended during HLS playback — leaving" }
+                lifecycle.leave(
+                    CallLeaveReason.Backend(
+                        cause = BackendCause.CALL_ENDED_EVENT,
+                        message = "live-ended-during-hls-playback",
+                    ),
+                )
+            }
         }
     }
 
@@ -477,6 +823,7 @@ internal class CallJoinCoordinator(
         when (sfuConnectionResult) {
             is SfuConnectionResult.Success -> Unit
             is SfuConnectionResult.Failure -> {
+                var rejoinJob: Job? = null
                 when (sfuConnectionResult.cause) {
                     SfuConnectFailureCause.SocketStateObservationTimeout -> {
                         // REJOIN (not FAST) on purpose: a connect timeout means the initial
@@ -488,7 +835,7 @@ internal class CallJoinCoordinator(
                         logger.w {
                             "[_join] SFU socket state observation timed out with no recovery started — triggering REJOIN"
                         }
-                        scope.launch {
+                        rejoinJob = scope.launch {
                             reconnector.reconnect(
                                 WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
                                 "join-recoverable-connect-failure",
@@ -516,7 +863,16 @@ internal class CallJoinCoordinator(
 
                 // A terminal failure already returned above, so only recoverable causes
                 // reach this point and the recovery outcome is the only condition left.
-                if (!didReconnectSucceed()) {
+                val recovered = try {
+                    didReconnectSucceed()
+                } catch (ce: CancellationException) {
+                    withContext(NonCancellable) {
+                        rejoinJob?.cancelAndJoin()
+                        reconnector.cancelActiveReconnect()
+                    }
+                    throw ce
+                }
+                if (!recovered) {
                     logger.e { "[_join] Could not recover. Error : $sfuConnectionResult" }
                     sendJoinErrorAnalytics(sfuConnectionResult)
                     discardFailedSession(localSession)

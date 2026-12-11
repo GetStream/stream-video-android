@@ -38,9 +38,10 @@ import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.result.Result.Failure
 import io.getstream.result.Result.Success
+import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.BuildConfig
 import io.getstream.video.android.core.Call
-import io.getstream.video.android.core.CallStatsReport
+import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.DeviceStatus
 import io.getstream.video.android.core.MediaManagerImpl
 import io.getstream.video.android.core.RealtimeConnection
@@ -85,8 +86,6 @@ import io.getstream.video.android.core.model.MediaTrack
 import io.getstream.video.android.core.model.StreamPeerType
 import io.getstream.video.android.core.model.VideoTrack
 import io.getstream.video.android.core.model.toPeerType
-import io.getstream.video.android.core.socket.common.VideoParser
-import io.getstream.video.android.core.socket.common.parser2.MoshiVideoParser
 import io.getstream.video.android.core.socket.common.token.TokenLoader
 import io.getstream.video.android.core.socket.common.token.TokenRepository
 import io.getstream.video.android.core.socket.sfu.state.SfuSocketState
@@ -240,11 +239,16 @@ internal sealed class SfuConnectionResult {
      * state's error code, or `null` when the terminal state carried no error.
      * The caller (the join flow) decides whether/when to report it, so that
      * analytics are not emitted for reconnect-driven `connectInternal` calls.
+     * @param reconnectStrategy the strategy the SFU asked for, taken from the socket's
+     * [SfuSocketState.Disconnected.DisconnectedTemporarily] state, or `null` when the socket
+     * ended in any other state. A REJOIN here means a FAST retry cannot succeed (the SFU no
+     * longer knows this participant), so the reconnect loop escalates immediately.
      */
     data class Failure(
         val error: Exception,
         val cause: SfuConnectFailureCause,
         val abortReason: AnalyticsCallAbortReason? = null,
+        val reconnectStrategy: WebsocketReconnectStrategy? = null,
     ) : SfuConnectionResult()
 }
 
@@ -256,10 +260,18 @@ internal sealed class SfuConnectionResult {
 internal sealed class FastReconnectResult {
     object Connected : FastReconnectResult()
     object PeerConnectionStale : FastReconnectResult()
-    data class Failed(val error: Exception) : FastReconnectResult()
+
+    /**
+     * The fast reconnect failed. [reconnectStrategy] is the strategy the SFU asked for, if any
+     * (see [SfuConnectionResult.Failure.reconnectStrategy]).
+     */
+    data class Failed(
+        val error: Exception,
+        val reconnectStrategy: WebsocketReconnectStrategy? = null,
+    ) : FastReconnectResult()
 }
 
-public class RtcSession internal constructor(
+public open class RtcSession internal constructor(
     client: StreamVideo,
     private val sessionCounter: Int = 0,
     private val powerManager: PowerManager?,
@@ -332,15 +344,40 @@ public class RtcSession internal constructor(
             sfuAnalytics = sfuAnalytics,
         )
     },
+    /**
+     * When false, the session never creates the SFU connection or any peer connection, and
+     * leaves the shared peer connection factory untouched. Only [EmptyRtcSession] passes false.
+     */
+    initializeRtc: Boolean = true,
 ) {
     private val muteStateSyncJobs = TrackKeyedJobs()
 
     /**
      * When false, [setMuteState] still records the latest desired mute bits locally but does
-     * not POST [UpdateMuteStatesRequest] — used while this session's SFU is being torn down
-     * for reconnect/migration so a media collector cannot target the old connection.
+     * not POST [UpdateMuteStatesRequest] — starts false until [connectRtc] runs after the
+     * SFU accepts the join, and is cleared again while this session's SFU is being torn down
+     * for reconnect/migration so a media collector cannot target an unjoined or stale
+     * connection.
      */
-    private val muteSyncEnabled = AtomicBoolean(true)
+    private val muteSyncEnabled = AtomicBoolean(false)
+
+    /**
+     * Becomes true once the SFU has accepted this session's join ([SfuSocketState.Connected] /
+     * [JoinCallResponseEvent]). Outbound SFU Twirp requests that require an active participant
+     * on the SFU (such as `UpdateSubscriptions` and `SendStats`) are skipped while false so a
+     * pre-join call cannot trigger `ERROR_CODE_PARTICIPANT_NOT_FOUND` and a rejoin loop.
+     *
+     * Cleared on [cleanup]. Intentionally kept true across temporary disconnects after a
+     * successful join so disconnect/fast-reconnect telemetry can still be reported.
+     */
+    private val hasJoinedSfu = AtomicBoolean(false)
+
+    /**
+     * True while the SFU has not yet accepted this session's join. There is no SFU session to
+     * resume yet, so the reconnect loop uses REJOIN instead of FAST.
+     */
+    internal val isAwaitingSfuJoin: Boolean
+        get() = !hasJoinedSfu.get()
 
     private val oneBasedSessionCounter = sessionCounter + 1
 
@@ -364,7 +401,6 @@ public class RtcSession internal constructor(
     private val networkStateProvider by lazy {
         clientImpl.coordinatorConnectionModule.networkStateProvider
     }
-    private val parser: VideoParser = MoshiVideoParser()
 
     /**
      * Data class representing a track that arrived before its participant existed.
@@ -723,6 +759,12 @@ public class RtcSession internal constructor(
                 "SDK hasn't been initialised yet - can't start a RtcSession",
             )
         }
+        if (initializeRtc) {
+            setUpRtc()
+        }
+    }
+
+    private fun setUpRtc() {
         logger.i { "<init> #sfu; #track; no args" }
 
         traceE2EEConfiguration()
@@ -823,7 +865,7 @@ public class RtcSession internal constructor(
         /**
          * Monitors [SfuSocketState] transitions and delegates reconnection to
          * [Call.reconnect] — the unified retry loop that handles escalation
-         * (FAST → REJOIN, MIGRATE → REJOIN)
+         * (FAST → REJOIN, MIGRATE → REJOIN).
          *
          * **Connected** — promotes the call to [RealtimeConnection.Connected]
          * and flushes any pending ICE trickle candidates.
@@ -832,8 +874,13 @@ public class RtcSession internal constructor(
          * straight to [Call.reconnect]. The retry loop inside `reconnect` owns
          * all escalation logic; this layer is intentionally thin.
          *
-         * **WebSocketEventLost** — intermediate HealthMonitor state; ignored
-         * here because the HealthMonitor will re-attempt the connection.
+         * **WebSocketEventLost** — HealthMonitor detected event loss; triggers
+         * a FAST reconnect.
+         *
+         * **DisconnectedPermanently** — if the call was already [RealtimeConnection.Connected],
+         * leaves the call so it does not stay stuck in `Connected` with a dead SFU socket.
+         * Initial-join and reconnect-loop failures are left to `CallJoinCoordinator` /
+         * `CallReconnector` via `connectInternal()`.
          */
         stateJob = coroutineScope.launch {
             sfuConnectionModule.socketConnection.state().collect { sfuSocketState ->
@@ -844,6 +891,7 @@ public class RtcSession internal constructor(
                 _sfuSfuSocketState.value = sfuSocketState
                 when (sfuSocketState) {
                     is SfuSocketState.Connected -> {
+                        hasJoinedSfu.set(true)
                         // Capture how many retries it took, then reset for the next cycle.
                         val retryCount = sfuWsRetryCount.getAndSet(0)
                         call.state._connection.value =
@@ -887,6 +935,21 @@ public class RtcSession internal constructor(
                             call.reconnect(
                                 WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
                                 "SFU:healthcheck-timeout",
+                            )
+                        }
+                    }
+
+                    is SfuSocketState.Disconnected.DisconnectedPermanently -> {
+                        if (call.state.connection.value is RealtimeConnection.Connected) {
+                            logger.e {
+                                "[stateJob] Permanent SFU socket disconnect while connected for $sfuName: " +
+                                    "${sfuSocketState.error} — leaving call"
+                            }
+                            call.leave(
+                                CallLeaveReason.Backend(
+                                    cause = BackendCause.SFU_DISCONNECT,
+                                    message = "SFU:permanent-disconnect:${sfuSocketState.error.message}",
+                                ),
                             )
                         }
                     }
@@ -943,32 +1006,35 @@ public class RtcSession internal constructor(
         }
     }
 
-    private fun traceEvent(it: SfuDataEvent) = safeCall {
+    /** Records an SFU event on [sfuTracer]. Internal so tests can cover each branch. */
+    internal fun traceEvent(it: SfuDataEvent) = safeCall {
+        // Wire and data-class toString() read fields directly. Moshi reflection here
+        // required keeping every stream.video.sfu class, and minification dropped the trace.
         when (it) {
             is ChangePublishQualityEvent -> {
                 sfuTracer.trace(
                     PeerConnectionTraceKey.CHANGE_PUBLISH_QUALITY.value,
-                    parser.toJson(it.changePublishQuality),
+                    it.changePublishQuality.toString(),
                 )
             }
 
             is ChangePublishOptionsEvent -> {
                 sfuTracer.trace(
                     PeerConnectionTraceKey.CHANGE_PUBLISH_OPTIONS.value,
-                    parser.toJson(it.change.publish_options),
+                    it.change.publish_options.toString(),
                 )
             }
 
             is GoAwayEvent -> {
-                sfuTracer.trace(PeerConnectionTraceKey.GO_AWAY.value, parser.toJson(it))
+                sfuTracer.trace(PeerConnectionTraceKey.GO_AWAY.value, it.toString())
             }
 
             is CallEndedSfuEvent -> {
-                sfuTracer.trace(PeerConnectionTraceKey.CALL_ENDED.value, parser.toJson(it))
+                sfuTracer.trace(PeerConnectionTraceKey.CALL_ENDED.value, it.toString())
             }
 
             is ErrorEvent -> {
-                sfuTracer.trace(PeerConnectionTraceKey.SFU_ERROR.value, parser.toJson(it))
+                sfuTracer.trace(PeerConnectionTraceKey.SFU_ERROR.value, it.toString())
             }
 
             else -> {
@@ -981,7 +1047,7 @@ public class RtcSession internal constructor(
      * @param forceRestart - set to true if you want to force restart both ICE connections
      * regardless of their current connection status (even if they are CONNECTED)
      */
-    suspend fun reconnect(forceRestart: Boolean) {
+    public open suspend fun reconnect(forceRestart: Boolean) {
         // ice restart
         val subscriberAsync = rtcSessionScope.async {
             subscriber.value?.let {
@@ -1009,7 +1075,7 @@ public class RtcSession internal constructor(
      * fails. Returns a typed [SfuConnectionResult] so callers can react to the
      * outcome without catching exceptions.
      */
-    internal suspend fun connectInternal(
+    internal open suspend fun connectInternal(
         reconnectDetails: ReconnectDetails? = null,
         options: List<PublishOption>? = null,
     ): SfuConnectionResult {
@@ -1062,6 +1128,7 @@ public class RtcSession internal constructor(
             )
         }
         return if (sfuSocketState is SfuSocketState.Connected) {
+            hasJoinedSfu.set(true)
             sendConnectionTimeStats(reconnectDetails?.strategy)
             sfuTracer.trace("sfu-connected", sfuName)
             SfuConnectionResult.Success
@@ -1084,6 +1151,9 @@ public class RtcSession internal constructor(
                 error = Exception(msg),
                 cause = cause,
                 abortReason = networkError?.toAbortReason(),
+                reconnectStrategy =
+                (sfuSocketState as? SfuSocketState.Disconnected.DisconnectedTemporarily)
+                    ?.reconnectStrategy,
             )
         }
     }
@@ -1162,12 +1232,10 @@ public class RtcSession internal constructor(
     private suspend fun sendConnectionTimeStats(reconnectStrategy: WebsocketReconnectStrategy? = null) {
         if (reconnectStrategy == null) {
             sendCallStats(
-                report = call.collectStats(),
                 connectionTimeSeconds = sessionManager.connectionTimeSeconds(),
             )
         } else {
             sendCallStats(
-                report = call.collectStats(),
                 reconnectionTimeSeconds = Pair(
                     sessionManager.reconnectionTimeSeconds(),
                     reconnectStrategy,
@@ -1182,7 +1250,7 @@ public class RtcSession internal constructor(
         listenToSfuSocket()
     }
 
-    internal val mediaScope = CoroutineScope(Dispatchers.Default)
+    internal val mediaScope = CoroutineScope(DispatcherProvider.Default)
     private var cameraStatusJob: Job? = null
     private var microphoneStatusJob: Job? = null
     private var screenShareStatusJob: Job? = null
@@ -1281,6 +1349,7 @@ public class RtcSession internal constructor(
 
     private suspend fun connectRtc() {
         logger.d { "[connectRtc] #sfu; #track; no args" }
+        hasJoinedSfu.set(true)
         resumeMuteSync()
         // step 6 - onNegotiationNeeded will trigger and complete the setup using SetPublisherRequest
         publisher.value?.let {
@@ -1291,7 +1360,7 @@ public class RtcSession internal constructor(
         return
     }
 
-    fun setScreenShareTrack() {
+    public open fun setScreenShareTrack() {
         setLocalTrack(
             TrackType.TRACK_TYPE_SCREEN_SHARE,
             VideoTrack(
@@ -1327,7 +1396,15 @@ public class RtcSession internal constructor(
             participant._videoPaused.value = paused
         }
         track?.enableVideo(videoEnabled)
-        track?.enableAudio(audioEnabled)
+        if (audioEnabled) {
+            track?.asAudioTrack()?.let { audioTrack ->
+                sessionManager.incomingAudioPreference.applyFor(sessionId) { isEnabled ->
+                    audioTrack.enableAudio(isEnabled)
+                }
+            }
+        } else {
+            track?.enableAudio(false)
+        }
     }
 
     private val atomicCleanup = AtomicUnitCall()
@@ -1335,11 +1412,13 @@ public class RtcSession internal constructor(
     fun cleanup() = atomicCleanup {
         logger.i { "[cleanup] #sfu; #track; no args" }
 
-        coroutineScope.launch {
-            serialProcessor.submit("cleanupSfuConnections") {
-                sfuConnectionModule.socketConnection.disconnect()
-                sfuConnectionMigrationModule?.socketConnection?.disconnect()
-                Unit
+        if (::sfuConnectionModule.isInitialized) {
+            coroutineScope.launch {
+                serialProcessor.submit("cleanupSfuConnections") {
+                    sfuConnectionModule.socketConnection.disconnect()
+                    sfuConnectionMigrationModule?.socketConnection?.disconnect()
+                    Unit
+                }
             }
         }
         sfuConnectionMigrationModule = null
@@ -1376,6 +1455,7 @@ public class RtcSession internal constructor(
         }
 
         mediaScope.cancel()
+        hasJoinedSfu.set(false)
         muteSyncEnabled.set(false)
         muteStateSyncJobs.cancelAll()
 
@@ -1516,6 +1596,7 @@ public class RtcSession internal constructor(
             onIceCandidateRequest = ::sendIceCandidate,
             e2eeManager = call.e2eeManager,
             userIdForSession = { call.state.getParticipantBySessionId(it)?.userId?.value },
+            incomingAudioPreference = sessionManager.incomingAudioPreference,
         )
         return peerConnection
     }
@@ -1633,10 +1714,17 @@ public class RtcSession internal constructor(
      * -- we cap at 30 retries to prevent endless loops
      */
     internal fun setVideoSubscriptions(useDefaults: Boolean = false) {
+        if (!hasJoinedSfu.get()) {
+            logger.d {
+                "[setVideoSubscriptions] skipped, SFU join not yet accepted; useDefaults: $useDefaults"
+            }
+            return
+        }
         val participants = call.state.participants.value
         val remoteParticipants = call.state.remoteParticipants.value
         coroutineScope.launch {
             serialProcessor.submit("setVideoSubscriptions") {
+                if (!hasJoinedSfu.get()) return@submit
                 subscriber.value?.setVideoSubscriptions(
                     trackOverridesHandler,
                     participants,
@@ -1649,7 +1737,7 @@ public class RtcSession internal constructor(
         logger.d { "[setVideoSubscriptions] #sfu; #track; useDefaults: $useDefaults" }
     }
 
-    fun handleEvent(event: VideoEvent) {
+    public open fun handleEvent(event: VideoEvent) {
         logger.i { "[rtc handleEvent] #sfu; event: $event" }
         if (event is SfuDataEvent) {
             coroutineScope.launch {
@@ -1777,11 +1865,13 @@ public class RtcSession internal constructor(
 
                         is ParticipantLeftEvent -> {
                             subscriber.value?.participantLeft(event.participant)
-                            subscriber.value?.setVideoSubscriptions(
-                                trackOverridesHandler,
-                                call.state.participants.value,
-                                call.state.remoteParticipants.value,
-                            )
+                            if (hasJoinedSfu.get()) {
+                                subscriber.value?.setVideoSubscriptions(
+                                    trackOverridesHandler,
+                                    call.state.participants.value,
+                                    call.state.remoteParticipants.value,
+                                )
+                            }
                         }
 
                         is ICETrickleEvent -> {
@@ -1909,7 +1999,7 @@ public class RtcSession internal constructor(
     /**
      * Triggered whenever we receive new ice candidate from the SFU
      */
-    suspend fun handleIceTrickle(event: ICETrickleEvent) {
+    public open suspend fun handleIceTrickle(event: ICETrickleEvent) {
         if (event.peerType == PeerType.PEER_TYPE_PUBLISHER_UNSPECIFIED && publisher.value == null && sfuConnectionModule.socketConnection.state().value is SfuSocketState.Connected) {
             logger.v {
                 "[handleIceTrickle] #sfu; #${event.peerType.stringify()}; publisher is null, adding to pending"
@@ -1947,7 +2037,7 @@ public class RtcSession internal constructor(
      * - Sets the local description
      * - Sends the answer back to the SFU
      */
-    suspend fun handleSubscriberOffer(offerEvent: SubscriberOfferEvent) {
+    public open suspend fun handleSubscriberOffer(offerEvent: SubscriberOfferEvent) {
         logger.d { "[handleSubscriberOffer] #sfu; #subscriber; event: $offerEvent" }
         if (subscriber.value == null) {
             subscriberPendingEvents.add(offerEvent)
@@ -1963,14 +2053,14 @@ public class RtcSession internal constructor(
     /**
      * @return [StateFlow] that holds [RtcStatsReport] that the publisher exposes.
      */
-    suspend fun getPublisherStats(): RtcStatsReport? {
+    public open suspend fun getPublisherStats(): RtcStatsReport? {
         return publisher.value?.getStats()
     }
 
     /**
      * @return [StateFlow] that holds [RTCStatsReport] that the subscriber exposes.
      */
-    suspend fun getSubscriberStats(): RtcStatsReport? {
+    public open suspend fun getSubscriberStats(): RtcStatsReport? {
         return subscriber.value?.getStats()
     }
 
@@ -1983,10 +2073,13 @@ public class RtcSession internal constructor(
     }
 
     internal suspend fun sendCallStats(
-        report: CallStatsReport? = null,
         connectionTimeSeconds: Float? = null,
         reconnectionTimeSeconds: Pair<Float, WebsocketReconnectStrategy>? = null,
     ) {
+        if (!hasJoinedSfu.get()) {
+            logger.d { "[sendCallStats] skipped, SFU join not yet accepted" }
+            return
+        }
         val result = safeApiCall {
             val androidThermalState =
                 safeCallWithDefault(AndroidThermalState.ANDROID_THERMAL_STATE_UNSPECIFIED) {
@@ -2034,8 +2127,6 @@ public class RtcSession internal constructor(
                 unified_session_id = sessionManager.unifiedSessionId,
                 sdk_version = BuildConfig.STREAM_VIDEO_VERSION,
                 webrtc_version = BuildConfig.STREAM_WEBRTC_VERSION,
-                publisher_stats = report?.toJson(StreamPeerType.PUBLISHER) ?: "",
-                subscriber_stats = report?.toJson(StreamPeerType.SUBSCRIBER) ?: "",
                 rtc_stats = rtcStats,
 
                 encode_stats = publisherRtcStats?.performanceStats ?: emptyList(),
@@ -2097,7 +2188,7 @@ public class RtcSession internal constructor(
     }
 
     // share what size and which participants we're looking at
-    suspend fun requestSubscriberIceRestart(): Result<ICERestartResponse> =
+    public open suspend fun requestSubscriberIceRestart(): Result<ICERestartResponse> =
         subscriber.value?.restartIce() ?: Failure(
             Error.ThrowableError(
                 "Subscriber is null",
@@ -2105,7 +2196,7 @@ public class RtcSession internal constructor(
             ),
         )
 
-    suspend fun requestPublisherIceRestart(): Result<ICERestartResponse> = safeApiCall {
+    public open suspend fun requestPublisherIceRestart(): Result<ICERestartResponse> = safeApiCall {
         val request = ICERestartRequest(
             session_id = sessionId,
             peer_type = PeerType.PEER_TYPE_PUBLISHER_UNSPECIFIED,
@@ -2134,7 +2225,7 @@ public class RtcSession internal constructor(
 
     // sets display track visibility
     @Synchronized
-    fun updateTrackDimensions(
+    public open fun updateTrackDimensions(
         sessionId: String,
         trackType: TrackType,
         visible: Boolean,
@@ -2145,8 +2236,15 @@ public class RtcSession internal constructor(
             "[updateTrackDimensions] #track; #sfu; sessionId: $sessionId, trackType: $trackType, visible: $visible, dimensions: $dimensions"
         }
         subscriber.value?.setTrackDimension(viewportId, sessionId, trackType, visible, dimensions)
+        if (!hasJoinedSfu.get()) {
+            logger.d {
+                "[updateTrackDimensions] recorded locally; skipping SFU subscription update before join acceptance"
+            }
+            return
+        }
         coroutineScope.launch {
             serialProcessor.submit("updateTrackDimensions") {
+                if (!hasJoinedSfu.get()) return@submit
                 if (sessionId != sessionManager.sessionId) {
                     // dimension updated for another participant
                     subscriber.value?.setVideoSubscriptions(
@@ -2178,8 +2276,9 @@ public class RtcSession internal constructor(
             publisher.value?.currentOptions(),
         )
         if (connectResult is SfuConnectionResult.Failure) {
-            return FastReconnectResult.Failed(connectResult.error)
+            return FastReconnectResult.Failed(connectResult.error, connectResult.reconnectStrategy)
         }
+        hasJoinedSfu.set(true)
 
         val peerConnectionClosed =
             subscriber.value?.isClosed() == true || publisher.value?.isClosed() == true
@@ -2249,8 +2348,7 @@ public class RtcSession internal constructor(
     }
 
     internal suspend fun prepareRejoin(reason: String) {
-        val stats = call.collectStats()
-        sendCallStats(stats)
+        sendCallStats()
 
         // Mark disconnected immediately — late ICE candidates will be routed
         // to iceTricklePendingEvents instead of being sent to the now-defunct SFU.

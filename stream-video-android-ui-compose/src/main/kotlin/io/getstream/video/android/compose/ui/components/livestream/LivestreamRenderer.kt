@@ -25,6 +25,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -94,20 +95,58 @@ internal fun LivestreamRenderer(
             },
         )
 
-        AnimatedVisibility(
-            visible = isPaused,
-            enter = scaleIn(spring(Spring.DampingRatioMediumBouncy), initialScale = 1.5f),
-            exit = scaleOut(tween(150)),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            Image(
-                modifier = Modifier.alpha(0.75f),
-                painter = painterResource(
-                    id = io.getstream.video.android.compose.R.drawable.stream_design_ic_play_fill,
-                ),
-                contentDescription = null,
-            )
-        }
+        PausedIndicator(visible = isPaused)
+    }
+}
+
+/**
+ * Shows [content], the call's HLS renderer, and pauses the broadcast on tap through
+ * [Call.setHlsPlaybackPaused], like [LivestreamRenderer] pauses a WebRTC livestream.
+ */
+@Composable
+internal fun BoxScope.HlsLivestreamRenderer(
+    call: Call,
+    enablePausing: Boolean,
+    onPausedPlayer: ((isPaused: Boolean) -> Unit)?,
+    onAudioToggle: (Boolean) -> Unit,
+    content: @Composable BoxScope.(Call) -> Unit,
+) {
+    // The call keeps the pause, so the icon comes back with it after this renderer leaves the
+    // screen, for example while the host is backstage.
+    val isPaused by call.hlsPlaybackPaused.collectAsStateWithLifecycle()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(enabled = enablePausing && onPausedPlayer != null) {
+                val paused = !isPaused
+                // Leave can ignore the pause. The callbacks would then claim a change that did not happen.
+                if (!call.setHlsPlaybackPaused(paused)) return@clickable
+                onPausedPlayer?.invoke(paused)
+                onAudioToggle(!paused)
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        content(call)
+        PausedIndicator(visible = isPaused)
+    }
+}
+
+@Composable
+private fun BoxScope.PausedIndicator(visible: Boolean) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = scaleIn(spring(Spring.DampingRatioMediumBouncy), initialScale = 1.5f),
+        exit = scaleOut(tween(150)),
+        modifier = Modifier.align(Alignment.Center),
+    ) {
+        Image(
+            modifier = Modifier.alpha(0.75f),
+            painter = painterResource(
+                id = io.getstream.video.android.compose.R.drawable.stream_design_ic_play_fill,
+            ),
+            contentDescription = null,
+        )
     }
 }
 

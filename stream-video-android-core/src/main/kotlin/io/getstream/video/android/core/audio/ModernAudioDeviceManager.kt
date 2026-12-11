@@ -111,6 +111,11 @@ internal class ModernAudioDeviceManager(
         clearDevice()
     }
 
+    override fun release() {
+        // Nothing registered in start(); the route is left as it is.
+        selectedDevice = null
+    }
+
     public companion object {
         private const val TAG = "ModernAudioDeviceManager"
     }

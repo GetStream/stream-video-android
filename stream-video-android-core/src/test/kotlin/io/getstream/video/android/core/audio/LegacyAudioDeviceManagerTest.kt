@@ -494,4 +494,17 @@ class LegacyAudioDeviceManagerTest {
         assertThat(result).isTrue()
         assertThat(manager.getSelectedDevice()).isEqualTo(device)
     }
+
+    @Test
+    fun `release unregisters listeners without changing the route`() {
+        manager.start()
+
+        manager.release()
+
+        verify(atLeast = 1) { context.unregisterReceiver(any()) }
+        @Suppress("DEPRECATION")
+        verify(exactly = 0) { audioManager.isSpeakerphoneOn = any() }
+        @Suppress("DEPRECATION")
+        verify(exactly = 0) { audioManager.stopBluetoothSco() }
+    }
 }

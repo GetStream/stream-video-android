@@ -25,6 +25,18 @@ end
 
 lane :stop_video_buddy do
   Net::HTTP.get_response(URI("http://localhost:#{video_buddy_port}/stop")) rescue nil
+
+  # Participants started with async run as their own processes and outlive the server. One still
+  # joining renames its recording, and a file renamed while the artifact upload zips the folder
+  # fails the whole upload, so they are stopped too.
+  participants = 'stream-video-buddy (join|ring)'
+  system('pkill', '-f', participants)
+  10.times do
+    break unless system('pgrep', '-f', participants, out: File::NULL)
+
+    sleep(1)
+  end
+  system('pkill', '-9', '-f', participants)
 end
 
 lane :restart_video_buddy do
@@ -43,6 +55,12 @@ lane :build_and_run_e2e_test do |options|
   run_e2e_test(batch: options[:batch], batch_count: options[:batch_count])
 end
 
+# Runs on the static-IP runner: on a pull request it asks the GitHub API which files changed.
+lane :e2e_scope do
+  required = is_check_required(sources: sources_matrix[:e2e], force_check: @force_check)
+  File.write(ENV['GITHUB_OUTPUT'], "required=#{required}\n", mode: 'a') if ENV['GITHUB_OUTPUT']
+end
+
 lane :build_e2e_test do
   next unless is_check_required(sources: sources_matrix[:e2e], force_check: @force_check)
 
@@ -59,6 +77,18 @@ lane :run_e2e_test do |options|
   adb_test_results_path = '/sdcard/googletest/test_outputfiles'
   sh("rm -rf #{allure_results_path}")
   sh("adb shell rm -rf #{adb_test_results_path}/#{allure_results_path}")
+  if is_ci
+    # A system ANR dialog (e.g. "System UI isn't responding") would cover the app for the whole run.
+    # With dialogs hidden, Android kills the unresponsive process instead. A dialog from an ANR
+    # during the emulator boot is already on screen, so it is closed after the setting is applied.
+    sh('adb shell settings put global hide_error_dialogs 1')
+    sh('adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS')
+    # The retry rule clears logcat at every attempt, so this is the only record of the emulator
+    # boot. A system ANR is printed to the job log, which is kept even when the shard passes and
+    # uploads no artifacts.
+    sh('adb logcat -d -b all > boot-logcat.txt')
+    sh("grep -A 20 'ANR in' boot-logcat.txt || true")
+  end
 
   start_video_buddy
   install_test_services

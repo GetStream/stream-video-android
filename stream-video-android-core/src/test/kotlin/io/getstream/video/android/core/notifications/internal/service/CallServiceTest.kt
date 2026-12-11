@@ -19,6 +19,7 @@ package io.getstream.video.android.core.notifications.internal.service
 import android.Manifest
 import android.app.Application
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -28,9 +29,12 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
+import io.getstream.video.android.core.ClientState
+import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.notifications.NotificationHandler.Companion.INTENT_EXTRA_CALL_CID
 import io.getstream.video.android.core.notifications.NotificationHandler.Companion.INTENT_EXTRA_CALL_DISPLAY_NAME
+import io.getstream.video.android.core.notifications.NotificationType
 import io.getstream.video.android.core.notifications.internal.service.CallService.Companion.TRIGGER_INCOMING_CALL
 import io.getstream.video.android.core.notifications.internal.service.CallService.Companion.TRIGGER_KEY
 import io.getstream.video.android.core.notifications.internal.service.CallService.Companion.TRIGGER_ONGOING_CALL
@@ -48,6 +52,7 @@ import io.mockk.impl.annotations.MockK
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkConstructor
+import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.runs
 import io.mockk.unmockkAll
@@ -298,6 +303,68 @@ class CallServiceTest {
         }
     }
 
+    @Test
+    fun `dismissing an already-ended incoming call during an active call keeps the active call service running`() {
+        callService.attachContext(context)
+        val activeCallId = StreamCallId(type = "default", id = "active-call")
+        val endedIncomingCallId = StreamCallId(type = "default", id = "ended-incoming-call")
+        val activeCall = mockk<Call>(relaxed = true) {
+            every { cid } returns activeCallId.cid
+            every { id } returns activeCallId.id
+        }
+        val endedIncomingState = mockk<CallState>(relaxed = true) {
+            every { notificationIdFlow } returns MutableStateFlow(null)
+        }
+        val endedIncomingCall = mockk<Call>(relaxed = true) {
+            every { cid } returns endedIncomingCallId.cid
+            every { id } returns endedIncomingCallId.id
+            every { state } returns endedIncomingState
+        }
+        val clientState = mockk<ClientState>(relaxed = true) {
+            every { this@mockk.activeCall } returns MutableStateFlow(activeCall)
+        }
+        every { mockStreamVideoClient.state } returns clientState
+        every { mockStreamVideoClient.getStreamNotificationDispatcher() } returns mockk(relaxed = true)
+        every {
+            ContextCompat.checkSelfPermission(any(), Manifest.permission.POST_NOTIFICATIONS)
+        } returns PackageManager.PERMISSION_GRANTED
+        mockkObject(StreamVideo.Companion)
+        every { StreamVideo.instanceOrNull() } returns mockStreamVideoClient
+
+        // 1. Service is currently owned by the active call.
+        callService.serviceStateController.setCurrentCallId(activeCallId)
+
+        // 2. An incoming notification for another (already-ended) call arrives while activeCall != null.
+        val incomingNotificationId = endedIncomingCallId.getNotificationId(
+            NotificationType.Incoming,
+        )
+        val notificationManager =
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.notify(incomingNotificationId, Notification())
+        assertTrue(
+            shadowOf(notificationManager).allNotifications.isNotEmpty(),
+        )
+
+        callService.handleNotificationForTest(
+            notification = mockNotification,
+            notificationId = incomingNotificationId,
+            callId = endedIncomingCallId,
+            trigger = TRIGGER_INCOMING_CALL,
+            call = endedIncomingCall,
+        )
+
+        // Active call must still own the service.
+        assertEquals(activeCallId, callService.serviceStateController.currentCallId)
+
+        // 3. Call get() reports the incoming call as already ended and removes it.
+        callService.removeIncomingCallForTest(endedIncomingCall)
+
+        // Active call service remains untouched and only the incoming notification is cancelled.
+        assertEquals(activeCallId, callService.serviceStateController.currentCallId)
+        assertFalse(shadowOf(callService).isStoppedBySelf)
+        assertNull(shadowOf(notificationManager).getNotification(incomingNotificationId))
+    }
+
     private fun mockCall(route: ServiceRoute): Call {
         val callState = mockk<CallState>(relaxed = true) {
             every { serviceRoute } returns MutableStateFlow(route)
@@ -325,4 +392,39 @@ private fun CallService.observeCallForTest(call: Call, client: StreamVideoClient
     )
     method.isAccessible = true
     method.invoke(this, call, client)
+}
+
+private fun CallService.handleNotificationForTest(
+    notification: Notification?,
+    notificationId: Int,
+    callId: StreamCallId,
+    trigger: String,
+    call: Call,
+): CallServiceHandleNotificationResult {
+    val method = CallService::class.java.getDeclaredMethod(
+        "handleNotification",
+        Notification::class.java,
+        Int::class.javaPrimitiveType,
+        StreamCallId::class.java,
+        String::class.java,
+        Call::class.java,
+    )
+    method.isAccessible = true
+    return method.invoke(
+        this,
+        notification,
+        notificationId,
+        callId,
+        trigger,
+        call,
+    ) as CallServiceHandleNotificationResult
+}
+
+private fun CallService.removeIncomingCallForTest(call: Call) {
+    val method = CallService::class.java.getDeclaredMethod(
+        "removeIncomingCall",
+        Call::class.java,
+    )
+    method.isAccessible = true
+    method.invoke(this, call)
 }

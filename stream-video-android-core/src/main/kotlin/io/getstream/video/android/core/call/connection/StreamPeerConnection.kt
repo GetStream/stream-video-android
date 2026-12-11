@@ -36,6 +36,7 @@ import io.getstream.video.android.core.trace.Tracer
 import io.getstream.video.android.core.utils.defaultConstraints
 import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.stringify
+import io.getstream.webrtc.AudioTrack
 import io.getstream.webrtc.CandidatePairChangeEvent
 import io.getstream.webrtc.DataChannel
 import io.getstream.webrtc.IceCandidateErrorEvent
@@ -49,11 +50,11 @@ import io.getstream.webrtc.RtpTransceiver
 import io.getstream.webrtc.RtpTransceiver.RtpTransceiverInit
 import io.getstream.webrtc.SessionDescription
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import stream.video.sfu.models.TrackType
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 import io.getstream.webrtc.IceCandidate as RtcIceCandidate
 
 /**
@@ -484,6 +485,19 @@ open class StreamPeerConnection(
     }
 
     /**
+     * Applies the initial enabled state to a remote [AudioTrack] reported through [onAddTrack].
+     *
+     * Subclasses such as [Subscriber] override this to honor persisted incoming-audio mute
+     * preferences before the track starts playing.
+     */
+    internal open fun applyIncomingAudioTrack(
+        mediaStream: MediaStream,
+        remoteAudioTrack: AudioTrack,
+    ) {
+        remoteAudioTrack.setEnabled(true)
+    }
+
+    /**
      * Triggered whenever there's a new [MediaStream] or [MediaStreamTrack] that's been added
      * to the call. It contains all audio and video tracks for a given session.
      *
@@ -500,7 +514,7 @@ open class StreamPeerConnection(
                 logger.v {
                     "[onAddTrack] #sfu; #track; #$typeTag; remoteAudioTrack: ${remoteAudioTrack.stringify()}"
                 }
-                remoteAudioTrack.setEnabled(true)
+                applyIncomingAudioTrack(mediaStream, remoteAudioTrack)
             }
             mediaStream.videoTracks?.forEach { remoteVideoTrack ->
                 logger.v {
@@ -561,25 +575,30 @@ open class StreamPeerConnection(
      * @return The [RtcStatsReport] for the active connection.
      */
     public suspend fun getStats(): RtcStatsReport? {
-        return suspendCoroutine { cont ->
+        return suspendCancellableCoroutine { cont ->
             connection.getStats { origin ->
-                if (DEBUG_STATS) {
-                    logger.v {
-                        "[getStats] #sfu; #$typeTag; " +
-                            "stats.keys: ${origin?.statsMap?.keys}"
-                    }
-                    origin?.statsMap?.values?.forEach {
+                if (cont.isActive) {
+                    if (DEBUG_STATS) {
                         logger.v {
                             "[getStats] #sfu; #$typeTag; " +
-                                "report.type: ${it.type}, report.members: $it"
+                                "stats.keys: ${origin?.statsMap?.keys}"
+                        }
+                        origin?.statsMap?.values?.forEach {
+                            logger.v {
+                                "[getStats] #sfu; #$typeTag; " +
+                                    "report.type: ${it.type}, report.members: $it"
+                            }
                         }
                     }
-                }
-                try {
-                    cont.resume(origin?.let { RtcStatsReport(it, it.toRtcStats()) })
-                } catch (e: Throwable) {
-                    logger.e(e) { "[getStats] #sfu; #$typeTag; failed: $e" }
-                    cont.resume(null)
+                    val report = try {
+                        origin?.let { RtcStatsReport(it, it.toRtcStats()) }
+                    } catch (e: Throwable) {
+                        logger.e(e) { "[getStats] #sfu; #$typeTag; failed: $e" }
+                        null
+                    }
+                    if (cont.isActive) {
+                        cont.resume(report)
+                    }
                 }
             }
         }
