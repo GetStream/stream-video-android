@@ -25,22 +25,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntSize
-import com.skydoves.landscapist.ImageOptions
-import com.skydoves.landscapist.animation.crossfade.CrossfadePlugin
-import com.skydoves.landscapist.coil.CoilImage
-import com.skydoves.landscapist.components.rememberImageComponent
-import com.skydoves.landscapist.placeholder.placeholder.PlaceholderPlugin
+import coil3.compose.SubcomposeAsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Size
 import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.pip.rememberIsInPipMode
 import io.getstream.video.android.compose.theme.VideoTheme
@@ -101,27 +100,31 @@ internal fun Avatar(
 
     // The fade-in never finishes drawing in a Picture-in-Picture window and leaves the avatar empty.
     val isInPictureInPicture = rememberIsInPipMode()
-    CoilImage(
+    val context = LocalContext.current
+    val request = remember(context, imageUrl, imageRequestSize, isInPictureInPicture) {
+        ImageRequest.Builder(context)
+            .data(imageUrl)
+            .size(imageRequestSize.toCoilSize())
+            .crossfade(!isInPictureInPicture)
+            .build()
+    }
+    SubcomposeAsyncImage(
+        model = request,
+        contentDescription = imageDescription,
         modifier = clickableModifier.avatarBorder(shape).clip(shape),
-        imageModel = { imageUrl },
-        imageOptions = ImageOptions(
-            contentDescription = imageDescription,
-            contentScale = imageScale,
-            requestSize = imageRequestSize,
-        ),
-        previewPlaceholder = painterResource(id = previewModePlaceholder),
-        // rememberImageComponent keeps its first instance, so the key rebuilds it when the mode changes.
-        component = key(isInPictureInPicture) {
-            rememberImageComponent {
-                if (!isInPictureInPicture) {
-                    +CrossfadePlugin()
-                }
-                loadingPlaceholder?.let {
-                    +PlaceholderPlugin.Loading(painterResource(id = it))
-                }
+        contentScale = imageScale,
+        loading = if (loadingPlaceholder != null) {
+            {
+                Image(
+                    painter = painterResource(id = loadingPlaceholder),
+                    contentDescription = null,
+                    contentScale = imageScale,
+                )
             }
+        } else {
+            null
         },
-        failure = {
+        error = {
             InitialsAvatar(
                 modifier = modifier,
                 text = fallbackText.orEmpty(),
@@ -131,6 +134,10 @@ internal fun Avatar(
         },
     )
 }
+
+/** Requests the original size unless both dimensions are set. */
+private fun IntSize.toCoilSize(): Size =
+    if (width > 0 && height > 0) Size(width, height) else Size.ORIGINAL
 
 @Composable
 private fun Modifier.avatarBorder(shape: Shape): Modifier =

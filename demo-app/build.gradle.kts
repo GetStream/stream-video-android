@@ -270,10 +270,8 @@ dependencies {
     implementation(libs.androidx.compose.material)
     implementation(libs.androidx.compose.material.iconsExtended)
     implementation(libs.androidx.hilt.navigation)
-    implementation(libs.landscapist.coil)
     implementation(libs.accompanist.permission)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.coil.compose)
 
     // QR code
     implementation(libs.androidx.camera.core)

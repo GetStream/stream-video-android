@@ -211,7 +211,7 @@ public final class io/getstream/video/android/xml/font/VideoStyle {
 }
 
 public final class io/getstream/video/android/xml/imageloading/CoilDisposable : io/getstream/video/android/xml/utils/Disposable {
-	public fun <init> (Lcoil/request/Disposable;)V
+	public fun <init> (Lcoil3/request/Disposable;)V
 	public fun dispose ()V
 	public fun isDisposed ()Z
 }
@@ -222,17 +222,18 @@ public abstract interface class io/getstream/video/android/xml/imageloading/Imag
 
 public abstract interface class io/getstream/video/android/xml/imageloading/StreamCoilImageLoaderFactory {
 	public static final field Companion Lio/getstream/video/android/xml/imageloading/StreamCoilImageLoaderFactory$Companion;
-	public abstract fun imageLoader (Landroid/content/Context;)Lcoil/ImageLoader;
+	public abstract fun imageLoader (Landroid/content/Context;)Lcoil3/ImageLoader;
 }
 
 public final class io/getstream/video/android/xml/imageloading/StreamCoilImageLoaderFactory$Companion {
 	public final fun defaultFactory ()Lio/getstream/video/android/xml/imageloading/StreamCoilImageLoaderFactory;
 }
 
-public final class io/getstream/video/android/xml/imageloading/StreamImageLoaderFactory : coil/ImageLoaderFactory {
-	public fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun newImageLoader ()Lcoil/ImageLoader;
+public final class io/getstream/video/android/xml/imageloading/StreamImageLoaderFactory : coil3/SingletonImageLoader$Factory {
+	public fun <init> ()V
+	public fun <init> (Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun newImageLoader (Landroid/content/Context;)Lcoil3/ImageLoader;
 }
 
 public final class io/getstream/video/android/xml/initializer/VideoUIInitializer : androidx/startup/Initializer {
