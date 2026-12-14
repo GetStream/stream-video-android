@@ -17,6 +17,17 @@
 package io.getstream.video.android.core.model
 
 import io.getstream.video.android.core.Call
+import stream.video.sfu.models.Codec
+import stream.video.sfu.models.PublishOption
+import stream.video.sfu.models.TrackType
+
+/**
+ * Baseline H.264, packetization-mode 1. The SFU only moves a preferred codec to the front when
+ * it matches a profile the device offers. An H.264 name with an empty fmtp does not match, so
+ * [VideoCodec.H264] is sent as this profile.
+ */
+private const val H264_BASELINE_FMTP =
+    "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"
 
 /**
  * Options to configure video publishing.
@@ -31,7 +42,21 @@ data class PreferredVideoPublishOptions(
     val codec: VideoCodec? = null,
     val maxBitrate: Int? = null,
     val maxSimulcastLayers: Int? = null,
-)
+) {
+    /**
+     * Camera option placed on the SFU join request. Null when nothing was requested.
+     */
+    internal fun toCameraPublishOption(): PublishOption? {
+        if (codec == null && maxBitrate == null && maxSimulcastLayers == null) return null
+        val fmtp = if (codec == VideoCodec.H264) H264_BASELINE_FMTP else ""
+        return PublishOption(
+            track_type = TrackType.TRACK_TYPE_VIDEO,
+            codec = codec?.let { Codec(name = it.name, fmtp = fmtp) },
+            bitrate = maxBitrate ?: 0,
+            max_spatial_layers = maxSimulcastLayers ?: 0,
+        )
+    }
+}
 
 /**
  * Options to configure video subscription.

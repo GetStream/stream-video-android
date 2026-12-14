@@ -34,6 +34,8 @@ import io.getstream.video.android.core.call.SfuConnectFailureCause
 import io.getstream.video.android.core.call.SfuConnectionResult
 import io.getstream.video.android.core.call.connection.Publisher
 import io.getstream.video.android.core.errors.VideoErrorCode
+import io.getstream.video.android.core.model.PreferredVideoPublishOptions
+import io.getstream.video.android.core.model.VideoCodec
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -53,6 +55,7 @@ import org.junit.Before
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
+import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.WebsocketReconnectStrategy
 
 /**
@@ -99,7 +102,9 @@ class CallReconnectorTest {
         every { state._connection } returns connectionFlow
     }
 
-    private fun reconnector() = CallReconnector(
+    private fun reconnector(
+        preferredPublishOptions: () -> List<PublishOption> = { emptyList() },
+    ) = CallReconnector(
         clientImpl = clientImpl,
         sessionManager = sessionManager,
         sessionFactory = sessionFactory,
@@ -110,6 +115,7 @@ class CallReconnectorTest {
         sessionMonitor = { sessionMonitor },
         type = "default",
         id = "call-id",
+        preferredPublishOptions = preferredPublishOptions,
     )
 
     @Test
@@ -257,6 +263,36 @@ class CallReconnectorTest {
 
         assertThat(sessionManager.session.value).isSameInstanceAs(newSession)
         verify { sessionMonitor.monitorSession(joinResponse) }
+    }
+
+    @Test
+    fun `rejoin and migrate pass the preferred camera codec`() = runTest(testDispatcher) {
+        val oldSession = mockk<RtcSession>(relaxed = true)
+        val newSession = mockk<RtcSession>(relaxed = true)
+        val joinResponse = mockk<JoinCallResponse>(relaxed = true)
+        prepareRejoinOrMigrate(oldSession, newSession, joinResponse)
+        coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+        val option = PreferredVideoPublishOptions(codec = VideoCodec.VP8).toCameraPublishOption()!!
+        val target = reconnector(preferredPublishOptions = { listOf(option) })
+
+        target.reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+            "rejoin",
+        )
+        advanceUntilIdle()
+        sessionManager.setActiveSession(oldSession)
+        target.reconnect(
+            WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE,
+            "migrate",
+        )
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) {
+            newSession.connectInternal(
+                any(),
+                match { options -> options?.singleOrNull()?.codec?.name == "VP8" },
+            )
+        }
     }
 
     @Test

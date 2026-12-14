@@ -99,6 +99,7 @@ import io.getstream.video.android.core.internal.module.restoreCoordinatorRequest
 import io.getstream.video.android.core.logging.LoggingLevel
 import io.getstream.video.android.core.model.EdgeData
 import io.getstream.video.android.core.model.MuteUsersData
+import io.getstream.video.android.core.model.PreferredVideoPublishOptions
 import io.getstream.video.android.core.model.QueriedCalls
 import io.getstream.video.android.core.model.QueriedMembers
 import io.getstream.video.android.core.model.RejectReason
@@ -217,6 +218,11 @@ internal class StreamVideoClient internal constructor(
         coordinatorConnectionModule.api,
         scope,
     ),
+    /**
+     * Camera publish preference for every call that has not called
+     * [Call.updatePreferredPublishOptions].
+     */
+    internal val preferredVideoPublishOptions: PreferredVideoPublishOptions? = null,
 ) : StreamVideo, NotificationHandler by streamNotificationManager {
 
     private var locationJob: Deferred<Result<String>>? = null

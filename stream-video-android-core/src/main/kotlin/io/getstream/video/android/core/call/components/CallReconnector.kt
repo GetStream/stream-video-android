@@ -42,6 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import stream.video.sfu.event.ReconnectDetails
+import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -101,6 +102,7 @@ internal class CallReconnector(
     private val sessionMonitor: () -> SessionMonitor,
     private val type: String,
     private val id: String,
+    private val preferredPublishOptions: () -> List<PublishOption> = { emptyList() },
 ) {
     private val logger by taggedLogger("Call:Reconnector:$type:$id")
 
@@ -593,6 +595,7 @@ internal class CallReconnector(
 
         val cred = joinResponse.value.credentials
         val currentOptions = oldSession.publisher.value?.currentOptions()
+        val publishOptions = preferredPublishOptions().takeIf { it.isNotEmpty() } ?: currentOptions
         logger.i { "Rejoin SFU ${oldSession.sfuUrl} to ${cred.server.url}" }
 
         sessionManager.sessionId = UUID.randomUUID().toString()
@@ -621,7 +624,7 @@ internal class CallReconnector(
         return when (
             val result = newSession.connectInternal(
                 reconnectDetails,
-                currentOptions,
+                publishOptions,
             )
         ) {
             is SfuConnectionResult.Success -> {
@@ -660,6 +663,7 @@ internal class CallReconnector(
 
         val cred = joinResponse.value.credentials
         val currentOptions = oldSession.publisher.value?.currentOptions()
+        val publishOptions = preferredPublishOptions().takeIf { it.isNotEmpty() } ?: currentOptions
         val oldSfuName = oldSession.sfuName
         logger.i { "[reconnectMigrate] Migrate SFU $oldSfuName to ${cred.server.edgeName}" }
 
@@ -690,7 +694,7 @@ internal class CallReconnector(
         return try {
             val result = newSession.connectInternal(
                 reconnectDetails,
-                currentOptions,
+                publishOptions,
             )
             when (result) {
                 is SfuConnectionResult.Success -> {

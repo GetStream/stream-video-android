@@ -47,6 +47,8 @@ import io.getstream.video.android.core.events.ParticipantLeftEvent
 import io.getstream.video.android.core.events.SubscriberOfferEvent
 import io.getstream.video.android.core.internal.module.SfuConnectionModule
 import io.getstream.video.android.core.model.IceServer
+import io.getstream.video.android.core.model.PreferredVideoPublishOptions
+import io.getstream.video.android.core.model.VideoCodec
 import io.getstream.video.android.core.socket.common.ConnectionConf
 import io.getstream.video.android.core.socket.sfu.SfuSocketConnection
 import io.getstream.video.android.core.socket.sfu.state.SfuSocketState
@@ -271,6 +273,62 @@ class RtcSessionTest2 {
                 mockSocketConnection.connect(
                     match { request ->
                         request.session_id == sessionId && request.token == sfuToken
+                    },
+                )
+            }
+        }
+
+    @Test
+    fun `connectInternal puts preferred publish options on the join request`() =
+        runTest(testDispatcher) {
+            val sfuSocketStateFlow = MutableStateFlow<SfuSocketState>(
+                SfuSocketState.Disconnected.Stopped,
+            )
+            val mockSocketConnection = mockk<SfuSocketConnection>(relaxed = true)
+            every { mockSocketConnection.state() } returns sfuSocketStateFlow
+            coEvery { mockSocketConnection.connect(any()) } coAnswers {
+                sfuSocketStateFlow.value = SfuSocketState.Connected(mockk(relaxed = true))
+            }
+            val sfuSocketModule = mockk<SfuConnectionModule>(relaxed = true)
+            every { sfuSocketModule.socketConnection } returns mockSocketConnection
+
+            val rtcSession = spyk(
+                RtcSession(
+                    client = mockStreamVideo,
+                    powerManager = mockPowerManager,
+                    call = mockCall,
+                    sessionManager = CallSessionManager(),
+                    sessionId = "test-session-id",
+                    apiKey = "test-api-key",
+                    lifecycle = mockLifecycle,
+                    sfuUrl = "https://test-sfu.stream.com",
+                    sfuWsUrl = "wss://test-sfu.stream.com",
+                    sfuToken = "fake-sfu-token",
+                    sfuName = "test-sfu-edge",
+                    clientImpl = mockVideoClient,
+                    coroutineScope = testScope,
+                    remoteIceServers = emptyList(),
+                    sfuConnectionModuleProvider = { sfuSocketModule },
+                    sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+                ),
+            )
+            coJustRun { rtcSession.sendCallStats(any(), any()) }
+            val option = PreferredVideoPublishOptions(
+                codec = VideoCodec.H264,
+                maxBitrate = 1_500_000,
+                maxSimulcastLayers = 3,
+            ).toCameraPublishOption()!!
+
+            rtcSession.connectInternal(options = listOf(option))
+
+            coVerify {
+                mockSocketConnection.connect(
+                    match { request ->
+                        val preferred = request.preferred_publish_options.single()
+                        preferred.codec?.name == "H264" &&
+                            preferred.codec?.fmtp?.contains("42e01f") == true &&
+                            preferred.bitrate == 1_500_000 &&
+                            preferred.max_spatial_layers == 3
                     },
                 )
             }

@@ -28,6 +28,7 @@ import io.getstream.video.android.core.call.hls.HlsPlayerFactory
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
 import io.getstream.video.android.core.logging.LoggingLevel
+import io.getstream.video.android.core.model.PreferredVideoPublishOptions
 import io.getstream.video.android.core.notifications.NotificationConfig
 import io.getstream.video.android.core.notifications.internal.StreamNotificationManager
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfig
@@ -181,6 +182,12 @@ public class StreamVideoBuilder @JvmOverloads constructor(
     private val rejectCallWhenBusy: Boolean = false,
     private val ringStatePolling: RingStatePollingConfig? = RingStatePollingConfig(),
     private val hlsPlayerFactory: HlsPlayerFactory? = null,
+    /**
+     * Codec, bitrate and simulcast depth to prefer for the camera on every call.
+     * A call replaces this with [Call.updatePreferredPublishOptions] before [Call.join].
+     * H.264 is requested as baseline, packetization-mode 1.
+     */
+    private val preferredVideoPublishOptions: PreferredVideoPublishOptions? = null,
 ) {
     private val context: Context = context.applicationContext
     private val scope = UserScope(ClientScope())
@@ -342,6 +349,7 @@ public class StreamVideoBuilder @JvmOverloads constructor(
             tokenRepository = tokenRepository,
             rejectCallWhenBusy = rejectCallWhenBusy,
             hlsPlayerFactory = hlsPlayerFactory,
+            preferredVideoPublishOptions = preferredVideoPublishOptions,
         )
 
         if (user.type == UserType.Guest) {

@@ -86,6 +86,7 @@ import io.getstream.video.android.core.e2ee.E2EEManager
 import io.getstream.video.android.core.e2ee.StreamEncryptionManager
 import io.getstream.video.android.core.events.VideoEventListener
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
+import io.getstream.video.android.core.model.PreferredVideoPublishOptions
 import io.getstream.video.android.core.model.PreferredVideoResolution
 import io.getstream.video.android.core.model.QueriedMembers
 import io.getstream.video.android.core.model.RejectReason
@@ -119,6 +120,7 @@ import org.threeten.bp.OffsetDateTime
 import org.webrtc.EglBase
 import org.webrtc.audio.JavaAudioDeviceModule.AudioSamples
 import stream.video.sfu.models.ClientCapability
+import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.concurrent.ConcurrentHashMap
@@ -460,6 +462,12 @@ public class Call(
         id = id,
     )
 
+    @Volatile
+    private var preferredVideoPublishOptionsOverride: PreferredVideoPublishOptions? = null
+
+    @Volatile
+    private var hasPreferredVideoPublishOptionsOverride: Boolean = false
+
     /** Delegate that owns the unified reconnect state machine (fast / rejoin / migrate). */
     private val reconnector: CallReconnector = CallReconnector(
         clientImpl = clientImpl,
@@ -472,6 +480,7 @@ public class Call(
         sessionMonitor = { sessionMonitor },
         type = type,
         id = id,
+        preferredPublishOptions = { this@Call.preferredPublishOptions() },
     )
 
     /** Delegate that reacts to device connectivity changes (reconnect / leave-on-timeout). */
@@ -597,6 +606,7 @@ public class Call(
                 }
             }
         },
+        preferredPublishOptions = { this@Call.preferredPublishOptions() },
         createHlsStatsReporter = { player, joinResponse ->
             HlsStatsConfig.from(
                 response = joinResponse,
@@ -724,6 +734,27 @@ public class Call(
         enableHlsPlayback,
         callJoinInterceptor,
     )
+
+    /**
+     * Asks the SFU to publish the camera with [options].
+     *
+     * Takes effect on the next join, rejoin and migration. A value set here replaces the default
+     * from [StreamVideoBuilder]. Set it before [join]. H.264 is requested as baseline,
+     * packetization-mode 1, which is the profile moved to the front when the device offers it.
+     */
+    fun updatePreferredPublishOptions(options: PreferredVideoPublishOptions) {
+        preferredVideoPublishOptionsOverride = options
+        hasPreferredVideoPublishOptionsOverride = true
+    }
+
+    internal fun preferredPublishOptions(): List<PublishOption> {
+        val options = if (hasPreferredVideoPublishOptionsOverride) {
+            preferredVideoPublishOptionsOverride
+        } else {
+            clientImpl.preferredVideoPublishOptions
+        }
+        return listOfNotNull(options?.toCameraPublishOption())
+    }
 
     suspend fun joinAndRing(
         members: List<String>,
