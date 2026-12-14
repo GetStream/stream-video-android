@@ -19,71 +19,86 @@ package io.getstream.video.android.tutorial.audio
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.CircularProgressIndicator
-import androidx.compose.runtime.collectAsState
+import androidx.compose.material.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.getstream.video.android.compose.permission.LaunchMicrophonePermissions
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.audio.AudioRoomContent
 import io.getstream.video.android.core.RealtimeConnection
-import io.getstream.video.android.core.StreamVideoBuilder
-import io.getstream.video.android.model.User
+import io.getstream.video.android.core.StreamVideo
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        val userToken = "REPLACE_WITH_TOKEN"
-        val userId = "REPLACE_WITH_USER_ID"
-        val callId = "REPLACE_WITH_CALL_ID"
-
-        // step1 - create a user.
-        val user = User(
-            id = userId, // any string
-            name = "Tutorial", // name and image are used in the UI
-            role = "admin",
-        )
-
-        // step2 - initialize StreamVideo. For a production app we recommend adding the client to your Application class or di module.
-        val client = StreamVideoBuilder(
-            context = applicationContext,
-            apiKey = "hd8szvscpxvd", // demo API key
-            user = user,
-            token = userToken,
-        ).build()
+        // step1 & step2 - the user and the StreamVideo client are created once in [AudioApp].
+        val client = StreamVideo.instance()
 
         setContent {
-            // step3 - join a call, which type is `default` and id is `123`.
-            val call = client.call("audio_room", callId)
+            // step3 - join a call, which type is `audio_room`.
+            val call = remember { client.call("audio_room", TutorialCredentials.CALL_ID) }
             val scope = rememberCoroutineScope()
+            var joinError by remember { mutableStateOf<String?>(null) }
             LaunchMicrophonePermissions(call = call) {
                 scope.launch {
-                    call.join(create = true)
+                    call.join(create = true).onError { joinError = it.message }
                 }
             }
 
             // step4 - apply VideoTheme
             VideoTheme {
-                val connect by call.state.connection.collectAsState()
+                val connect by call.state.connection.collectAsStateWithLifecycle()
 
-                // step5 - render AudioRoom
-                if (connect == RealtimeConnection.Connected) {
-                    AudioRoomContent(
-                        call = call,
-                        title = "Audio Room Number 05",
-                        onLeaveRoom = {
-                            call.leave()
-                            finish()
-                        },
-                    )
-                } else {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                // keeps the content clear of the system bars and display cutouts
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(VideoTheme.colors.backgroundCoreApp)
+                        .safeDrawingPadding(),
+                ) {
+                    val error = joinError
+                    // step5 - render AudioRoom
+                    if (error != null) {
+                        Text(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(30.dp),
+                            text = "Couldn't join the audio room: $error",
+                            color = VideoTheme.colors.textPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                    } else if (connect == RealtimeConnection.Connected) {
+                        AudioRoomContent(
+                            call = call,
+                            title = "Audio Room Number 05",
+                            onLeaveRoom = {
+                                call.leave()
+                                finish()
+                            },
+                            onBackPressed = {
+                                call.leave()
+                                finish()
+                            },
+                        )
+                    } else {
                         CircularProgressIndicator(
                             modifier = Modifier.align(Alignment.Center),
                             color = VideoTheme.colors.accentPrimary,

@@ -21,9 +21,11 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -73,6 +76,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import org.json.JSONException
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -83,6 +88,7 @@ import java.util.UUID
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val resultLauncher = defaultPermissionLauncher()
 
@@ -91,11 +97,21 @@ class MainActivity : ComponentActivity() {
                 var selectedUser by remember { mutableStateOf(RingingApp.currentUser) }
                 when (selectedUser) {
                     null -> LoginScreen(onUserSelected = { user ->
-                        RingingApp.login(applicationContext, user)
-                        // For the simplicity of the tutorial, we are requesting the required permissions here.
-                        // In a real app, you should request the permissions when needed.
-                        resultLauncher.requestDefaultPermissions()
-                        selectedUser = user
+                        lifecycleScope.launch {
+                            try {
+                                RingingApp.login(applicationContext, user)
+                            } catch (e: IOException) {
+                                showLoginError(e)
+                                return@launch
+                            } catch (e: JSONException) {
+                                showLoginError(e)
+                                return@launch
+                            }
+                            // For the simplicity of the tutorial, we are requesting the required permissions here.
+                            // In a real app, you should request the permissions when needed.
+                            resultLauncher.requestDefaultPermissions()
+                            selectedUser = user
+                        }
                     })
 
                     else -> HomeScreen(
@@ -114,6 +130,11 @@ class MainActivity : ComponentActivity() {
         }
 
         observeIncomingCall()
+    }
+
+    private fun showLoginError(e: Exception) {
+        Log.e("MainActivity", "Login failed", e)
+        Toast.makeText(this, "Login failed: ${e.message}", Toast.LENGTH_LONG).show()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -167,7 +188,9 @@ fun LoginScreen(onUserSelected: (TutorialUser) -> Unit) {
         color = VideoTheme.colors.backgroundCoreSurfaceDefault,
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding(),
         ) {
             Text(
                 text = "Select a User",
@@ -191,7 +214,11 @@ fun HomeScreen(onLogoutClick: () -> Unit, onDialClick: (callees: List<String>) -
         modifier = Modifier.fillMaxSize(),
         color = VideoTheme.colors.backgroundCoreSurfaceDefault,
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding(),
+        ) {
             HomeHeader(onLogoutClick)
             Spacer(modifier = Modifier.weight(1f))
             var callees by remember { mutableStateOf(RingingApp.callees) }

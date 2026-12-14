@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.call.controls.actions.ToggleCameraAction
 import io.getstream.video.android.compose.ui.components.call.controls.actions.ToggleMicrophoneAction
@@ -85,8 +85,8 @@ fun LiveButton(
             )
         }
 
-        val isCameraEnabled by call.camera.isEnabled.collectAsState()
-        val isMicrophoneEnabled by call.microphone.isEnabled.collectAsState()
+        val isCameraEnabled by call.camera.isEnabled.collectAsStateWithLifecycle()
+        val isMicrophoneEnabled by call.microphone.isEnabled.collectAsStateWithLifecycle()
 
         Row(modifier = Modifier.align(Alignment.CenterEnd)) {
             ToggleCameraAction(

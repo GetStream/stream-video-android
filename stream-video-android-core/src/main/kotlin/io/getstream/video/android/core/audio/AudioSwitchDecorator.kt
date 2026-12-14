@@ -59,6 +59,17 @@ internal class AudioSwitchDecorator(private val controller: AudioSwitchControlle
         scope.launch { controller.stop() }
     }
 
+    fun stop(releaseActiveAudioRouting: Boolean) {
+        val scope = ensureScope() ?: return
+        scope.launch {
+            if (releaseActiveAudioRouting) {
+                controller.stop()
+            } else {
+                controller.stop(releaseActiveAudioRouting = false)
+            }
+        }
+    }
+
     override fun selectDevice(audioDevice: StreamAudioDevice?) {
         val scope = ensureScope() ?: return
         scope.launch { controller.selectDevice(audioDevice) }

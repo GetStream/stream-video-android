@@ -120,4 +120,40 @@ class SfuSocketStateServiceTest {
         service.onConnectionEstablished(mockk<JoinCallResponseEvent>(relaxed = true))
         assertThat(service.currentState).isInstanceOf(SfuSocketState.Connected::class.java)
     }
+
+    @Test
+    fun `SOCKET_CLOSED network error in DisconnectedByRequest stays DisconnectedByRequest`() =
+        runTest {
+            val service = SfuSocketStateService()
+            service.onConnect(conf)
+            service.onRequiredDisconnect()
+            assertThat(service.currentState)
+                .isEqualTo(SfuSocketState.Disconnected.DisconnectedByRequest)
+
+            service.onNetworkError(
+                Error.NetworkError.fromVideoErrorCode(VideoErrorCode.SOCKET_CLOSED),
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED,
+            )
+
+            assertThat(service.currentState)
+                .isEqualTo(SfuSocketState.Disconnected.DisconnectedByRequest)
+        }
+
+    @Test
+    fun `SOCKET_CLOSED network error in NetworkDisconnected stays NetworkDisconnected`() =
+        runTest {
+            val service = SfuSocketStateService()
+            service.onConnect(conf)
+            service.onNetworkNotAvailable()
+            assertThat(service.currentState)
+                .isEqualTo(SfuSocketState.Disconnected.NetworkDisconnected)
+
+            service.onNetworkError(
+                Error.NetworkError.fromVideoErrorCode(VideoErrorCode.SOCKET_CLOSED),
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_UNSPECIFIED,
+            )
+
+            assertThat(service.currentState)
+                .isEqualTo(SfuSocketState.Disconnected.NetworkDisconnected)
+        }
 }

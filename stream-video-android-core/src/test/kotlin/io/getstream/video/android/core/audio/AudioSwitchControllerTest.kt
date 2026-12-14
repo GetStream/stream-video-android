@@ -45,6 +45,7 @@ class AudioSwitchControllerTest {
         mockkConstructor(StreamAudioSwitch::class)
         every { anyConstructed<StreamAudioSwitch>().start(any()) } just runs
         every { anyConstructed<StreamAudioSwitch>().stop() } just runs
+        every { anyConstructed<StreamAudioSwitch>().stopKeepingAudioRouting() } just runs
         every { anyConstructed<StreamAudioSwitch>().selectDevice(any()) } just runs
 
         listener = { _, _ -> }
@@ -98,5 +99,25 @@ class AudioSwitchControllerTest {
         controller.selectDevice(device)
 
         verify(exactly = 0) { anyConstructed<StreamAudioSwitch>().selectDevice(any()) }
+    }
+
+    @Test
+    fun `stop without releasing active routing tears down tracking but keeps the audio routing`() {
+        controller.start()
+
+        controller.stop(releaseActiveAudioRouting = false)
+
+        verify(exactly = 1) { anyConstructed<StreamAudioSwitch>().stopKeepingAudioRouting() }
+        verify(exactly = 0) { anyConstructed<StreamAudioSwitch>().stop() }
+    }
+
+    @Test
+    fun `stop releasing active routing stops AudioSwitch`() {
+        controller.start()
+
+        controller.stop(releaseActiveAudioRouting = true)
+
+        verify(exactly = 1) { anyConstructed<StreamAudioSwitch>().stop() }
+        verify(exactly = 0) { anyConstructed<StreamAudioSwitch>().stopKeepingAudioRouting() }
     }
 }

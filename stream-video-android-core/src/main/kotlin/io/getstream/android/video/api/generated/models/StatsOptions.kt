@@ -25,6 +25,7 @@ package io.getstream.android.video.api.generated.models
 
 import com.squareup.moshi.FromJson
 import com.squareup.moshi.Json
+import com.squareup.moshi.JsonClass
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonReader
 import com.squareup.moshi.JsonWriter
@@ -33,10 +34,17 @@ import com.squareup.moshi.ToJson
 /**
  * 
  */
+@JsonClass(generateAdapter = true)
 public data class StatsOptions (
     @Json(name = "enable_rtc_stats")
     public val enableRtcStats: Boolean,
 
     @Json(name = "reporting_interval_ms")
-    public val reportingIntervalMs: Int
+    public val reportingIntervalMs: Int,
+
+    @Json(name = "enable_hls_stats")
+    public val enableHlsStats: Boolean? = null,
+
+    @Json(name = "reporting_hls_interval_ms")
+    public val reportingHlsIntervalMs: Int? = null
 )

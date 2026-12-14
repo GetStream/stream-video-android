@@ -35,30 +35,78 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.util.Consumer
+import io.getstream.log.StreamLog
 import io.getstream.video.android.core.Call
+import io.getstream.video.android.core.CallLeaveReason
+import io.getstream.video.android.core.SdkCause
 import io.getstream.video.android.core.model.ScreenSharingSession
 import io.getstream.video.android.core.pip.PictureInPictureConfiguration
 
+/**
+ * Tries to move the host activity into Picture-in-Picture mode.
+ *
+ * @return `true` if the activity entered (or already is in) Picture-in-Picture mode, `false` if
+ * the device does not support it or there is no activity to enter it with.
+ */
 @Suppress("DEPRECATION")
 internal fun enterPictureInPicture(
     context: Context,
     call: Call,
     pictureInPictureConfiguration: PictureInPictureConfiguration,
-) {
-    if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val currentOrientation = context.resources.configuration.orientation
-            val screenSharing = call.state.screenSharingSession.value
-            val params =
-                getPictureInPictureParams(
-                    getAspect(currentOrientation, screenSharing),
-                    pictureInPictureConfiguration,
-                )
+): Boolean {
+    if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+        return false
+    }
+    val activity = context.findActivity() ?: return false
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val currentOrientation = context.resources.configuration.orientation
+        val screenSharing = call.state.screenSharingSession.value
+        val params =
+            getPictureInPictureParams(
+                getAspect(currentOrientation, screenSharing),
+                pictureInPictureConfiguration,
+            )
 
-            context.findActivity()?.enterPictureInPictureMode(params.build())
-        } else {
-            context.findActivity()?.enterPictureInPictureMode()
-        }
+        activity.enterPictureInPictureMode(params.build()) || activity.isInPictureInPictureMode
+    } else {
+        activity.enterPictureInPictureMode()
+        true
+    }
+}
+
+/**
+ * Handles a system back press for content that supports Picture-in-Picture.
+ *
+ * When Picture-in-Picture is enabled the activity is moved to PiP. If that is not possible (the
+ * device does not support it, there is no activity, or it was refused) [onBackPressed] is invoked
+ * so back never becomes a silent no-op. If entering PiP throws, the call is left with a
+ * `PIP_ERROR` reason and [onBackPressed] is invoked as well.
+ */
+internal fun handlePictureInPictureBackPress(
+    context: Context,
+    call: Call,
+    pictureInPictureConfiguration: PictureInPictureConfiguration,
+    tag: String,
+    onBackPressed: () -> Unit,
+) {
+    if (!pictureInPictureConfiguration.enable) {
+        onBackPressed.invoke()
+        return
+    }
+    val enteredPictureInPicture = try {
+        enterPictureInPicture(context = context, call = call, pictureInPictureConfiguration)
+    } catch (e: Exception) {
+        StreamLog.e(tag = tag) { e.stackTraceToString() }
+        call.leave(
+            CallLeaveReason.SdkDriven(
+                SdkCause.PIP_ERROR,
+                "Error in Pip: ${e.message}",
+            ),
+        )
+        false
+    }
+    if (!enteredPictureInPicture) {
+        onBackPressed.invoke()
     }
 }
 

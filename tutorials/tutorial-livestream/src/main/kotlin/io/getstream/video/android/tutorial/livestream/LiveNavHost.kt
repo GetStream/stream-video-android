@@ -16,13 +16,11 @@
 
 package io.getstream.video.android.tutorial.livestream
 
-import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -30,15 +28,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import io.getstream.log.Priority
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.core.StreamVideo
-import io.getstream.video.android.core.StreamVideoBuilder
-import io.getstream.video.android.core.logging.LoggingLevel
-import io.getstream.video.android.core.notifications.NotificationConfig
-import io.getstream.video.android.core.notifications.internal.service.CallServiceConfigRegistry
-import io.getstream.video.android.core.notifications.internal.service.DefaultCallConfigurations
-import io.getstream.video.android.model.User
 
 @Composable
 fun LiveNavHost(
@@ -46,41 +37,15 @@ fun LiveNavHost(
     navController: NavHostController = rememberNavController(),
     startDestination: String = LiveScreens.Main.destination,
 ) {
-    val context = LocalContext.current
-    val userId = "Darth_Krayt"
-    val userToken = StreamVideo.devToken(userId)
-
-    // step1 - create a user.
-    val user = User(
-        id = userId, // any string
-        name = "Tutorial", // name and image are used in the UI
-        role = "admin",
-    )
-
-    val callServiceConfigRegistry = CallServiceConfigRegistry()
-    callServiceConfigRegistry.register(DefaultCallConfigurations.getLivestreamCallServiceConfig())
-
-    // step2 - initialize StreamVideo. For a production app we recommend adding the client to your Application class or di module.
-    val client = StreamVideoBuilder(
-        context = context,
-        apiKey = "k436tyde94hj", // demo API key
-        user = user,
-        token = userToken,
-        ensureSingleInstance = false,
-        callServiceConfigRegistry = callServiceConfigRegistry,
-        loggingLevel = LoggingLevel(priority = Priority.VERBOSE),
-        notificationConfig = NotificationConfig(
-            notificationHandler = LiveStreamNotificationHandler(
-                context.applicationContext as Application,
-            ),
-        ),
-    ).build()
+    // The user and the StreamVideo client are created once in [LiveApp].
+    val client = StreamVideo.instance()
 
     NavHost(
         modifier = modifier
             .fillMaxSize()
             .background(VideoTheme.colors.backgroundCoreApp)
-            .systemBarsPadding(),
+            // keeps the content clear of the system bars, display cutouts and the keyboard
+            .safeDrawingPadding(),
         navController = navController,
         startDestination = startDestination,
     ) {

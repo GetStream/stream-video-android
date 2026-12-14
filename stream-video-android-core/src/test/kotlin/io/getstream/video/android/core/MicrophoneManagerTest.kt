@@ -30,6 +30,7 @@ import io.getstream.android.video.api.generated.models.AudioSettingsResponse
 import io.getstream.android.video.api.generated.models.CallSettingsResponse
 import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.video.android.core.audio.AudioHandler
+import io.getstream.video.android.core.audio.AudioSwitchDecorator
 import io.getstream.video.android.core.audio.StreamAudioDevice
 import io.getstream.video.android.core.audio.UsbAudioInputDevice
 import io.getstream.video.android.core.call.RtcSession
@@ -41,12 +42,17 @@ import io.getstream.webrtc.AudioTrack
 import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
 import io.mockk.slot
 import io.mockk.spyk
+import io.mockk.unmockkConstructor
 import io.mockk.verify
 import io.mockk.verifyOrder
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -215,6 +221,137 @@ class MicrophoneManagerTest {
     }
 
     @Test
+    fun `disableWithoutSetup updates status and disables existing track without running setup`() {
+        val mediaManager = mockMediaManager()
+        val microphoneManager =
+            spyk(MicrophoneManager(mediaManager, audioUsageProvider))
+
+        microphoneManager.disableWithoutSetup(fromUser = true)
+
+        assertEquals(DeviceStatus.Disabled, microphoneManager.status.value)
+        verify(exactly = 1) { mediaManager.disableAudioTrackIfCreated() }
+        verify(exactly = 0) { microphoneManager.setup(any(), any()) }
+    }
+
+    @Test
+    fun `stopAudioRouting stops telecom wait and is idempotent`() = runTest {
+        val bluetoothEndpoint = mockTelecomEndpoint(
+            type = CallEndpointCompat.TYPE_BLUETOOTH,
+            identifier = ParcelUuid.fromString("77777777-7777-7777-7777-777777777777"),
+            name = "Bluetooth",
+        )
+        val telecomCall = registeredTelecomCall(
+            currentEndpoint = null,
+            availableEndpoints = emptyList(),
+        )
+        val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
+        val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+
+        microphoneManager.select(
+            StreamAudioDevice.BluetoothHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
+        runCurrent()
+
+        microphoneManager.stopAudioRouting()
+        // Calling a second time must be a safe no-op.
+        microphoneManager.stopAudioRouting()
+
+        currentCall.value = telecomCall.copy(availableCallEndpoints = listOf(bluetoothEndpoint))
+        runCurrent()
+
+        assertNull(telecomCall.actionSource.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `cleanup with releaseAudioRouting false cancels telecom wait without throwing`() = runTest {
+        val bluetoothEndpoint = mockTelecomEndpoint(
+            type = CallEndpointCompat.TYPE_BLUETOOTH,
+            identifier = ParcelUuid.fromString("88888888-8888-8888-8888-888888888888"),
+            name = "Bluetooth",
+        )
+        val telecomCall = registeredTelecomCall(
+            currentEndpoint = null,
+            availableEndpoints = emptyList(),
+        )
+        val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
+        val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+
+        microphoneManager.select(
+            StreamAudioDevice.BluetoothHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
+        runCurrent()
+
+        microphoneManager.cleanup(releaseAudioRouting = false)
+
+        currentCall.value = telecomCall.copy(availableCallEndpoints = listOf(bluetoothEndpoint))
+        runCurrent()
+
+        assertNull(telecomCall.actionSource.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `stopAudioRouting stops audio handler once and allows setup to start a new handler later`() {
+        mockkConstructor(AudioSwitchDecorator::class)
+        try {
+            every { anyConstructed<AudioSwitchDecorator>().start() } returns Unit
+            every { anyConstructed<AudioSwitchDecorator>().stop() } returns Unit
+
+            val mediaManager = mockMediaManager()
+            val context = mockk<Context>(relaxed = true)
+            val audioManager = mockk<AudioManager>(relaxed = true)
+            every { mediaManager.context } returns context
+            every { context.getSystemService(any<String>()) } returns audioManager
+            every { context.getSystemService(AudioManager::class.java) } returns audioManager
+            every { context.getSystemServiceName(AudioManager::class.java) } returns
+                Context.AUDIO_SERVICE
+
+            val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+
+            microphoneManager.setup()
+            verify(exactly = 1) { anyConstructed<AudioSwitchDecorator>().start() }
+
+            microphoneManager.stopAudioRouting()
+            microphoneManager.stopAudioRouting()
+            verify(exactly = 1) { anyConstructed<AudioSwitchDecorator>().stop() }
+
+            // Reusing the manager after stopAudioRouting must be able to start a fresh handler.
+            microphoneManager.setup()
+            verify(exactly = 2) { anyConstructed<AudioSwitchDecorator>().start() }
+        } finally {
+            unmockkConstructor(AudioSwitchDecorator::class)
+        }
+    }
+
+    @Test
+    fun `cleanup with releaseAudioRouting false does not stop audio handler`() {
+        mockkConstructor(AudioSwitchDecorator::class)
+        try {
+            every { anyConstructed<AudioSwitchDecorator>().start() } returns Unit
+            every { anyConstructed<AudioSwitchDecorator>().stop() } returns Unit
+
+            val mediaManager = mockMediaManager()
+            val context = mockk<Context>(relaxed = true)
+            val audioManager = mockk<AudioManager>(relaxed = true)
+            every { mediaManager.context } returns context
+            every { context.getSystemService(any<String>()) } returns audioManager
+            every { context.getSystemService(AudioManager::class.java) } returns audioManager
+            every { context.getSystemServiceName(AudioManager::class.java) } returns
+                Context.AUDIO_SERVICE
+
+            val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+
+            microphoneManager.setup()
+            microphoneManager.cleanup(releaseAudioRouting = false)
+
+            verify(exactly = 0) { anyConstructed<AudioSwitchDecorator>().stop() }
+        } finally {
+            unmockkConstructor(AudioSwitchDecorator::class)
+        }
+    }
+
+    @Test
     fun `enable should NOT override status when fromUser is false`() {
         val audioTrack = mockk<AudioTrack>(relaxed = true)
         val microphoneManager = microphoneManagerWithImmediateSetup(audioTrack = audioTrack)
@@ -378,7 +515,7 @@ class MicrophoneManagerTest {
     }
 
     @Test
-    fun `select should not switch telecom endpoint when no matching endpoint exists`() {
+    fun `select should switch telecom endpoint when it appears before two second timeout`() = runTest {
         val bluetoothEndpoint = mockTelecomEndpoint(
             type = CallEndpointCompat.TYPE_BLUETOOTH,
             identifier = ParcelUuid.fromString("33333333-3333-3333-3333-333333333333"),
@@ -386,15 +523,141 @@ class MicrophoneManagerTest {
         )
         val telecomCall = registeredTelecomCall(
             currentEndpoint = null,
-            availableEndpoints = listOf(bluetoothEndpoint),
+            availableEndpoints = emptyList(),
         )
-        val mediaManager = mockMediaManagerWithTelecom(telecomCall)
+        val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
+        val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+        val bluetoothHeadset =
+            StreamAudioDevice.BluetoothHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>())
+
+        microphoneManager.select(bluetoothHeadset)
+
+        assertNull(telecomCall.actionSource.tryReceive().getOrNull())
+
+        runCurrent()
+        advanceTimeBy(1_999)
+        currentCall.value = telecomCall.copy(availableCallEndpoints = listOf(bluetoothEndpoint))
+        runCurrent()
+
+        assertEquals(
+            TelecomCallAction.SwitchAudioEndpoint(bluetoothEndpoint.identifier),
+            telecomCall.actionSource.tryReceive().getOrNull(),
+        )
+    }
+
+    @Test
+    fun `select should stop waiting after two second timeout`() = runTest {
+        val wiredEndpoint = mockTelecomEndpoint(
+            type = CallEndpointCompat.TYPE_WIRED_HEADSET,
+            identifier = ParcelUuid.fromString("44444444-4444-4444-4444-444444444444"),
+            name = "Wired headset",
+        )
+        val telecomCall = registeredTelecomCall(
+            currentEndpoint = null,
+            availableEndpoints = emptyList(),
+        )
+        val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
+        val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
         val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
         microphoneManager.select(
             StreamAudioDevice.WiredHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>()),
         )
+        runCurrent()
+        advanceTimeBy(2_000)
+        runCurrent()
 
+        currentCall.value = telecomCall.copy(availableCallEndpoints = listOf(wiredEndpoint))
+        runCurrent()
+
+        assertNull(telecomCall.actionSource.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `select should discard older pending endpoint switch when a new device is selected`() = runTest {
+        val bluetoothEndpoint = mockTelecomEndpoint(
+            type = CallEndpointCompat.TYPE_BLUETOOTH,
+            identifier = ParcelUuid.fromString("55555555-5555-5555-5555-555555555555"),
+            name = "Bluetooth",
+        )
+        val speakerEndpoint = mockTelecomEndpoint(
+            type = CallEndpointCompat.TYPE_SPEAKER,
+            identifier = ParcelUuid.fromString("66666666-6666-6666-6666-666666666666"),
+            name = "Speaker",
+        )
+        val telecomCall = registeredTelecomCall(
+            currentEndpoint = null,
+            availableEndpoints = emptyList(),
+        )
+        val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
+        val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+
+        microphoneManager.select(
+            StreamAudioDevice.BluetoothHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
+        runCurrent()
+
+        microphoneManager.select(
+            StreamAudioDevice.Speakerphone(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
+        runCurrent()
+
+        currentCall.value = telecomCall.copy(
+            availableCallEndpoints = listOf(bluetoothEndpoint, speakerEndpoint),
+        )
+        runCurrent()
+
+        assertEquals(
+            TelecomCallAction.SwitchAudioEndpoint(speakerEndpoint.identifier),
+            telecomCall.actionSource.tryReceive().getOrNull(),
+        )
+        assertNull(telecomCall.actionSource.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `select should execute only the latest endpoint switch after Bluetooth Speaker Bluetooth selections`() = runTest {
+        val bluetoothEndpoint = mockTelecomEndpoint(
+            type = CallEndpointCompat.TYPE_BLUETOOTH,
+            identifier = ParcelUuid.fromString("55555555-5555-5555-5555-555555555555"),
+            name = "Bluetooth",
+        )
+        val speakerEndpoint = mockTelecomEndpoint(
+            type = CallEndpointCompat.TYPE_SPEAKER,
+            identifier = ParcelUuid.fromString("66666666-6666-6666-6666-666666666666"),
+            name = "Speaker",
+        )
+        val telecomCall = registeredTelecomCall(
+            currentEndpoint = null,
+            availableEndpoints = emptyList(),
+        )
+        val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
+        val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+        val bluetoothHeadset = StreamAudioDevice.BluetoothHeadset(
+            audioDeviceInfo = mockk<AudioDeviceInfo>(),
+        )
+        val speakerphone = StreamAudioDevice.Speakerphone(
+            audioDeviceInfo = mockk<AudioDeviceInfo>(),
+        )
+
+        microphoneManager.select(bluetoothHeadset)
+        runCurrent()
+        microphoneManager.select(speakerphone)
+        runCurrent()
+        microphoneManager.select(bluetoothHeadset)
+        runCurrent()
+
+        currentCall.value = telecomCall.copy(
+            availableCallEndpoints = listOf(bluetoothEndpoint, speakerEndpoint),
+        )
+        runCurrent()
+
+        assertEquals(
+            TelecomCallAction.SwitchAudioEndpoint(bluetoothEndpoint.identifier),
+            telecomCall.actionSource.tryReceive().getOrNull(),
+        )
         assertNull(telecomCall.actionSource.tryReceive().getOrNull())
     }
 
@@ -1065,12 +1328,20 @@ class MicrophoneManagerTest {
     }
 
     private fun mockMediaManagerWithTelecom(telecomCall: TelecomCall.Registered): MediaManagerImpl {
+        return mockMediaManagerWithTelecom(MutableStateFlow(telecomCall))
+    }
+
+    private fun mockMediaManagerWithTelecom(
+        currentCall: MutableStateFlow<TelecomCall>,
+        scope: CoroutineScope? = null,
+    ): MediaManagerImpl {
         val callState = mockk<CallState>(relaxed = true)
         val telecomRepository = mockk<JetpackTelecomRepository>(relaxed = true)
-        every { telecomRepository.currentCall } returns MutableStateFlow<TelecomCall>(telecomCall)
+        every { telecomRepository.currentCall } returns currentCall
         return mockMediaManager(callState = callState).also {
             every { callState.jetpackTelecomRepository } returns telecomRepository
             every { it.speaker } returns mockSpeakerManager(isEnabled = false)
+            if (scope != null) every { it.scope } returns scope
         }
     }
 

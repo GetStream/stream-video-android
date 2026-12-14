@@ -108,6 +108,31 @@ class CallMediaManagerTest {
     }
 
     @Test
+    fun `cleanup with releaseAudioRouting false preserves audio routing`() {
+        manager().cleanup(releaseAudioRouting = false)
+        verify(exactly = 1) { mediaManager.cleanup(releaseAudioRouting = false) }
+        verify(exactly = 0) { mediaManager.cleanup() }
+    }
+
+    @Test
+    fun `releaseAudioRouting delegates to the media manager`() {
+        manager().releaseAudioRouting()
+        verify(exactly = 1) { mediaManager.releaseAudioRouting() }
+    }
+
+    @Test
+    fun `disableLocalCapture disables capture without initializing microphone setup`() {
+        val microphone = mediaManager.microphone
+
+        manager().disableLocalCapture()
+
+        verify { mediaManager.screenShare.disable(fromUser = true) }
+        verify { mediaManager.camera.disable() }
+        verify { microphone.disableWithoutSetup() }
+        verify(exactly = 0) { microphone.disable(any()) }
+    }
+
+    @Test
     fun `recreatePeerConnectionFactory is a no-op when no factory exists`() {
         // No factory created yet -> must not throw and nothing to dispose.
         manager().recreatePeerConnectionFactory()

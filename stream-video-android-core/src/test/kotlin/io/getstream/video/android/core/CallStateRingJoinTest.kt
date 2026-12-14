@@ -17,6 +17,7 @@
 package io.getstream.video.android.core
 
 import com.google.common.truth.Truth.assertThat
+import io.getstream.android.video.api.generated.models.CallSessionResponse
 import io.getstream.android.video.api.generated.models.GetCallRingStateResponse
 import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.result.Result
@@ -97,21 +98,31 @@ internal class CallStateRingJoinTest : TestBase() {
 
     private val at: Instant = Instant.parse("2026-09-16T12:00:00Z")
 
-    private fun ringState(acceptedBy: Map<String, Instant>) = GetCallRingStateResponse(
+    private fun ringState(
+        acceptedBy: Map<String, Instant>,
+        sessionId: String = "session-1",
+    ) = GetCallRingStateResponse(
         callCid = "default:ring-join-test",
         createdByUserId = user.id,
         duration = "0ms",
-        sessionId = "session-1",
+        sessionId = sessionId,
         acceptedBy = acceptedBy,
         rejectedBy = emptyMap(),
         missedBy = emptyMap(),
     )
 
     /** An outgoing ring we started, registered as ringing, with nobody having answered yet. */
-    private fun outgoingRing(): CallState {
+    private fun outgoingRing(sessionId: String = "session-1"): CallState {
         ringingCall.value = call
         val callState = CallState(client, call, user, scope)
-        callState.updateFromResponse(call.toResponse(user.toResponse()))
+        callState.updateFromResponse(
+            call.toResponse(user.toResponse()).copy(
+                session = CallSessionResponse(
+                    anonymousParticipantCount = 0,
+                    id = sessionId,
+                ),
+            ),
+        )
         assertThat(callState.ringingState.value)
             .isEqualTo(RingingState.Outgoing(acceptedByCallee = false))
         return callState
@@ -164,6 +175,19 @@ internal class CallStateRingJoinTest : TestBase() {
         val callState = outgoingRing()
 
         callState.updateFromRingState(ringState(acceptedBy = emptyMap()))
+
+        assertThat(callState.ringingState.value)
+            .isEqualTo(RingingState.Outgoing(acceptedByCallee = false))
+        coVerify(exactly = 0) { call.join(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a polled accept for another session does not start a join`() {
+        val callState = outgoingRing(sessionId = "session-2")
+
+        callState.updateFromRingState(
+            ringState(acceptedBy = mapOf("callee" to at), sessionId = "session-1"),
+        )
 
         assertThat(callState.ringingState.value)
             .isEqualTo(RingingState.Outgoing(acceptedByCallee = false))

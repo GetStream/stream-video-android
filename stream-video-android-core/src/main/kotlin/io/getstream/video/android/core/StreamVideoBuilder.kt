@@ -37,6 +37,7 @@ import io.getstream.android.core.api.subscribe.StreamSubscriptionManager
 import io.getstream.log.AndroidStreamLogger
 import io.getstream.log.StreamLog
 import io.getstream.log.streamLog
+import io.getstream.video.android.core.call.hls.HlsPlayerFactory
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
 import io.getstream.video.android.core.logging.LoggingLevel
@@ -101,7 +102,7 @@ import java.util.concurrent.atomic.AtomicReference
  * @property connectionTimeoutInMs Connection timeout in milliseconds. Applies both to the
  * coordinator/SFU OkHttp clients (HTTP and WebSocket upgrade) and to the SFU join-response
  * wait (time allowed for the SFU to deliver its JoinCallResponse after the socket opens).
- * Defaults to 5s.
+ * Defaults to 10s.
  * @property ensureSingleInstance Verify that only 1 version of the video client exists. Prevents integration mistakes.
  * @property videoDomain URL overwrite to allow for testing against a local instance of video.
  * @property localCoordinatorAddress Local coordinator address (IP:port) to be used for testing. Leave null if not needed.
@@ -124,6 +125,15 @@ import java.util.concurrent.atomic.AtomicReference
  * @property rejectCallWhenBusy Automatically rejects incoming calls when the user is already in another call.
  *          When enabled, the SDK suppresses incoming call notifications.
  *          CallRingEvent will not be propagated if there is an active or ongoing ringing call.
+ * @property hlsPlayerFactory Builds the player when [io.getstream.video.android.core.Call.join]
+ *          is called with `enableHlsPlayback` and the backend serves the call as HLS. Register
+ *          `ExoHlsPlayerFactory` from `stream-video-android-hls`. Null by default. The factory
+ *          is the player, not the opt-in: a join asks for HLS with `enableHlsPlayback`, and
+ *          without a factory that flag is ignored because an HLS grant carries no SFU
+ *          credentials. A call joined over HLS stays on HLS until it is left: if the host stops
+ *          the HLS broadcast, or the viewer is granted permission to publish, the call is not
+ *          moved to WebRTC: leave it and join a new call from [StreamVideo.call] with the same
+ *          type and id.
  *
  * @see build
  * @see ClientState.connection
@@ -141,7 +151,7 @@ public class StreamVideoBuilder @JvmOverloads constructor(
     private val loggingLevel: LoggingLevel = LoggingLevel(),
     private val notificationConfig: NotificationConfig = NotificationConfig(),
     private val ringNotification: ((call: Call) -> Notification?)? = null,
-    private val connectionTimeoutInMs: Long = 5_000,
+    private val connectionTimeoutInMs: Long = DEFAULT_CONNECTION_TIMEOUT_MS,
     private var ensureSingleInstance: Boolean = true,
     private val videoDomain: String = "video.stream-io-api.com",
     private val callServiceConfigRegistry: CallServiceConfigRegistry? = null,
@@ -162,6 +172,7 @@ public class StreamVideoBuilder @JvmOverloads constructor(
     private val connectOnInit: Boolean = true,
     private val rejectCallWhenBusy: Boolean = false,
     private val ringStatePolling: RingStatePollingConfig? = RingStatePollingConfig(),
+    private val hlsPlayerFactory: HlsPlayerFactory? = null,
 ) {
     private val context: Context = context.applicationContext
     private val scope = UserScope(ClientScope())
@@ -389,6 +400,7 @@ public class StreamVideoBuilder @JvmOverloads constructor(
             },
             tokenRepository = tokenRepository,
             rejectCallWhenBusy = rejectCallWhenBusy,
+            hlsPlayerFactory = hlsPlayerFactory,
         )
 
         // Route guest identity adoption into the shared UserRepository now that the client

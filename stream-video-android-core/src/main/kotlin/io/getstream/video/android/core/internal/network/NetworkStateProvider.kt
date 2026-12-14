@@ -55,8 +55,22 @@ public class NetworkStateProvider(
 
         override fun onLost(network: Network) {
             logger.d { "[callback#onLost] #network; onLost :: $network" }
-            isConnected = false
-            listeners.onDisconnected()
+            // Losing a network that is not the active one, e.g. mobile data after Wi-Fi took
+            // over, leaves the device online. No callback follows for the active network, so a
+            // disconnect here would never be undone.
+            if (isAnotherNetworkActive(network)) {
+                logger.d { "[callback#onLost] #network; another network is still active" }
+                return
+            }
+            val currentListeners = synchronized(lock) {
+                if (!isConnected) {
+                    logger.d { "[callback#onLost] #network; already disconnected" }
+                    return
+                }
+                isConnected = false
+                listeners
+            }
+            currentListeners.onDisconnected()
         }
     }
 
@@ -70,14 +84,25 @@ public class NetworkStateProvider(
 
     private fun notifyListenersIfNetworkStateChanged() {
         val isNowConnected = isConnected()
-        if (!isConnected && isNowConnected) {
+        val (becameConnected, currentListeners) = synchronized(lock) {
+            when {
+                !isConnected && isNowConnected -> {
+                    isConnected = true
+                    true to listeners
+                }
+                isConnected && !isNowConnected -> {
+                    isConnected = false
+                    false to listeners
+                }
+                else -> return
+            }
+        }
+        if (becameConnected) {
             logger.d { "[notifyListenersIfNetworkStateChanged] #network; Network connected." }
-            isConnected = true
-            listeners.onConnected()
-        } else if (isConnected && !isNowConnected) {
+            currentListeners.onConnected()
+        } else {
             logger.d { "[notifyListenersIfNetworkStateChanged] #network; Network disconnected." }
-            isConnected = false
-            listeners.onDisconnected()
+            currentListeners.onDisconnected()
         }
     }
 
@@ -91,6 +116,11 @@ public class NetworkStateProvider(
         scope.launch {
             forEach { it.onDisconnected() }
         }
+    }
+
+    private fun isAnotherNetworkActive(lost: Network): Boolean {
+        val active = runCatching { connectivityManager.activeNetwork }.getOrNull()
+        return active != null && active != lost && isConnected()
     }
 
     public fun isConnected(): Boolean {

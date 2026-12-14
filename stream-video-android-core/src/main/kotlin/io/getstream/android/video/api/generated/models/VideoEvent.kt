@@ -41,21 +41,31 @@ public class VideoEventAdapter : JsonAdapter<VideoEvent>() {
     @FromJson
     override fun fromJson(reader: JsonReader): VideoEvent? {
         val peek = reader.peekJson()
-        var eventType: String? = null
-        reader.beginObject()
-        while (reader.hasNext()) {
-            if (reader.nextName() == "type") {
-                eventType = reader.nextString()
-            } else {
-                reader.skipValue()
+        try {
+            var eventType: String? = null
+            reader.beginObject()
+            while (reader.hasNext()) {
+                if (reader.nextName() == "type") {
+                    eventType = reader.nextString()
+                } else {
+                    reader.skipValue()
+                }
             }
-        }
-        reader.endObject()
+            reader.endObject()
 
-        return eventType?.let {
-            peek.use { peekedReader ->
-                io.getstream.android.video.internal.generated.infrastructure.Serializer.moshi.adapter(getSubclass(eventType)).fromJson(peekedReader)
+            val type = eventType ?: return null
+            val subclass = getSubclass(type)
+            // Unknown types have no generated or handwritten adapter. Construct the
+            // placeholder from the type already read. Asking Moshi to reflect this
+            // class throws and the coordinator socket treats that as a fatal parse error.
+            if (subclass == UnsupportedVideoEvent::class.java) {
+                return UnsupportedVideoEvent(type)
             }
+            return io.getstream.android.video.internal.generated.infrastructure.Serializer.moshi
+                .adapter(subclass)
+                .fromJson(peek)
+        } finally {
+            peek.close()
         }
     }
 

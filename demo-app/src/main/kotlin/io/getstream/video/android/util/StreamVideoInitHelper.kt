@@ -34,7 +34,6 @@ import io.getstream.video.android.app
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoBuilder
 import io.getstream.video.android.core.call.CallType
-import io.getstream.video.android.core.internal.ExperimentalStreamVideoApi
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.logging.LoggingLevel
 import io.getstream.video.android.core.moderations.ModerationConfig
@@ -51,6 +50,7 @@ import io.getstream.video.android.core.sounds.enableRingingCallVibrationConfig
 import io.getstream.video.android.data.services.stream.GetAuthDataResponse
 import io.getstream.video.android.data.services.stream.StreamService
 import io.getstream.video.android.datastore.delegate.StreamUserDataStore
+import io.getstream.video.android.hls.ExoHlsPlayerFactory
 import io.getstream.video.android.model.ApiKey
 import io.getstream.video.android.model.StreamCallId
 import io.getstream.video.android.model.User
@@ -370,7 +370,7 @@ object StreamVideoInitHelper {
     }
 
     /** Sets up and returns the [StreamVideo] required to connect to the API. */
-    @OptIn(ExperimentalStreamVideoApi::class, InternalStreamVideoApi::class)
+    @OptIn(InternalStreamVideoApi::class)
     private fun initializeStreamVideo(
         context: Context,
         apiKey: ApiKey,
@@ -410,7 +410,6 @@ object StreamVideoInitHelper {
             apiKey = apiKey,
             user = user,
             token = token,
-            connectionTimeoutInMs = 5_000L,
             loggingLevel = loggingLevel,
             ensureSingleInstance = false,
             localCoordinatorAddress = localCoordinatorAddress,
@@ -505,6 +504,7 @@ object StreamVideoInitHelper {
             telecomConfig = TelecomConfig(context.packageName),
             connectOnInit = false,
             rejectCallWhenBusy = false,
+            hlsPlayerFactory = ExoHlsPlayerFactory(),
         ).apply {
             sfuId?.takeIf { it.isNotBlank() }?.let(::forceSfuId)
         }.build()

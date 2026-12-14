@@ -17,6 +17,7 @@
 package io.getstream.video.android.core.call.components
 
 import com.google.common.truth.Truth.assertThat
+import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.RealtimeConnection
@@ -26,8 +27,13 @@ import io.getstream.video.android.core.internal.network.NetworkStateProvider
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -157,6 +163,137 @@ class CallConnectivityMonitorTest {
         connectionFlow.value = RealtimeConnection.Connected
         advanceTimeBy(2_000)
         advanceUntilIdle()
+
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+    }
+
+    @Test
+    fun `repeated disconnects then reconnect while still reconnecting never leaves`() = runTest(
+        testDispatcher,
+    ) {
+        val listener = listenerOf(monitor())
+
+        // Disconnect at t=0 (deadline t=1000ms), then again at t=500ms (deadline t=1500ms).
+        listener.onDisconnected()
+        advanceTimeBy(500)
+        listener.onDisconnected()
+        advanceTimeBy(250)
+
+        // Network returns at t=750ms while call state is still Reconnecting.
+        listener.onConnected()
+        advanceTimeBy(2_000)
+        advanceUntilIdle()
+
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+        coVerify(exactly = 1) {
+            reconnector.reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_FAST,
+                any(),
+            )
+        }
+    }
+
+    @Test
+    fun `repeated disconnects without reconnect leave once at the second deadline`() = runTest(
+        testDispatcher,
+    ) {
+        val listener = listenerOf(monitor())
+
+        // Disconnect at t=0 (would expire at t=1000ms), then again at t=500ms (expires at t=1500ms).
+        listener.onDisconnected()
+        advanceTimeBy(500)
+        listener.onDisconnected()
+
+        // Past the superseded first deadline (t=1000ms), before the second deadline (t=1500ms).
+        advanceTimeBy(700)
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+
+        // Past the second deadline (t=1500ms).
+        advanceTimeBy(400)
+        advanceUntilIdle()
+
+        val reasonSlot = slot<CallLeaveReason>()
+        verify(exactly = 1) { lifecycle.leave(capture(reasonSlot)) }
+        val backendReason = reasonSlot.captured as CallLeaveReason.Backend
+        assertThat(backendReason.cause).isEqualTo(BackendCause.LEAVE_TIMEOUT_AFTER_DISCONNECT)
+    }
+
+    @Test
+    fun `cancelLeaveTimeout cancels active timer even after repeated disconnects`() = runTest(
+        testDispatcher,
+    ) {
+        val monitor = monitor()
+        val listener = listenerOf(monitor)
+
+        listener.onDisconnected()
+        advanceTimeBy(500)
+        listener.onDisconnected()
+        monitor.cancelLeaveTimeout()
+        advanceTimeBy(2_000)
+        advanceUntilIdle()
+
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+    }
+
+    @Test
+    fun `rapid disconnect then immediate connect cancels timer before it starts`() = runTest(
+        testDispatcher,
+    ) {
+        val listener = listenerOf(monitor())
+
+        listener.onDisconnected()
+        listener.onDisconnected()
+        listener.onConnected()
+        advanceTimeBy(2_000)
+        advanceUntilIdle()
+
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+    }
+
+    @Test
+    fun `unsubscribe cancels active timer and ignores late callbacks until resubscribed`() = runTest(
+        testDispatcher,
+    ) {
+        val monitor = monitor()
+        val listener = listenerOf(monitor)
+
+        monitor.subscribe()
+        listener.onDisconnected()
+        advanceTimeBy(500)
+        monitor.unsubscribe()
+
+        // Late in-flight callbacks arriving after unsubscribe must be ignored.
+        listener.onDisconnected()
+        listener.onConnected()
+        advanceTimeBy(2_000)
+        advanceUntilIdle()
+
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+        coVerify(exactly = 0) { reconnector.reconnect(any(), any()) }
+
+        // Re-subscribing on a subsequent join re-enables disconnect handling.
+        monitor.subscribe()
+        listener.onDisconnected()
+        advanceTimeBy(2_000)
+        advanceUntilIdle()
+
+        verify(exactly = 1) { lifecycle.leave(any<CallLeaveReason>()) }
+    }
+
+    @Test
+    fun `concurrent disconnects followed by connect leave no orphaned timer`() {
+        val monitor = monitor()
+        val listener = listenerOf(monitor)
+
+        runBlocking {
+            List(16) {
+                async(Dispatchers.Default) { listener.onDisconnected() }
+            }.awaitAll()
+            listener.onConnected()
+        }
+
+        testScope.advanceTimeBy(5_000)
+        testScope.advanceUntilIdle()
 
         verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
     }

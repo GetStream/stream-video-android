@@ -243,6 +243,29 @@ fun UserRobot.assertCallDurationView(isDisplayed: Boolean): UserRobot {
     return this
 }
 
+fun UserRobot.assertLocalScreenShareService(running: Boolean): UserRobot {
+    val endTime = System.currentTimeMillis() + 15.seconds
+    var lastDump = ""
+    while (System.currentTimeMillis() < endTime) {
+        lastDump = device.executeShellCommand(
+            "dumpsys activity services StreamScreenShareService",
+        )
+        if (isMediaProjectionForeground(lastDump) == running) return this
+        io.getstream.video.android.uiautomator.sleep(500)
+    }
+    assertEquals(lastDump, running, isMediaProjectionForeground(lastDump))
+    return this
+}
+
+private fun isMediaProjectionForeground(dump: String): Boolean {
+    if (!dump.contains("StreamScreenShareService")) return false
+    if (!dump.contains("isForeground=true")) return false
+    // API 34 prints types=00000020. Newer releases print types=0x00000020.
+    return dump.contains("00000020") ||
+        dump.contains("mediaProjection", ignoreCase = true) ||
+        dump.contains("foregroundServiceType=32")
+}
+
 fun UserRobot.assertParticipantScreenSharingView(isDisplayed: Boolean): UserRobot {
     val screenSharingView = CallPage.ParticipantView.screenSharingView
     if (isDisplayed) {

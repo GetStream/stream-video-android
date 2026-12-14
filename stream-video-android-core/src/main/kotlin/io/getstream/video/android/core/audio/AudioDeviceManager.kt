@@ -53,4 +53,11 @@ internal interface AudioDeviceManager {
      * Stops the device manager (unregisters listeners, etc.)
      */
     fun stop()
+
+    /**
+     * Unregisters the listeners [start] registered without changing the current audio route.
+     * Unlike [stop], it does not clear the communication device, stop Bluetooth SCO or turn the
+     * speakerphone off, so a route another call relies on stays in place.
+     */
+    fun release()
 }

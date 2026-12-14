@@ -467,5 +467,54 @@ class CallStatsTest {
         )
     }
 
+    @Test
+    fun `inbound video stats without jitter do not abort subsequent audio stats`() {
+        val stats = callStats()
+
+        stats.updateFromRTCStats(
+            report(
+                stat(
+                    type = "inbound-rtp",
+                    id = "inbound-video",
+                    timestampUs = 1_000_000,
+                    members = mapOf(
+                        "kind" to "video",
+                        "frameWidth" to 1280L,
+                        "frameHeight" to 720L,
+                        "framesPerSecond" to 30.0,
+                    ),
+                ),
+                inboundAudio(
+                    bytesReceived = 4_000,
+                    timestampUs = 1_000_000,
+                    codecId = "codec-recv",
+                ),
+                codec("codec-recv"),
+            ),
+            isPublisher = false,
+        )
+
+        assertEquals("1280 x 720 @ 30.0 fps", stats.subscriber.resolution.value)
+        assertEquals(4_000L, stats.subscriber.lastAudioBytes)
+        assertEquals(
+            "audio/opus 48000 Hz mono minptime=10;useinbandfec=1",
+            stats.subscriber.audioCodec.value,
+        )
+    }
+
+    @Test
+    fun `resetAudioBitrateBaseline clears previous session counters`() {
+        val stats = callStats()
+
+        stats.subscriber.updateAudioBitrate(bytes = 0, timestampUs = 0.0)
+        stats.subscriber.updateAudioBitrate(bytes = 8_000, timestampUs = 1_000_000.0)
+        assertEquals(64F, stats.subscriber.audioBitrateKbps.value)
+
+        stats.subscriber.resetAudioBitrateBaseline()
+
+        assertNull(stats.subscriber.lastAudioBytes)
+        assertNull(stats.subscriber.lastAudioTimestampUs)
+    }
+
     //endregion
 }

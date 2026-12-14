@@ -20,6 +20,7 @@ import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Direction
 import io.getstream.video.android.pages.CallDetailsPage
 import io.getstream.video.android.pages.CallPage
+import io.getstream.video.android.pages.CallPage.ScreenShareConsent
 import io.getstream.video.android.pages.CallPage.SettingsMenu
 import io.getstream.video.android.pages.DirectCallPage
 import io.getstream.video.android.pages.DirectCallPage.Companion.audioCallButton
@@ -379,6 +380,55 @@ class UserRobot {
         // starting (call.recording_started).
         CallPage.RecordingButtons.leave.waitToAppearAndClick(timeOutMillis = 60.seconds)
         return this
+    }
+
+    fun startScreenSharing(): UserRobot {
+        CallPage.screenShareDisabledToggle.waitToAppearAndClick(timeOutMillis = 15.seconds)
+        acceptScreenShareConsent()
+        CallPage.screenShareEnabledToggle.waitToAppear(timeOutMillis = 15.seconds)
+        CallPage.hangUpButton.waitToAppear()
+        return this
+    }
+
+    fun stopScreenSharing(): UserRobot {
+        CallPage.screenShareEnabledToggle.waitToAppearAndClick()
+        CallPage.screenShareDisabledToggle.waitToAppear(timeOutMillis = 15.seconds)
+        CallPage.hangUpButton.waitToAppear()
+        return this
+    }
+
+    /**
+     * The system consent dialog differs by API level. API 34 shows "Start now".
+     * API 35+ defaults to sharing one app and requires "Share entire screen",
+     * then "Share screen".
+     */
+    private fun acceptScreenShareConsent(): UserRobot {
+        val endTime = System.currentTimeMillis() + 15.seconds
+        while (System.currentTimeMillis() < endTime) {
+            val entireScreen = ScreenShareConsent.shareEntireScreen.isDisplayed()
+            val oneApp = ScreenShareConsent.shareOneApp.isDisplayed()
+            val shareScreen = ScreenShareConsent.shareScreen.isDisplayed()
+            val startNow = ScreenShareConsent.startNow.isDisplayed()
+            when {
+                oneApp && entireScreen -> {
+                    ScreenShareConsent.shareEntireScreen.waitToAppearAndClick()
+                    sleep(500)
+                }
+                entireScreen && shareScreen -> {
+                    ScreenShareConsent.shareScreen.waitToAppearAndClick()
+                    return this
+                }
+                oneApp && ScreenShareConsent.next.isDisplayed() -> {
+                    ScreenShareConsent.shareOneApp.waitToAppearAndClick()
+                }
+                startNow -> {
+                    ScreenShareConsent.startNow.waitToAppearAndClick()
+                    return this
+                }
+                else -> sleep(500)
+            }
+        }
+        error("Screen share consent dialog did not appear")
     }
 
     fun waitForParticipantsOnCall(count: Int = 1, timeOutMillis: Long = 100.seconds): UserRobot {

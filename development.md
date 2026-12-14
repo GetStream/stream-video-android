@@ -71,6 +71,29 @@ public class MyTest : IntegrationTestBase() {
 
 Check the docs on `TestBase`, `TestHelper` and `IntegrationTestBase` for more utility functions for testing.
 
+## E2E tests
+
+The UI E2E tests live in `demo-app/src/androidTestE2etestingDebug` and run the `e2etesting` flavor of the demo app
+(`io.getstream.video.android.e2etesting.debug`) with UiAutomator. The orchestrator clears the app data before every test,
+and the app logs in a random user of the `demo` environment, so no login state or credentials are needed.
+
+Most suites drive the remote participants with [stream-video-buddy](https://github.com/GetStream/stream-video-buddy),
+which CI starts with `bundle exec fastlane start_video_buddy`. `RingingScenariosTests` does not need it: its remote callers
+and callees are `RingingPeer`s, fresh backend users that ring, accept, reject and end calls through the Stream Video REST API,
+with tokens from the same token service the app logs in with. Nothing secret is committed.
+
+Run the ringing scenarios on a connected emulator or device (the app under test must be able to reach
+`pronto.getstream.io` and `video.stream-io-api.com`):
+
+```bash
+./gradlew :demo-app:connectedE2etestingDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=io.getstream.video.android.tests.RingingScenariosTests
+```
+
+Add `#testName` to the class to run a single test. Failed tests are retried up to three times; pass
+`-Pandroid.testInstrumentationRunnerArguments.retryCount=1` to see first-attempt failures when checking a test for flakiness.
+The task installs and uninstalls only the `e2etesting` app, so other demo app installs on the device keep their login.
+
 ## Architecture
 
 The SDK architecture consists of several modules and they depend on each other.

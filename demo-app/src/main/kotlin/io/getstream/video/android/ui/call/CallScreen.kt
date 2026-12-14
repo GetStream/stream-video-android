@@ -401,8 +401,13 @@ fun CallScreen(
                                         },
                                     )
                                     Spacer(modifier = Modifier.size(StreamTokens.spacingXs))
-                                    if (isTablet()) {
+                                    // The control is a tablet layout choice. The e2e flavor also shows it
+                                    // on the phone emulator so the local publisher path can be tested.
+                                    if (isTablet() || StreamBuildFlavorUtil.isE2eTesting) {
                                         ScreenShareToggleAction(
+                                            modifier = Modifier.testTag(
+                                                "Stream_ScreenShareToggle_Enabled_$isScreenSharing",
+                                            ),
                                             active = isScreenSharing,
                                             onCallAction = { action ->
                                                 if (action.isEnabled) {

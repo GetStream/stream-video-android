@@ -17,6 +17,11 @@
 package io.getstream.video.android.pages
 
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import java.util.regex.Pattern
+
+private fun textIgnoringCase(value: String): BySelector =
+    By.text(Pattern.compile(Pattern.quote(value), Pattern.CASE_INSENSITIVE))
 
 class CallPage {
     companion object {
@@ -37,6 +42,8 @@ class CallPage {
         val connectionQualityIndicator = By.res("Stream_ParticipantNetworkQualityIndicator")
         val callInfoView = By.res("Stream_CallInfoView") // duration, recording, reconnecting
         val recordingIcon = By.res("Stream_RecordingIcon")
+        val screenShareEnabledToggle = By.res("Stream_ScreenShareToggle_Enabled_true")
+        val screenShareDisabledToggle = By.res("Stream_ScreenShareToggle_Enabled_false")
         val videoView = By.res("Stream_VideoView")
         val videoViewWithMediaTrack = By.res("Stream_VideoViewWithMediaTrack")
         val raisedHand = By.res("TODO") // https://linear.app/stream/issue/AND-562
@@ -58,6 +65,17 @@ class CallPage {
             val dynamic = By.text("Dynamic")
             val spotlight = By.text("Spotlight")
             val grid = By.text("Grid")
+        }
+    }
+
+    class ScreenShareConsent {
+        companion object {
+            // The system dialog capitalises the whole button ("START NOW") on API 34.
+            val shareEntireScreen = textIgnoringCase("Share entire screen")
+            val shareOneApp = textIgnoringCase("Share one app")
+            val shareScreen = textIgnoringCase("Share screen")
+            val startNow = textIgnoringCase("Start now")
+            val next = textIgnoringCase("Next")
         }
     }
 

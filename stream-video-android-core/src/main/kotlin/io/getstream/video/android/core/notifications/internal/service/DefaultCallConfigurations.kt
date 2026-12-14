@@ -31,41 +31,72 @@ object DefaultCallConfigurations {
     /**
      * The default configuration for call services.
      * This serves as a fallback configuration and uses the `CallService` class.
+     *
+     * Telecom follows the platform default: on for Android 17 and newer. Read on each access so
+     * the value matches the device the client is actually running on.
      */
-    val default = CallServiceConfig().copy(serviceClass = CallService::class.java)
+    val default: CallServiceConfig
+        get() = CallServiceConfig(serviceClass = CallService::class.java)
 
     /**
      * The configuration for livestream calls.
      * Uses the [LivestreamCallService] class and runs the service in the foreground.
+     *
+     * Telecom stays off. A broadcast is not a phone call: Telecom would hold the device in
+     * communication audio mode and end the call when the system places it on hold.
      */
     val livestream = CallServiceConfig(
         serviceClass = LivestreamCallService::class.java,
         runCallServiceInForeground = true,
+        enableTelecom = false,
     )
 
     /**
      * The configuration for livestream audio-only calls.
      * Uses the [LivestreamAudioCallService] class.
+     *
+     * Telecom stays off, for the same reason as [livestream].
      */
-    val livestreamAudioCall =
-        CallServiceConfig(serviceClass = LivestreamAudioCallService::class.java)
+    val livestreamAudioCall = CallServiceConfig(
+        serviceClass = LivestreamAudioCallService::class.java,
+        enableTelecom = false,
+    )
 
     /**
      * The configuration for guest calls in livestreams.
      * Uses the [LivestreamViewerService] class with media audio usage.
+     *
+     * Telecom stays off. Viewer playback uses media audio, and an active Telecom call forces
+     * communication mode.
      */
     val livestreamGuestCall = CallServiceConfig(
         audioUsage = AudioAttributes.USAGE_MEDIA,
         serviceClass = LivestreamViewerService::class.java,
+        enableTelecom = false,
     )
 
     /**
      * The configuration for audio-only calls.
      * Uses the [AudioCallService] class with voice communication audio usage.
+     *
+     * Telecom follows the platform default: on for Android 17 and newer.
      */
-    val audioCall = CallServiceConfig(
-        serviceClass = AudioCallService::class.java,
-        audioUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION,
+    val audioCall: CallServiceConfig
+        get() = CallServiceConfig(
+            serviceClass = AudioCallService::class.java,
+            audioUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION,
+        )
+
+    /**
+     * The configuration for group audio rooms.
+     * Uses [CallService] and leaves Telecom off.
+     *
+     * A room is not a dialed call. Telecom would route it like a phone call and fight a HiFi
+     * music profile, which needs [android.media.AudioManager.MODE_NORMAL].
+     */
+    val audioRoom = CallServiceConfig(
+        serviceClass = CallService::class.java,
+        enableTelecom = false,
     )
 
     /**

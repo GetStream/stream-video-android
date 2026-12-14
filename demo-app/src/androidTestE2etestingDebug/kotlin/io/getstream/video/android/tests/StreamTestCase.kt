@@ -28,6 +28,7 @@ import android.Manifest.permission.READ_MEDIA_VIDEO
 import android.Manifest.permission.RECORD_AUDIO
 import android.Manifest.permission.WRITE_EXTERNAL_STORAGE
 import android.annotation.SuppressLint
+import androidx.test.platform.app.InstrumentationRegistry
 import io.getstream.video.android.robots.ParticipantRobot
 import io.getstream.video.android.robots.UserRobot
 import io.getstream.video.android.robots.VideoView
@@ -52,8 +53,15 @@ abstract class StreamTestCase {
     @get:Rule
     var testName: TestName = TestName()
 
+    /**
+     * Retries a failed test up to three times. Pass the `retryCount` instrumentation argument
+     * (for example `-Pandroid.testInstrumentationRunnerArguments.retryCount=1`) to change that,
+     * e.g. to see first-attempt failures when checking a test for flakiness.
+     */
     @get:Rule
-    val retryRule = RetryRule(count = 3)
+    val retryRule = RetryRule(
+        count = InstrumentationRegistry.getArguments().getString("retryCount")?.toIntOrNull() ?: 3,
+    )
 
     @Before
     fun setUp() {

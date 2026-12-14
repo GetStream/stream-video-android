@@ -34,6 +34,8 @@ import io.getstream.video.android.compose.ui.components.video.config.videoRender
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.RealtimeConnection
+import io.getstream.video.android.core.call.hls.HlsPlaybackState
+import io.getstream.video.android.core.model.PlaybackType
 import io.getstream.video.android.core.sorting.bySourcePriority
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -62,6 +64,12 @@ import stream.video.sfu.models.ParticipantSource
  * @param liveStreamHostVideoNotAvailableContent UI shown when the host has no video available.
  * @param liveStreamErrorContent UI shown in case of an error joining or rendering the livestream.
  * @param onRetryJoin Callback triggered when retrying to join the livestream after a failure.
+ * @param hlsContent UI that plays the broadcast when the call joined over HLS, typically
+ * `{ call -> HlsVideoRenderer(call) }` from the `stream-video-android-hls` module. It replaces
+ * [rendererContent] while the call is live; the audio toggle mutes the broadcast through
+ * [Call.setIncomingAudioEnabled]. [enablePausing] and [onPausedPlayer] apply to it as well: a tap
+ * pauses the broadcast through [Call.setHlsPlaybackPaused]. When null, HLS calls render like
+ * WebRTC calls.
  *
  */
 
@@ -116,8 +124,12 @@ public fun LivestreamPlayer(
         LivestreamErrorUi(call, retryJoin)
     },
     onRetryJoin: () -> Unit = {},
+    hlsContent: (@Composable BoxScope.(Call) -> Unit)? = null,
 ) {
     val (isAudioEnabled, onAudioToggle) = rememberAudioToggleState(call)
+
+    val playbackType by call.state.playbackType.collectAsStateWithLifecycle()
+    val hlsRenderer = hlsContent?.takeIf { playbackType is PlaybackType.Hls }
 
     val wrappedRenderer = wrapRendererContent(
         call = call,
@@ -137,7 +149,16 @@ public fun LivestreamPlayer(
     )
 
     val livestream by livestreamFlow.collectAsStateWithLifecycle(initialValue = null)
-    val hostVideoAvailable = livestream?.enabled == true
+    val hlsPlaybackState by call.state.hlsPlaybackState.collectAsStateWithLifecycle()
+    val hlsPlaybackError by call.state.hlsPlaybackError.collectAsStateWithLifecycle()
+    // An HLS call has no participants, so the broadcast itself stands in for the host video
+    // until it ends.
+    val hostVideoAvailable = if (hlsRenderer != null) {
+        hlsPlaybackState != HlsPlaybackState.Ended
+    } else {
+        livestream?.enabled == true
+    }
+    val hlsFailed = hlsRenderer != null && hlsPlaybackError != null
 
     val connection by call.state.connection.collectAsStateWithLifecycle()
     val endedAt by call.state.endedAt.collectAsStateWithLifecycle()
@@ -145,21 +166,16 @@ public fun LivestreamPlayer(
     var hasJoinedSuccessfully by rememberSaveable { mutableStateOf(false) }
     var livestreamState by rememberSaveable { mutableStateOf(LivestreamState.INITIAL) }
 
-    LaunchedEffect(connection, endedAt, backstage) {
-        when (connection) {
-            is RealtimeConnection.Connected -> {
-                hasJoinedSuccessfully = true
-                livestreamState = when {
-                    endedAt != null -> LivestreamState.ENDED
-                    backstage -> LivestreamState.BACKSTAGE
-                    else -> LivestreamState.LIVE
-                }
-            }
-
-            is RealtimeConnection.Failed -> livestreamState = LivestreamState.ERROR
-            is RealtimeConnection.InProgress -> livestreamState = LivestreamState.JOINING
-            else -> { }
-        }
+    LaunchedEffect(connection, endedAt, backstage, hlsFailed) {
+        if (connection is RealtimeConnection.Connected) hasJoinedSuccessfully = true
+        livestreamState = nextLivestreamState(
+            current = livestreamState,
+            connection = connection,
+            ended = endedAt != null,
+            backstage = backstage,
+            hasJoined = hasJoinedSuccessfully,
+            hlsFailed = hlsFailed,
+        )
     }
 
     LivestreamPlayerImpl(
@@ -172,13 +188,52 @@ public fun LivestreamPlayer(
         livestreamFlow = livestreamFlow,
         hostVideoAvailable = hostVideoAvailable,
         livestreamState = livestreamState,
-        rendererContent = wrappedRenderer,
+        rendererContent = hlsRenderer?.let { renderer ->
+            {
+                HlsLivestreamRenderer(
+                    call = it,
+                    enablePausing = enablePausing,
+                    onPausedPlayer = onPausedPlayer,
+                    onAudioToggle = onAudioToggle,
+                    content = renderer,
+                )
+            }
+        } ?: wrappedRenderer,
         overlayContent = wrappedOverlay,
         liveStreamEndedContent = liveStreamEndedContent,
         liveStreamHostVideoNotAvailableContent = liveStreamHostVideoNotAvailableContent,
         liveStreamErrorContent = liveStreamErrorContent,
         onRetryJoin = onRetryJoin,
     )
+}
+
+/**
+ * Returns the livestream state for the call's current [connection].
+ *
+ * An ended call leaves right away, so [ended] and a disconnect can arrive together. A joined
+ * viewer then still sees the ended state rather than staying on the live one. A live call whose
+ * HLS playback failed ([hlsFailed]), and a reconnect that gave up, show the error state.
+ */
+internal fun nextLivestreamState(
+    current: LivestreamState,
+    connection: RealtimeConnection,
+    ended: Boolean,
+    backstage: Boolean,
+    hasJoined: Boolean,
+    hlsFailed: Boolean = false,
+): LivestreamState = when (connection) {
+    is RealtimeConnection.Connected -> when {
+        ended -> LivestreamState.ENDED
+        backstage -> LivestreamState.BACKSTAGE
+        hlsFailed -> LivestreamState.ERROR
+        else -> LivestreamState.LIVE
+    }
+
+    is RealtimeConnection.Failed,
+    RealtimeConnection.ReconnectingFailed,
+    -> LivestreamState.ERROR
+    is RealtimeConnection.InProgress -> LivestreamState.JOINING
+    else -> if (ended && hasJoined) LivestreamState.ENDED else current
 }
 
 @Composable

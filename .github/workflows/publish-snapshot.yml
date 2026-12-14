@@ -12,14 +12,13 @@ concurrency:
 jobs:
   release:
     permissions:
-      contents: write
-    uses: GetStream/stream-build-conventions-android/.github/workflows/release.yml@v1.0.1
+      contents: read
+    uses: GetStream/stream-build-conventions-android/.github/workflows/release.yml@8a04423d70cb03e6f6133bc050971fa2fc4a79a3 # v1.7.0
     with:
       bump: patch
       snapshot: true
       publish-targets: streamRepo
     secrets:
-      github-token: ${{ secrets.STREAM_PUBLIC_BOT_TOKEN }}
       maven-central-username: ${{ secrets.OSSRH_USERNAME }}
       maven-central-password: ${{ secrets.OSSRH_PASSWORD }}
       signing-key: ${{ secrets.SIGNING_KEY }}

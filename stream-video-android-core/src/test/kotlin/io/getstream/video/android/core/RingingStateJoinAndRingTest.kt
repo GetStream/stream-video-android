@@ -29,13 +29,16 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -113,6 +116,29 @@ internal class RingingStateJoinAndRingTest : TestBase() {
     }
 
     @Test
+    fun `a join response still publishes the accept when the first write loses`() {
+        val callState = CallState(client, call, user, scope)
+        callState.updateFromResponse(call.toResponse(user.toResponse()))
+        callState.toggleJoinAndRingProgress(true)
+        val outgoing = RingingState.Outgoing(acceptedByCallee = false)
+        val flow = LoseFirstCompareAndSetFlow(outgoing)
+        setRingingFlow(callState, flow)
+
+        callState.handleEvent(
+            JoinCallResponseEvent(
+                callState = stream.video.sfu.models.CallState(),
+                participantCount = ParticipantCount(total = 1, anonymous = 0),
+                fastReconnectDeadlineSeconds = 0,
+                isReconnected = false,
+                publishOptions = emptyList(),
+            ),
+        )
+
+        assertTrue(flow.lostOnce)
+        assertEquals(RingingState.Outgoing(acceptedByCallee = true), flow.value)
+    }
+
+    @Test
     fun `a recompute before the SFU join sets Outgoing still yields Idle`() {
         val callState = CallState(client, call, user, scope)
         callState.updateFromResponse(call.toResponse(user.toResponse()))
@@ -150,5 +176,57 @@ internal class RingingStateJoinAndRingTest : TestBase() {
 
         val state = callState.ringingState.value
         assertTrue(state is RingingState.Outgoing && !state.acceptedByCallee)
+    }
+}
+
+private fun setRingingFlow(callState: CallState, flow: MutableStateFlow<RingingState>) {
+    val field = CallState::class.java.getDeclaredField("_ringingState")
+    field.isAccessible = true
+    field.set(callState, flow)
+}
+
+/**
+ * The first [compareAndSet] loses to a concurrent writer. [kotlinx.coroutines.flow.update] must
+ * retry and still publish the join accept.
+ */
+private class LoseFirstCompareAndSetFlow(
+    initial: RingingState,
+) : MutableStateFlow<RingingState> {
+    private val backing = MutableStateFlow(initial)
+    var lostOnce: Boolean = false
+
+    override var value: RingingState
+        get() = backing.value
+        set(newValue) {
+            backing.value = newValue
+        }
+
+    override fun compareAndSet(expect: RingingState, update: RingingState): Boolean {
+        if (!lostOnce) {
+            lostOnce = true
+            backing.value = RingingState.Outgoing(acceptedByCallee = false)
+            return false
+        }
+        return backing.compareAndSet(expect, update)
+    }
+
+    override val replayCache: List<RingingState>
+        get() = backing.replayCache
+
+    override val subscriptionCount: StateFlow<Int>
+        get() = backing.subscriptionCount
+
+    override suspend fun collect(collector: FlowCollector<RingingState>): Nothing {
+        backing.collect(collector)
+    }
+
+    override suspend fun emit(value: RingingState) {
+        backing.emit(value)
+    }
+
+    override fun tryEmit(value: RingingState): Boolean = backing.tryEmit(value)
+
+    override fun resetReplayCache() {
+        backing.resetReplayCache()
     }
 }

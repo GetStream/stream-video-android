@@ -248,7 +248,11 @@ public interface StreamVideo : NotificationHandler {
         }
 
         /**
-         * Generate a developer token that can be used to connect users while the app is using a development environment.
+         * Generates an unsigned developer token for local development and prototyping.
+         *
+         * **Warning:** Developer tokens are unsigned and only accepted when authentication checks
+         * are disabled in the Stream Dashboard. Never use [devToken] in production builds — generate
+         * signed JWTs on your backend server instead.
          *
          * @param userId the desired id of the user to be connected.
          */
