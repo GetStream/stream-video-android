@@ -32,7 +32,6 @@ import io.getstream.video.android.core.trace.tracedWith
 import io.getstream.video.android.model.ApiKey
 import io.getstream.video.android.model.SfuToken
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.wire.WireConverterFactory
 import stream.video.sfu.models.Error
@@ -68,9 +67,7 @@ internal class SfuConnectionModule(
         // connectionTimeoutInMs; bounds the HTTP→WS upgrade among other things)
         val authInterceptor = CoordinatorAuthInterceptor(apiKey, tokenRepository)
         return OkHttpClient.Builder().addInterceptor(authInterceptor).addInterceptor(
-            HttpLoggingInterceptor().apply {
-                level = loggingLevel.httpLoggingLevel.level
-            },
+            createHttpLoggingInterceptor(loggingLevel.httpLoggingLevel.level),
         ).retryOnConnectionFailure(true)
             .connectTimeout(connectionTimeoutInMs, TimeUnit.MILLISECONDS)
             .writeTimeout(connectionTimeoutInMs, TimeUnit.MILLISECONDS)

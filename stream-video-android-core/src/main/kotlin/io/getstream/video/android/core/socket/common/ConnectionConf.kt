@@ -16,6 +16,8 @@
 
 package io.getstream.video.android.core.socket.common
 
+import io.getstream.video.android.core.socket.sfu.REDACTED_TOKEN
+import io.getstream.video.android.core.socket.sfu.withRedactedToken
 import io.getstream.video.android.model.SfuToken
 import io.getstream.video.android.model.User
 import stream.video.sfu.event.JoinRequest
@@ -45,7 +47,12 @@ public sealed class ConnectionConf {
         override val user: User = User.anonymous(),
         val joinRequest: JoinRequest,
         val token: SfuToken,
-    ) : ConnectionConf()
+    ) : ConnectionConf() {
+        // Socket states and events carry this class and are logged, so leave the token out.
+        override fun toString(): String =
+            "SfuConnectionConf(endpoint=$endpoint, apiKey=$apiKey, user=$user, " +
+                "joinRequest=${joinRequest.withRedactedToken()}, token=$REDACTED_TOKEN)"
+    }
 
     internal fun asReconnectionConf(): ConnectionConf = this.also { isReconnection = true }
 

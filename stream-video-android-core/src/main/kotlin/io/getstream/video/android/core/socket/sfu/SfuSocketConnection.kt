@@ -198,7 +198,7 @@ class SfuSocketConnection internal constructor(
     }
 
     override suspend fun connect(connectData: JoinRequest) {
-        logger.d { "[connect] request: $connectData" }
+        logger.d { "[connect] request: ${connectData.withRedactedToken()}" }
         internalSocket.connect(connectData)
     }
 

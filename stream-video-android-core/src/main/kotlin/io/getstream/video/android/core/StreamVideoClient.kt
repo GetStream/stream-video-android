@@ -588,7 +588,7 @@ internal class StreamVideoClient internal constructor(
             val newToken = tokenProvider.loadToken()
             coordinatorConnectionModule.updateToken(newToken)
 
-            logger.d { "[refreshToken] Token has been refreshed with: $newToken" }
+            logger.d { "[refreshToken] Token has been refreshed" }
 
             socketImpl.reconnect(user, true)
         }

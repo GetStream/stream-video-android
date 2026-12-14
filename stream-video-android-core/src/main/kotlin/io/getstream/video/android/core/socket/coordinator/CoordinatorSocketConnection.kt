@@ -196,8 +196,11 @@ public open class CoordinatorSocketConnection internal constructor(
                 val adapter: JsonAdapter<WSAuthMessageRequest> =
                     Serializer.moshi.adapter(WSAuthMessageRequest::class.java)
                 val data = adapter.toJson(authRequest)
-                logger.d { "[onConnected] Sending auth request: $authRequest" }
-                logger.d { "[onConnected#data] Data: $data" }
+                // The auth request carries the user token, so log its size only.
+                logger.d {
+                    "[onConnected] Sending auth request for user: ${currentUser.id}, " +
+                        "${data.encodeToByteArray().size} bytes"
+                }
                 sendData(data)
             }
         }
