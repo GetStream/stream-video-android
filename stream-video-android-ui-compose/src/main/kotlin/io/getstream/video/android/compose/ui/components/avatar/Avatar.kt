@@ -98,6 +98,17 @@ internal fun Avatar(
         modifier
     }
 
+    val imageModifier = clickableModifier.avatarBorder(shape).clip(shape)
+    if (LocalInspectionMode.current) {
+        Image(
+            modifier = imageModifier,
+            painter = painterResource(id = previewModePlaceholder),
+            contentScale = imageScale,
+            contentDescription = imageDescription,
+        )
+        return
+    }
+
     // The fade-in never finishes drawing in a Picture-in-Picture window and leaves the avatar empty.
     val isInPictureInPicture = rememberIsInPipMode()
     val context = LocalContext.current
@@ -111,7 +122,7 @@ internal fun Avatar(
     SubcomposeAsyncImage(
         model = request,
         contentDescription = imageDescription,
-        modifier = clickableModifier.avatarBorder(shape).clip(shape),
+        modifier = imageModifier,
         contentScale = imageScale,
         loading = if (loadingPlaceholder != null) {
             {
