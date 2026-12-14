@@ -81,7 +81,10 @@ data class JoinCallRequest (
     val playbackCapabilities: kotlin.collections.List<kotlin.String>? = emptyList(),
 
     @Json(name = "unified_session_id")
-    val unifiedSessionId: kotlin.String? = null
+    val unifiedSessionId: kotlin.String? = null,
+
+    @Json(name = "ring_id")
+    val ringId: kotlin.String? = null
 )
 {
     

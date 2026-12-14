@@ -17,14 +17,17 @@
 package io.getstream.video.android.core.notifications.internal
 
 import io.getstream.video.android.core.StreamVideo
+import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.notifications.internal.VideoPushDelegate.Companion.KEY_CALL_DISPLAY_NAME
 import io.getstream.video.android.core.notifications.internal.VideoPushDelegate.Companion.KEY_CREATED_BY_DISPLAY_NAME
+import io.getstream.video.android.core.notifications.internal.VideoPushDelegate.Companion.KEY_RING_ID
 import io.getstream.video.android.model.StreamCallId
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import io.mockk.verifyOrder
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -99,6 +102,34 @@ class VideoPushDelegateTest {
                 payload = payload,
             )
         }
+    }
+
+    @Test
+    fun `ring payload records its ring id before the handler runs`() {
+        val client = mockk<StreamVideoClient>(relaxed = true)
+        every { StreamVideo.instanceOrNull() } returns client
+        val payload = validPayload(type = "call.ring") + (KEY_RING_ID to "ring-1")
+
+        delegate.handlePushMessage(metadata = emptyMap(), payload = payload)
+
+        verifyOrder {
+            client.recordRingId("default:123", "ring-1")
+            client.onRingingCall(StreamCallId("default", "123"), any(), payload)
+        }
+    }
+
+    @Test
+    fun `ring payload without a ring id is recorded as a ring with no id`() {
+        val client = mockk<StreamVideoClient>(relaxed = true)
+        every { StreamVideo.instanceOrNull() } returns client
+
+        delegate.handlePushMessage(
+            metadata = emptyMap(),
+            payload = validPayload(type = "call.ring"),
+        )
+
+        verify { client.recordRingId("default:123", null) }
+        verify { client.onRingingCall(StreamCallId("default", "123"), any(), any()) }
     }
 
     @Test

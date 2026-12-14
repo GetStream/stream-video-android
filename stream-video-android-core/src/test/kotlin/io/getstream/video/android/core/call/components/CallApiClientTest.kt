@@ -20,8 +20,10 @@ import com.google.common.truth.Truth.assertThat
 import io.getstream.android.video.generated.models.GetCallResponse
 import io.getstream.android.video.generated.models.GetOrCreateCallResponse
 import io.getstream.android.video.generated.models.GoLiveResponse
+import io.getstream.android.video.generated.models.JoinCallResponse
 import io.getstream.android.video.generated.models.MemberRequest
 import io.getstream.android.video.generated.models.RingCallRequest
+import io.getstream.android.video.generated.models.RingCallResponse
 import io.getstream.android.video.generated.models.StartHLSBroadcastingResponse
 import io.getstream.android.video.generated.models.StopLiveResponse
 import io.getstream.android.video.generated.models.UpdateCallResponse
@@ -37,6 +39,7 @@ import io.mockk.MockKMatcherScope
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -525,4 +528,123 @@ class CallApiClientTest {
             )
         }
     }
+
+    // region ring id
+
+    @Test
+    fun `accept and reject send the known ring id`() = runTest(testDispatcher) {
+        every { state.ringId() } returns "ring-1"
+
+        apiClient.accept()
+        apiClient.reject(RejectReason.Decline)
+
+        coVerify { clientImpl.accept("default", "call-id", "ring-1") }
+        coVerify { clientImpl.reject("default", "call-id", RejectReason.Decline, "ring-1") }
+    }
+
+    @Test
+    fun `accept and reject send no ring id when none is known`() = runTest(testDispatcher) {
+        every { state.ringId() } returns null
+
+        apiClient.accept()
+        apiClient.reject(RejectReason.Decline)
+
+        coVerify { clientImpl.accept("default", "call-id", null) }
+        coVerify { clientImpl.reject("default", "call-id", RejectReason.Decline, null) }
+    }
+
+    @Test
+    fun `joinRequest sends the known ring id and none when unknown`() = runTest(testDispatcher) {
+        coEvery {
+            clientImpl.joinCall(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            )
+        } returns Result.Failure(io.getstream.result.Error.GenericError("boom"))
+
+        every { state.ringId() } returns "ring-1"
+        apiClient.joinRequest(
+            location = "test-location",
+            joinAnalyticsModel = JoinAnalyticsModel(0, JoinReason.FirstAttempt),
+        )
+        every { state.ringId() } returns null
+        apiClient.joinRequest(
+            location = "test-location",
+            joinAnalyticsModel = JoinAnalyticsModel(0, JoinReason.FirstAttempt),
+        )
+
+        coVerify(exactly = 1) { joinCallWithRingId("ring-1") }
+        coVerify(exactly = 1) { joinCallWithRingId(null) }
+    }
+
+    @Test
+    fun `joinRequest keeps the ring id from the join response`() = runTest(testDispatcher) {
+        val response = mockk<JoinCallResponse>(relaxed = true) {
+            every { ringId } returns "ring-1"
+        }
+        coEvery {
+            clientImpl.joinCall(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            )
+        } returns Result.Success(response)
+
+        apiClient.joinRequest(
+            location = "test-location",
+            ring = true,
+            joinAnalyticsModel = JoinAnalyticsModel(0, JoinReason.FirstAttempt),
+        )
+
+        verify { state.updateRingId("ring-1") }
+    }
+
+    @Test
+    fun `create keeps the ring id from the response`() = runTest(testDispatcher) {
+        val response = mockk<GetOrCreateCallResponse>(relaxed = true) {
+            every { ringId } returns "ring-1"
+        }
+        coEvery {
+            clientImpl.getOrCreateCall(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returns Result.Success(response)
+
+        apiClient.create(ring = true)
+
+        verify { state.updateRingId("ring-1") }
+    }
+
+    @Test
+    fun `ring keeps the ring id from the response`() = runTest(testDispatcher) {
+        val request = RingCallRequest(video = true)
+        coEvery {
+            clientImpl.ring("default", "call-id", request)
+        } returns Result.Success(RingCallResponse(duration = "1ms", ringId = "ring-1"))
+
+        apiClient.ring(request)
+
+        verify { state.updateRingId("ring-1") }
+    }
+
+    private suspend fun MockKMatcherScope.joinCallWithRingId(ringId: String?) =
+        clientImpl.joinCall(
+            type = any(),
+            id = any(),
+            create = any(),
+            members = any(),
+            custom = any(),
+            settingsOverride = any(),
+            startsAt = any(),
+            team = any(),
+            ring = any(),
+            notify = any(),
+            location = any(),
+            migratingFrom = any(),
+            migratingFromList = any(),
+            hintHighScaleLivestreamPublisher = any(),
+            e2ee = any(),
+            playbackCapabilities = any(),
+            unifiedSessionId = any(),
+            ringId = ringId,
+        )
+
+    // endregion
 }

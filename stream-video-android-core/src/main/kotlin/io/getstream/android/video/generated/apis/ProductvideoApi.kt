@@ -122,7 +122,18 @@ interface ProductvideoApi {
     
     /**
      * Accept Call
-     * 
+     *
+     */
+    @POST("/video/call/{type}/{id}/accept")
+    suspend fun acceptCall(
+        @Path("type") type: kotlin.String,
+        @Path("id") id: kotlin.String ,
+        @Body acceptCallRequest: io.getstream.android.video.generated.models.AcceptCallRequest
+    ): io.getstream.android.video.generated.models.AcceptCallResponse
+
+    /**
+     * Accept Call
+     *
      */
     @POST("/video/call/{type}/{id}/accept")
     suspend fun acceptCall(

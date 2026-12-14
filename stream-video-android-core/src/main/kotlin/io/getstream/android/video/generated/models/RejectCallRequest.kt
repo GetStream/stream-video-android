@@ -42,5 +42,8 @@ import com.squareup.moshi.ToJson
 @JsonClass(generateAdapter = true)
 data class RejectCallRequest (
     @Json(name = "reason")
-    val reason: kotlin.String? = null
+    val reason: kotlin.String? = null,
+
+    @Json(name = "ring_id")
+    val ringId: kotlin.String? = null
 )

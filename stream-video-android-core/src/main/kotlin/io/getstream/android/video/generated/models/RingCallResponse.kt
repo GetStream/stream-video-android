@@ -45,5 +45,8 @@ data class RingCallResponse (
     val duration: kotlin.String,
 
     @Json(name = "members_ids")
-    val membersIds: kotlin.collections.List<kotlin.String> = emptyList()
+    val membersIds: kotlin.collections.List<kotlin.String> = emptyList(),
+
+    @Json(name = "ring_id")
+    val ringId: kotlin.String? = null
 )

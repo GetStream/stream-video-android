@@ -845,6 +845,43 @@ public class CallState(
     internal var acceptedOnThisDevice: Boolean = false
 
     /**
+     * Id of the latest ring of this call seen on this device: from a `call.ring` event, a ring
+     * push, or the response to [Call.ring], [Call.create] or [Call.join] with `ring = true`.
+     * Sent back on accept, reject and join so the backend can tell which ring they answer.
+     * A newer ring replaces it, a newer ring without an id clears it, and leaving the call
+     * clears it. The id is best-effort: without one the backend answers the newest pending ring.
+     */
+    @Volatile
+    private var currentRingId: String? = null
+
+    /** The ring id to send with accept, reject and join, or null when no ring is known. */
+    internal fun ringId(): String? = currentRingId
+
+    /**
+     * Records the id from a response to a ringing request. A null or blank id means no ring was
+     * sent, so the known id stays.
+     */
+    internal fun updateRingId(ringId: String?) {
+        if (ringId.isNullOrBlank()) return
+        if (currentRingId != ringId) {
+            logger.d { "[updateRingId] #ringing; ringId: $ringId" }
+        }
+        currentRingId = ringId
+    }
+
+    /**
+     * Records a newer ring of this call (a `call.ring` event or ring push). A ring without an id
+     * clears the known one: sending no id is safe, sending an older ring's id is not.
+     */
+    internal fun onRingReceived(ringId: String?) {
+        if (ringId.isNullOrBlank()) clearRingId() else updateRingId(ringId)
+    }
+
+    internal fun clearRingId() {
+        currentRingId = null
+    }
+
+    /**
      * This [ClosedCaptionManager] is responsible for handling closed captions during the call.
      * This includes processing events related to closed captions and maintaining their state.
      */

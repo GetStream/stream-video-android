@@ -135,12 +135,15 @@ internal class CallApiClient(
             e2ee = requestE2ee,
             playbackCapabilities = playbackCapabilities,
             unifiedSessionId = sessionManager.unifiedSessionId,
+            ringId = knownRingId(),
         )
         result.onSuccess {
             callAnalytics.joinAnalytics.onJoinRequestSuccess(
                 joinAnalyticsModel,
                 it.call.currentSessionId,
             )
+            // Set only when this join rang the members (`ring = true`).
+            state.updateRingId(it.ringId)
             state.updateFromResponse(it)
         }
         return result
@@ -194,6 +197,8 @@ internal class CallApiClient(
         }
 
         response.onSuccess {
+            // Set only when this request rang the members (`ring = true`).
+            state.updateRingId(it.ringId)
             // Ordering matters: updateFromResponse reads the client's ringing call, so this
             // call has to occupy that slot before the update and join the registry after it.
             if (ring) {
@@ -428,6 +433,7 @@ internal class CallApiClient(
     suspend fun ring(ringCallRequest: RingCallRequest): Result<RingCallResponse> {
         logger.d { "[ring] #ringing ringCallRequest: $ringCallRequest" }
         return clientImpl.ring(type, id, ringCallRequest)
+            .onSuccess { state.updateRingId(it.ringId) }
     }
 
     suspend fun notify(): Result<GetCallResponse> {
@@ -440,13 +446,16 @@ internal class CallApiClient(
         state.acceptedOnThisDevice = true
 
         callRegistry.markAccepted()
-        return clientImpl.accept(type, id)
+        return clientImpl.accept(type, id, ringId = knownRingId())
     }
 
     suspend fun reject(reason: RejectReason? = null): Result<RejectCallResponse> {
         logger.d { "[reject] #ringing; rejectReason: $reason, call_id:$id" }
-        return clientImpl.reject(type, id, reason)
+        return clientImpl.reject(type, id, reason, ringId = knownRingId())
     }
+
+    /** The ring id to send back, or null so the request stays as it was without one. */
+    private fun knownRingId(): String? = state.ringId()?.takeIf { it.isNotBlank() }
 
     fun collectUserFeedback(
         rating: Int,
