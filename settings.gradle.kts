@@ -7,7 +7,12 @@ pluginManagement {
         google()
         mavenCentral()
         mavenLocal()
-        maven("https://stream-io-repo.com")
+        maven("https://stream-io-repo.com") {
+            content {
+                // Subgroups too: a convention plugin's marker uses the plugin id as its group.
+                includeGroupAndSubgroups("io.getstream")
+            }
+        }
     }
 }
 dependencyResolutionManagement {
@@ -16,7 +21,12 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven(url = "https://plugins.gradle.org/m2/")
-        maven("https://stream-io-repo.com")
+        maven("https://stream-io-repo.com") {
+            content {
+                // Subgroups too: a convention plugin's marker uses the plugin id as its group.
+                includeGroupAndSubgroups("io.getstream")
+            }
+        }
     }
 }
 
