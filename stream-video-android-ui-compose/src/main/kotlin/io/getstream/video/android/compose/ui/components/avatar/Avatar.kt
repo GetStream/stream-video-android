@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.IntSize
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import coil3.size.Size
 import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.pip.rememberIsInPipMode
 import io.getstream.video.android.compose.theme.VideoTheme
@@ -115,7 +114,12 @@ internal fun Avatar(
     val request = remember(context, imageUrl, imageRequestSize, isInPictureInPicture) {
         ImageRequest.Builder(context)
             .data(imageUrl)
-            .size(imageRequestSize.toCoilSize())
+            .apply {
+                // Without an explicit size, Coil sizes the request from the layout.
+                if (imageRequestSize.width > 0 && imageRequestSize.height > 0) {
+                    size(imageRequestSize.width, imageRequestSize.height)
+                }
+            }
             .crossfade(!isInPictureInPicture)
             .build()
     }
@@ -127,6 +131,7 @@ internal fun Avatar(
         loading = if (loadingPlaceholder != null) {
             {
                 Image(
+                    modifier = Modifier.fillMaxSize(),
                     painter = painterResource(id = loadingPlaceholder),
                     contentDescription = null,
                     contentScale = imageScale,
@@ -145,10 +150,6 @@ internal fun Avatar(
         },
     )
 }
-
-/** Requests the original size unless both dimensions are set. */
-private fun IntSize.toCoilSize(): Size =
-    if (width > 0 && height > 0) Size(width, height) else Size.ORIGINAL
 
 @Composable
 private fun Modifier.avatarBorder(shape: Shape): Modifier =
