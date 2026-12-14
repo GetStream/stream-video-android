@@ -1173,7 +1173,7 @@ class PublisherTest {
         publisher.changePublishQuality(videoSender)
 
         // Then
-        coVerify(exactly = 0) { mockRtpSender.parameters = any() }
+        coVerify(exactly = 0) { mockRtpSender.setParameters(any()) }
     }
 
     @Test
@@ -1204,17 +1204,20 @@ class PublisherTest {
         )
 
         // When
+        every { mockRtpSender.setParameters(any()) } returns true
         publisher.changePublishQuality(videoSender)
 
         // Then
         verify {
-            mockRtpSender.parameters = match {
-                it.encodings[0].active &&
-                    it.encodings[0].maxBitrateBps == 300_000 &&
-                    it.encodings[0].maxFramerate == 15 &&
-                    it.encodings[0].scaleResolutionDownBy == 2.0 &&
-                    it.encodings[0].scalabilityMode == "L3T2"
-            }
+            mockRtpSender.setParameters(
+                match {
+                    it.encodings[0].active &&
+                        it.encodings[0].maxBitrateBps == 300_000 &&
+                        it.encodings[0].maxFramerate == 15 &&
+                        it.encodings[0].scaleResolutionDownBy == 2.0 &&
+                        it.encodings[0].scalabilityMode == "L3T2"
+                },
+            )
         }
     }
 
@@ -1250,16 +1253,19 @@ class PublisherTest {
         )
 
         // When
+        every { mockRtpSender.setParameters(any()) } returns true
         publisher.changePublishQuality(videoSender)
 
         // Then
         verify {
-            mockRtpSender.parameters = match {
-                it.encodings[0].active &&
-                    it.encodings[0].maxBitrateBps == 150_000 &&
-                    it.encodings[0].maxFramerate == 24 &&
-                    it.encodings[0].scalabilityMode == "L3T3"
-            }
+            mockRtpSender.setParameters(
+                match {
+                    it.encodings[0].active &&
+                        it.encodings[0].maxBitrateBps == 150_000 &&
+                        it.encodings[0].maxFramerate == 24 &&
+                        it.encodings[0].scalabilityMode == "L3T3"
+                },
+            )
         }
     }
 
@@ -1297,15 +1303,19 @@ class PublisherTest {
             degradation_preference = DegradationPreference.DEGRADATION_PREFERENCE_BALANCED,
         )
 
+        every { mockRtpSender.setParameters(any()) } returns true
+
         // When
         publisher.changePublishQuality(videoSender)
 
         // Then – encoding parameters did not change but degradation preference did,
         // so we expect setParameters to be called with the new preference.
         verify {
-            mockRtpSender.parameters = match {
-                it.degradationPreference == RtpParameters.DegradationPreference.BALANCED
-            }
+            mockRtpSender.setParameters(
+                match {
+                    it.degradationPreference == RtpParameters.DegradationPreference.BALANCED
+                },
+            )
         }
     }
 
@@ -1349,7 +1359,7 @@ class PublisherTest {
             publisher.changePublishQuality(videoSender)
 
             // Then – nothing actually changes, so setParameters must not be called.
-            verify(exactly = 0) { mockRtpSender.parameters = any() }
+            verify(exactly = 0) { mockRtpSender.setParameters(any()) }
         }
 
     @Test
@@ -1391,7 +1401,7 @@ class PublisherTest {
             publisher.changePublishQuality(videoSender)
 
             // Then – preference already matches and layers are unchanged, so no write.
-            verify(exactly = 0) { mockRtpSender.parameters = any() }
+            verify(exactly = 0) { mockRtpSender.setParameters(any()) }
         }
 
     @Test
@@ -1431,19 +1441,168 @@ class PublisherTest {
                 DegradationPreference.DEGRADATION_PREFERENCE_MAINTAIN_RESOLUTION,
             )
 
+            every { mockRtpSender.setParameters(any()) } returns true
+
             // When
             publisher.changePublishQuality(videoSender)
 
             // Then – setParameters is called for the layer change, and the (already matching)
             // preference is preserved on the written params.
             verify {
-                mockRtpSender.parameters = match {
-                    it.encodings[0].maxBitrateBps == 600_000 &&
-                        it.degradationPreference ==
-                        RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+                mockRtpSender.setParameters(
+                    match {
+                        it.encodings[0].maxBitrateBps == 600_000 &&
+                            it.degradationPreference ==
+                            RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+                    },
+                )
+            }
+        }
+
+    @Test
+    fun `changePublishQuality deactivates H264 simulcast rids the SFU left out`() = runTest {
+        assertOnlyRequestedRidStaysActive(codecName = "H264")
+    }
+
+    @Test
+    fun `changePublishQuality deactivates VP8 simulcast rids the SFU left out`() = runTest {
+        assertOnlyRequestedRidStaysActive(codecName = "VP8")
+    }
+
+    @Test
+    fun `changePublishQuality applies to the only video sender when the publish option id misses`() =
+        runTest {
+            val params = simulcastParameters(codecName = "H264")
+            val sender = senderReturning(params)
+            val transceiver = mockk<RtpTransceiver>(relaxed = true) {
+                every { this@mockk.sender } returns sender
+            }
+            every { mockTransceiverCache.get(any()) } returns null
+            every {
+                mockTransceiverCache.getByTrackType(TrackType.TRACK_TYPE_VIDEO)
+            } returns listOf(transceiver)
+
+            publisher.changePublishQuality(sfuVideoSender(codecName = "H264", publishOptionId = 99))
+
+            assertEquals(false, params.encodings.first { it.rid == "h" }.active)
+            assertEquals(false, params.encodings.first { it.rid == "q" }.active)
+            verify { sender.setParameters(params) }
+        }
+
+    @Test
+    fun `changePublishQuality does nothing when the id misses and two video senders exist`() =
+        runTest {
+            val first = mockk<RtpSender>(relaxed = true)
+            val second = mockk<RtpSender>(relaxed = true)
+            every { mockTransceiverCache.get(any()) } returns null
+            every {
+                mockTransceiverCache.getByTrackType(TrackType.TRACK_TYPE_VIDEO)
+            } returns listOf(first, second).map { rtpSender ->
+                mockk<RtpTransceiver>(relaxed = true) {
+                    every { sender } returns rtpSender
+                }
+            }
+
+            publisher.changePublishQuality(sfuVideoSender(codecName = "H264", publishOptionId = 99))
+
+            verify(exactly = 0) { first.setParameters(any()) }
+            verify(exactly = 0) { second.setParameters(any()) }
+        }
+
+    /**
+     * The SFU's 1:1 request names one rid, payload type 0 and an empty fmtp, while the sender's
+     * codec list can still start with VP9. Unrequested rids go inactive, and the empty
+     * scalability mode is not written onto the encoding.
+     */
+    private suspend fun assertOnlyRequestedRidStaysActive(codecName: String) {
+        val params = simulcastParameters(codecName = codecName)
+        val sender = senderReturning(params)
+        val transceiver = mockk<RtpTransceiver>(relaxed = true) {
+            every { this@mockk.sender } returns sender
+        }
+        every { mockTransceiverCache.get(any()) } returns transceiver
+
+        publisher.changePublishQuality(sfuVideoSender(codecName = codecName, publishOptionId = 4))
+
+        val byRid = params.encodings.associateBy { it.rid }
+        assertEquals(true, byRid.getValue("f").active)
+        assertEquals(false, byRid.getValue("h").active)
+        assertEquals(false, byRid.getValue("q").active)
+        assertNull(byRid.getValue("f").scalabilityMode)
+        verify { sender.setParameters(params) }
+    }
+
+    private fun sfuVideoSender(codecName: String, publishOptionId: Int) = VideoSender(
+        track_type = TrackType.TRACK_TYPE_VIDEO,
+        codec = Codec(payload_type = 0, name = codecName, fmtp = ""),
+        publish_option_id = publishOptionId,
+        layers = listOf(
+            VideoLayerSetting(
+                name = "f",
+                active = true,
+                max_bitrate = 1_500_000,
+                scale_resolution_down_by = 1.0f,
+                max_framerate = 15,
+                scalability_mode = "",
+            ),
+        ),
+    )
+
+    private fun senderReturning(params: RtpParameters): RtpSender = mockk(relaxed = true) {
+        every { parameters } returns params
+        every { setParameters(any()) } returns true
+        every { track() } returns mockk(relaxed = true) {
+            every { isDisposed } returns false
+        }
+    }
+
+    /** Three simulcast encodings. The codec list starts with VP9, which is not the codec in use. */
+    private fun simulcastParameters(codecName: String): RtpParameters {
+        val encodings = listOf("f", "h", "q").map { rid ->
+            RtpParameters.Encoding(rid, true, 1.0).apply {
+                maxBitrateBps = 1_500_000
+                maxFramerate = 15
+                scaleResolutionDownBy = when (rid) {
+                    "h" -> 2.0
+                    "q" -> 4.0
+                    else -> 1.0
                 }
             }
         }
+        return rtpParameters(
+            encodings = encodings,
+            codecs = mutableListOf(vp9Codec(), codecNamed(codecName)),
+        )
+    }
+
+    private fun codecNamed(name: String): RtpParameters.Codec = createCodecViaReflection(
+        payloadType = 0,
+        name = name,
+        parameters = emptyMap(),
+    )
+
+    private fun rtpParameters(
+        encodings: List<RtpParameters.Encoding>,
+        codecs: MutableList<RtpParameters.Codec>,
+    ): RtpParameters {
+        val constructor = RtpParameters::class.java.getDeclaredConstructor(
+            String::class.java,
+            RtpParameters.DegradationPreference::class.java,
+            RtpParameters.Rtcp::class.java,
+            MutableList::class.java,
+            MutableList::class.java,
+            MutableList::class.java,
+        )
+        constructor.isAccessible = true
+        return constructor.newInstance(
+            "fake-transaction-id",
+            null,
+            null,
+            emptyList<HeaderExtension>(),
+            encodings.toMutableList(),
+            codecs,
+        ) as RtpParameters
+    }
 
     @Test
     fun `applyDegradationPreference sets value from PublishOption when present`() = runTest {
