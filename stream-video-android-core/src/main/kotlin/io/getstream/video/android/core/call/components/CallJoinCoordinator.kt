@@ -437,6 +437,7 @@ internal class CallJoinCoordinator(
                 attemptsStarted,
                 "Join failed after $attemptsStarted attempts",
                 exhaustedFailureCode(lastFailure),
+                lastFailure ?: Error.GenericError("Join failed after $attemptsStarted attempts"),
             )
         }
 
@@ -444,12 +445,20 @@ internal class CallJoinCoordinator(
             withTimeout(budgetMs) { runAttempts() }
         } catch (e: TimeoutCancellationException) {
             // The deadline cancelled the attempt in flight. joinInternal already discarded a
-            // session it had installed; this records the failure.
+            // session it had installed; this records the failure. The caller gets a NetworkError
+            // for that deadline; the last attempt never produced one of its own.
             logger.w { "[join] Join deadline of ${budgetMs}ms elapsed during attempt $attemptsStarted" }
+            val message = "Join timed out after $attemptsStarted attempts"
             failJoinAfterAttempts(
                 attemptsStarted,
-                "Join timed out after $attemptsStarted attempts",
+                message,
                 AnalyticsCallAbortReason.REQUEST_TIMEOUT.name,
+                Error.NetworkError(
+                    message = message,
+                    serverErrorCode = -1,
+                    statusCode = -1,
+                    cause = e,
+                ),
             )
         }
     }
@@ -471,24 +480,30 @@ internal class CallJoinCoordinator(
     /**
      * Records a join that used up its attempts or its deadline. A leave that already started
      * keeps the state it published.
+     *
+     * [error] is what [join] returns. For an exhausted retry that is the last attempt's error, so
+     * a 429 or 503 keeps its HTTP status and server code. For the join deadline it is a
+     * [Error.NetworkError] describing the timeout. [summary] stays on the analytics event.
      */
     private fun failJoinAfterAttempts(
         attempts: Int,
-        errorMessage: String,
+        summary: String,
         failureCode: String,
+        error: Error,
     ): Failure {
         if (lifecycle.hasLeaveStarted()) {
             logger.i { "[join] Leave started before the join failure was recorded" }
-            return Failure(Error.GenericError(errorMessage))
+            return Failure(Error.GenericError(summary))
         }
         sessionManager.setActiveSession(null)
-        state._connection.value = RealtimeConnection.Failed(errorMessage)
+        state._connection.value = RealtimeConnection.Failed(error)
         callAnalytics.joinAnalytics.onJoinRequestRetryExhausted(
             attempts,
             failureCode,
-            errorMessage,
+            summary,
         )
-        return Failure(value = Error.GenericError(errorMessage))
+        logger.e { "[join] Giving up after $attempts attempts: $error" }
+        return Failure(error)
     }
 
     private fun initializeMediaFromSettings() {
