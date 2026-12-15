@@ -44,6 +44,7 @@ import io.getstream.video.android.core.call.state.CallAction
 import io.getstream.video.android.core.e2ee.E2EEEventType
 import io.getstream.video.android.core.e2ee.StreamEncryptionManager
 import io.getstream.video.android.core.model.PlaybackType
+import io.getstream.video.android.core.model.PreferredVideoPublishOptions
 import io.getstream.video.android.datastore.delegate.StreamUserDataStore
 import io.getstream.video.android.ui.call.CallScreen
 import io.getstream.video.android.ui.call.DemoComponentFactory
@@ -162,6 +163,9 @@ class CallActivity : ComposeStreamCallActivity() {
                 e2eeManager = existing
                 e2eeCid = call.cid
             }
+        }
+        StreamVideoInitHelper.preferredVideoCodec?.let { codec ->
+            call.updatePreferredPublishOptions(PreferredVideoPublishOptions(codec = codec))
         }
         super.join(call, onSuccess, onError)
     }
