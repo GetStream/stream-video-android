@@ -1,0 +1,107 @@
+name: Release notes
+
+# Rewrites the notes of a published release so integrators can read them quickly.
+# See scripts/release-notes/cleanup.py and .github/release-notes/STYLE.md.
+#
+# Setup (repository settings):
+#   - Environment `release-notes`: secret OPENAI_API_KEY and variable OPENAI_MODEL.
+#   - Environment `release-notes-publish`: add required reviewers to review the proposed notes
+#     before they replace the release notes. Without reviewers, they are published directly.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to rewrite, for example v1.40.0"
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - "scripts/release-notes/**"
+      - ".github/release-notes/**"
+      - ".github/workflows/release-notes.yml"
+
+concurrency:
+  group: release-notes-${{ inputs.tag || github.event.release.tag_name || github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  test:
+    name: Test the script
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts/release-notes -v
+
+  generate:
+    name: Propose the release notes
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    environment: release-notes
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      generated: ${{ steps.cleanup.outputs.generated }}
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the script reads the history between two release tags
+          persist-credentials: false
+      - name: Run the script tests
+        run: python3 -m unittest discover -s scripts/release-notes
+      - name: Rewrite the notes
+        id: cleanup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          mkdir -p release-notes-output
+          args=()
+          # A dispatch is an explicit request, so it rewrites notes that were rewritten before.
+          if [ "$EVENT_NAME" = "release" ]; then args+=(--skip-if-cleaned); fi
+          python3 scripts/release-notes/cleanup.py "$TAG" \
+            --out release-notes-output/notes.md \
+            --original release-notes-output/original.md \
+            "${args[@]}"
+      - name: Upload the proposed and original notes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes-output/
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish the release notes
+    needs: generate
+    if: needs.generate.outputs.generated == 'true'
+    runs-on: ubuntu-24.04
+    environment: release-notes-publish
+    permissions:
+      contents: write # edit the release
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: release-notes-output/
+      - name: Replace the release notes
+        run: gh release edit "$TAG" --notes-file release-notes-output/notes.md
