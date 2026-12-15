@@ -345,6 +345,141 @@ class VideoLayersTest {
 
     // endregion
 
+    // region capture frame rate
+
+    private fun videoOption(fps: Int = 30, trackType: TrackType = TrackType.TRACK_TYPE_VIDEO) =
+        PublishOption(
+            codec = Codec(name = "vp8"),
+            bitrate = 1_000_000,
+            fps = fps,
+            video_dimension = VideoDimension(1280, 720),
+            max_spatial_layers = 3,
+            max_temporal_layers = 1,
+            track_type = trackType,
+        )
+
+    @Test
+    fun `maxFps reads the enumerator range in fps times 1000`() {
+        assertEquals(15, CameraEnumerationAndroid.CaptureFormat(1280, 720, 15_000, 15_000).maxFps())
+        assertEquals(30, CameraEnumerationAndroid.CaptureFormat(1280, 720, 15_000, 30_000).maxFps())
+    }
+
+    @Test
+    fun `maxFps reads a hand built format in plain fps`() {
+        assertEquals(30, CameraEnumerationAndroid.CaptureFormat(1280, 720, 24, 30).maxFps())
+    }
+
+    @Test
+    fun `maxFps is null when the format has no rate`() {
+        assertNull(CameraEnumerationAndroid.CaptureFormat(1280, 720, 0, 0).maxFps())
+    }
+
+    @Test
+    fun `resolveEncodingMaxFramerate keeps the ceiling when the camera rate is unknown`() {
+        assertEquals(30, resolveEncodingMaxFramerate(30, null))
+        assertEquals(30, resolveEncodingMaxFramerate(30, 0))
+    }
+
+    @Test
+    fun `resolveEncodingMaxFramerate keeps the ceiling for a camera at its nominal rate`() {
+        assertEquals(30, resolveEncodingMaxFramerate(30, 30))
+        assertEquals(30, resolveEncodingMaxFramerate(30, 29))
+        assertEquals(30, resolveEncodingMaxFramerate(30, 27))
+        assertEquals(30, resolveEncodingMaxFramerate(30, 60))
+    }
+
+    @Test
+    fun `resolveEncodingMaxFramerate caps to a slower camera`() {
+        assertEquals(15, resolveEncodingMaxFramerate(30, 15))
+        assertEquals(24, resolveEncodingMaxFramerate(30, 24))
+        assertEquals(10, resolveEncodingMaxFramerate(24, 10))
+    }
+
+    @Test
+    fun `resolveEncodingMaxFramerate does not invent a rate when the ceiling is unset`() {
+        assertEquals(0, resolveEncodingMaxFramerate(0, 30))
+        assertEquals(15, resolveEncodingMaxFramerate(0, 15))
+    }
+
+    @Test
+    fun `shouldApplyCaptureFrameRate applies the first measurement`() {
+        assertTrue(shouldApplyCaptureFrameRate(applied = null, measured = 8))
+        assertTrue(shouldApplyCaptureFrameRate(applied = null, measured = 30))
+    }
+
+    @Test
+    fun `shouldApplyCaptureFrameRate ignores a one fps flap`() {
+        assertFalse(shouldApplyCaptureFrameRate(applied = 8, measured = 9))
+        assertFalse(shouldApplyCaptureFrameRate(applied = 9, measured = 8))
+        assertFalse(shouldApplyCaptureFrameRate(applied = 8, measured = 8))
+    }
+
+    @Test
+    fun `shouldApplyCaptureFrameRate applies once the rate moves by the hysteresis band`() {
+        assertTrue(shouldApplyCaptureFrameRate(applied = 8, measured = 10))
+        assertTrue(shouldApplyCaptureFrameRate(applied = 10, measured = 8))
+        assertTrue(shouldApplyCaptureFrameRate(applied = 30, measured = 15))
+        assertTrue(shouldApplyCaptureFrameRate(applied = 15, measured = 30))
+    }
+
+    @Test
+    fun `shouldApplyCaptureFrameRate always applies a clear and ignores clearing nothing`() {
+        assertTrue(shouldApplyCaptureFrameRate(applied = 15, measured = null))
+        assertFalse(shouldApplyCaptureFrameRate(applied = null, measured = null))
+    }
+
+    @Test
+    fun `computeTransceiverEncodings caps every simulcast layer to a 15 fps capture format`() {
+        val format = CameraEnumerationAndroid.CaptureFormat(1280, 720, 15_000, 15_000)
+
+        val result = computeTransceiverEncodings(format, videoOption())
+
+        assertEquals(listOf("q", "h", "f"), result.map { it.rid })
+        assertEquals(listOf(15, 15, 15), result.map { it.maxFramerate })
+    }
+
+    @Test
+    fun `computeTransceiverEncodings caps to the measured rate when the format advertises more`() {
+        val format = CameraEnumerationAndroid.CaptureFormat(1280, 720, 15_000, 30_000)
+
+        val result = computeTransceiverEncodings(format, videoOption(), captureFrameRate = 15)
+
+        assertEquals(listOf(15, 15, 15), result.map { it.maxFramerate })
+    }
+
+    @Test
+    fun `computeTransceiverEncodings keeps 30 fps for a 30 fps camera`() {
+        val format = CameraEnumerationAndroid.CaptureFormat(1280, 720, 15_000, 30_000)
+
+        val result = computeTransceiverEncodings(format, videoOption(), captureFrameRate = 30)
+
+        assertEquals(listOf(30, 30, 30), result.map { it.maxFramerate })
+        val withoutMeasurement = computeTransceiverEncodings(format, videoOption())
+        assertEquals(listOf(30, 30, 30), withoutMeasurement.map { it.maxFramerate })
+    }
+
+    @Test
+    fun `computeTransceiverEncodings never exceeds the publish option fps`() {
+        val format = CameraEnumerationAndroid.CaptureFormat(1280, 720, 15_000, 60_000)
+
+        val result =
+            computeTransceiverEncodings(format, videoOption(fps = 24), captureFrameRate = 60)
+
+        assertEquals(listOf(24, 24, 24), result.map { it.maxFramerate })
+    }
+
+    @Test
+    fun `computeTransceiverEncodings ignores the camera rate for screen share`() {
+        val format = CameraEnumerationAndroid.CaptureFormat(1280, 720, 15_000, 15_000)
+        val option = videoOption(trackType = TrackType.TRACK_TYPE_SCREEN_SHARE)
+
+        val result = computeTransceiverEncodings(format, option, captureFrameRate = 10)
+
+        assertTrue(result.all { it.maxFramerate == 30 })
+    }
+
+    // endregion
+
     // region findOptimalVideoLayers
 
     @Test

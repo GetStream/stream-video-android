@@ -34,6 +34,7 @@ import io.mockk.just
 import io.mockk.justRun
 import io.mockk.mockk
 import io.mockk.runs
+import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.test.TestScope
@@ -1091,6 +1092,406 @@ class PublisherTest {
     }
     //endregion
 
+    // region capture frame rate
+
+    private fun encoding(rid: String, maxFramerate: Int = 30) =
+        RtpParameters.Encoding(rid, true, 1.0).apply { this.maxFramerate = maxFramerate }
+
+    private fun layerSetting(rid: String, maxFramerate: Int) = VideoLayerSetting(
+        name = rid,
+        active = true,
+        max_framerate = maxFramerate,
+        scale_resolution_down_by = 1.0f,
+        max_bitrate = 0,
+    )
+
+    /** `RtpParameters.encodings` is a final field and its constructor package-private. */
+    private fun paramsOf(vararg encodings: RtpParameters.Encoding): RtpParameters =
+        RtpParameters::class.java.declaredConstructors.first { it.parameterCount == 6 }
+            .apply { isAccessible = true }
+            .newInstance(
+                "tx",
+                null,
+                null,
+                emptyList<HeaderExtension>(),
+                encodings.toList(),
+                emptyList<RtpParameters.Codec>(),
+            )
+            as RtpParameters
+
+    private fun liveTransceiver(
+        option: PublishOption,
+        params: RtpParameters,
+    ): Pair<RtpTransceiver, RtpSender> {
+        val sender = mockk<RtpSender>(relaxed = true) {
+            every { track() } returns mockk<VideoTrack>(relaxed = true) {
+                every { isDisposed } returns false
+            }
+            every { parameters } returns params
+            every { setParameters(any()) } returns true
+        }
+        val transceiver = mockk<RtpTransceiver>(relaxed = true) {
+            every { this@mockk.sender } returns sender
+        }
+        mockTransceiverCache.add(option, transceiver)
+        return transceiver to sender
+    }
+
+    @Test
+    fun `updateEncodings caps the SFU max framerate to the camera rate`() {
+        publisher.updateCaptureFrameRate(15)
+        val full = encoding("f")
+
+        publisher.updateEncodings(
+            paramsOf(full),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("f", maxFramerate = 30)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
+            publishOptionId = 0,
+        )
+
+        assertEquals(15, full.maxFramerate)
+    }
+
+    @Test
+    fun `updateEncodings keeps the SFU max framerate on a camera that runs at its nominal rate`() {
+        val full = encoding("f", maxFramerate = 24)
+
+        publisher.updateCaptureFrameRate(null)
+        publisher.updateEncodings(
+            paramsOf(full),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("f", 24)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
+            publishOptionId = 0,
+        )
+        assertEquals(24, full.maxFramerate)
+
+        // 29 fps is jitter on a 30 fps camera, not a slower camera.
+        publisher.updateCaptureFrameRate(29)
+        publisher.updateEncodings(
+            paramsOf(full),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("f", 30)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
+            publishOptionId = 0,
+        )
+        assertEquals(30, full.maxFramerate)
+    }
+
+    @Test
+    fun `updateEncodings never raises the SFU max framerate above what it allows`() {
+        publisher.updateCaptureFrameRate(30)
+        val full = encoding("f", maxFramerate = 30)
+
+        publisher.updateEncodings(
+            paramsOf(full),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("f", 20)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
+            publishOptionId = 0,
+        )
+
+        assertEquals(20, full.maxFramerate)
+    }
+
+    @Test
+    fun `updateEncodings leaves the framerate alone when the SFU sends zero`() {
+        publisher.updateCaptureFrameRate(15)
+        val full = encoding("f", maxFramerate = 15)
+
+        publisher.updateEncodings(
+            paramsOf(full),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("f", 0)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
+            publishOptionId = 0,
+        )
+
+        assertEquals(15, full.maxFramerate)
+    }
+
+    @Test
+    fun `updateEncodings does not cap screen share to the camera rate`() {
+        publisher.updateCaptureFrameRate(15)
+        val screen = encoding("q")
+
+        publisher.updateEncodings(
+            paramsOf(screen),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("q", 30)),
+            trackType = TrackType.TRACK_TYPE_SCREEN_SHARE,
+            publishOptionId = 0,
+        )
+
+        assertEquals(30, screen.maxFramerate)
+    }
+
+    @Test
+    fun `addTransceiver preserves captureFormat maxFps when no capture frame rate is measured yet`() {
+        val videoTrack = mockk<org.webrtc.VideoTrack>(relaxed = true)
+        val full = encoding("f", maxFramerate = 15)
+        val sender = mockk<RtpSender>(relaxed = true) {
+            every { parameters } returns paramsOf(full)
+            every { setParameters(any()) } returns true
+        }
+        val transceiver = mockk<RtpTransceiver>(relaxed = true) {
+            every { this@mockk.sender } returns sender
+        }
+        every { mockPeerConnection.addTransceiver(videoTrack, any()) } returns transceiver
+
+        publisher.addTransceiver(
+            streamIdList = listOf("stream-1"),
+            captureFormat = CameraEnumerationAndroid.CaptureFormat(640, 480, 10, 15),
+            track = videoTrack,
+            publishOption = videoPublishOption,
+        )
+
+        // No measurement yet: addTransceiver must not overwrite captureFormat.maxFps() back to 30.
+        assertEquals(15, full.maxFramerate)
+        verify(exactly = 0) { sender.setParameters(any()) }
+
+        // Even after a lower measurement and a reset to null, the ceiling stays capped at 15 fps.
+        every { mockTransceiverCache.items() } returns listOf(
+            TransceiverId(videoPublishOption, transceiver),
+        )
+        publisher.updateCaptureFrameRate(10)
+        assertEquals(10, full.maxFramerate)
+        publisher.updateCaptureFrameRate(null)
+        assertEquals(15, full.maxFramerate)
+    }
+
+    @Test
+    fun `updateCaptureFrameRate caps live video encodings and lifts the cap when the camera recovers`() {
+        val encodings = arrayOf(encoding("q"), encoding("h"), encoding("f"))
+        val (_, sender) = liveTransceiver(videoPublishOption, paramsOf(*encodings))
+
+        publisher.updateCaptureFrameRate(15)
+        assertEquals(listOf(15, 15, 15), encodings.map { it.maxFramerate })
+        verify(exactly = 1) { sender.setParameters(any()) }
+
+        // Same rate again changes nothing, so no redundant setParameters.
+        publisher.updateCaptureFrameRate(15)
+        verify(exactly = 1) { sender.setParameters(any()) }
+
+        publisher.updateCaptureFrameRate(30)
+        assertEquals(listOf(30, 30, 30), encodings.map { it.maxFramerate })
+        verify(exactly = 2) { sender.setParameters(any()) }
+    }
+
+    @Test
+    fun `updateCaptureFrameRate leaves a 30 fps camera untouched`() {
+        val encodings = arrayOf(encoding("q"), encoding("h"), encoding("f"))
+        val (_, sender) = liveTransceiver(videoPublishOption, paramsOf(*encodings))
+
+        publisher.updateCaptureFrameRate(30)
+        publisher.updateCaptureFrameRate(29)
+        publisher.updateCaptureFrameRate(null)
+
+        assertEquals(listOf(30, 30, 30), encodings.map { it.maxFramerate })
+        verify(exactly = 0) { sender.setParameters(any()) }
+    }
+
+    @Test
+    fun `updateCaptureFrameRate lifts back to the SFU max framerate and not the default`() {
+        val full = encoding("f", maxFramerate = 30)
+        val (_, sender) = liveTransceiver(videoPublishOption, paramsOf(full))
+        publisher.updateEncodings(
+            paramsOf(full),
+            usesSvcCodec = false,
+            enabledLayers = listOf(layerSetting("f", 20)),
+            trackType = TrackType.TRACK_TYPE_VIDEO,
+            publishOptionId = videoPublishOption.id,
+        )
+        assertEquals(20, full.maxFramerate)
+
+        publisher.updateCaptureFrameRate(10)
+        assertEquals(10, full.maxFramerate)
+
+        publisher.updateCaptureFrameRate(null)
+        assertEquals(20, full.maxFramerate)
+        verify(exactly = 2) { sender.setParameters(any()) }
+    }
+
+    @Test
+    fun `updateCaptureFrameRate ignores audio and screen share senders`() {
+        val audio = encoding("a")
+        val screen = encoding("q")
+        val (_, audioSender) = liveTransceiver(audioPublishOption, paramsOf(audio))
+        val (_, screenSender) = liveTransceiver(
+            videoPublishOption.copy(id = 7, track_type = TrackType.TRACK_TYPE_SCREEN_SHARE),
+            paramsOf(screen),
+        )
+
+        publisher.updateCaptureFrameRate(10)
+
+        assertEquals(30, audio.maxFramerate)
+        assertEquals(30, screen.maxFramerate)
+        verify(exactly = 0) { audioSender.setParameters(any()) }
+        verify(exactly = 0) { screenSender.setParameters(any()) }
+    }
+
+    @Test
+    fun `updateCaptureFrameRate keeps going when one sender fails`() {
+        val broken = liveTransceiver(videoPublishOption, paramsOf(encoding("f"))).second
+        every { broken.parameters } throws IllegalStateException("sender disposed")
+        val healthy = encoding("f")
+        val (_, healthySender) = liveTransceiver(
+            videoPublishOption.copy(id = 2),
+            paramsOf(healthy),
+        )
+
+        publisher.updateCaptureFrameRate(15)
+        assertEquals(15, healthy.maxFramerate)
+
+        // The failed update must not leave the rate stuck: a later change still reaches the sender.
+        publisher.updateCaptureFrameRate(30)
+        assertEquals(30, healthy.maxFramerate)
+        verify(exactly = 2) { healthySender.setParameters(any()) }
+    }
+
+    @Test
+    fun `updateCaptureFrameRate does not call setParameters again when the rate flaps 8 and 9`() {
+        val encodings = arrayOf(encoding("q"), encoding("h"), encoding("f"))
+        val (_, sender) = liveTransceiver(videoPublishOption, paramsOf(*encodings))
+
+        publisher.updateCaptureFrameRate(8)
+        repeat(6) { index ->
+            publisher.updateCaptureFrameRate(if (index % 2 == 0) 9 else 8)
+        }
+
+        assertEquals(listOf(8, 8, 8), encodings.map { it.maxFramerate })
+        verify(exactly = 1) { sender.setParameters(any()) }
+    }
+
+    @Test
+    fun `updateCaptureFrameRate applies a 30 to 15 drop on the next window`() {
+        val encodings = arrayOf(encoding("q"), encoding("h"), encoding("f"))
+        val (_, sender) = liveTransceiver(videoPublishOption, paramsOf(*encodings))
+
+        // Window 1: a healthy camera. Window 2 (~5 s later): it drops to 15 fps.
+        publisher.updateCaptureFrameRate(30)
+        verify(exactly = 0) { sender.setParameters(any()) }
+        publisher.updateCaptureFrameRate(15)
+
+        assertEquals(listOf(15, 15, 15), encodings.map { it.maxFramerate })
+        verify(exactly = 1) { sender.setParameters(any()) }
+    }
+
+    @Test
+    fun `updateCaptureFrameRate lifts the cap after jitter once the camera really recovers`() {
+        val encodings = arrayOf(encoding("q"), encoding("h"), encoding("f"))
+        val (_, sender) = liveTransceiver(videoPublishOption, paramsOf(*encodings))
+
+        publisher.updateCaptureFrameRate(8)
+        publisher.updateCaptureFrameRate(9)
+        publisher.updateCaptureFrameRate(8)
+        verify(exactly = 1) { sender.setParameters(any()) }
+
+        publisher.updateCaptureFrameRate(30)
+
+        assertEquals(listOf(30, 30, 30), encodings.map { it.maxFramerate })
+        verify(exactly = 2) { sender.setParameters(any()) }
+    }
+
+    @Test
+    fun `updateCaptureFrameRate accumulates slow drift once it crosses the hysteresis band`() {
+        val full = encoding("f")
+        val (_, sender) = liveTransceiver(videoPublishOption, paramsOf(full))
+
+        publisher.updateCaptureFrameRate(20)
+        publisher.updateCaptureFrameRate(19)
+        verify(exactly = 1) { sender.setParameters(any()) }
+        assertEquals(20, full.maxFramerate)
+
+        publisher.updateCaptureFrameRate(18)
+        assertEquals(18, full.maxFramerate)
+        verify(exactly = 2) { sender.setParameters(any()) }
+    }
+
+    @Test
+    fun `updateCaptureFrameRate null clears the rate so the next start measures afresh`() {
+        val full = encoding("f")
+        val (_, sender) = liveTransceiver(videoPublishOption, paramsOf(full))
+
+        publisher.updateCaptureFrameRate(15)
+        assertEquals(15, full.maxFramerate)
+
+        publisher.updateCaptureFrameRate(null)
+        assertEquals(30, full.maxFramerate)
+        verify(exactly = 2) { sender.setParameters(any()) }
+
+        // 14 would be inside the band of the old 15, but the camera restarted, so it applies.
+        publisher.updateCaptureFrameRate(14)
+        assertEquals(14, full.maxFramerate)
+        verify(exactly = 3) { sender.setParameters(any()) }
+    }
+
+    @Test
+    fun `updateCaptureFrameRate keeps a 30 fps camera uncapped through 29 fps jitter`() {
+        val full = encoding("f")
+        val (_, sender) = liveTransceiver(videoPublishOption, paramsOf(full))
+
+        listOf(30, 29, 30, 28, 30).forEach { publisher.updateCaptureFrameRate(it) }
+
+        assertEquals(30, full.maxFramerate)
+        verify(exactly = 0) { sender.setParameters(any()) }
+    }
+
+    @Test
+    fun `updateCaptureFrameRate lets a later change through after setParameters throws`() {
+        val full = encoding("f")
+        val (_, sender) = liveTransceiver(videoPublishOption, paramsOf(full))
+        every { sender.setParameters(any()) } throws IllegalStateException("sender disposed")
+
+        publisher.updateCaptureFrameRate(15)
+        verify(exactly = 1) { sender.setParameters(any()) }
+
+        every { sender.setParameters(any()) } returns true
+        publisher.updateCaptureFrameRate(30)
+
+        assertEquals(30, full.maxFramerate)
+        verify(exactly = 2) { sender.setParameters(any()) }
+    }
+
+    @Test
+    fun `addTransceiver builds video encodings with the measured camera rate`() {
+        val track = mockk<VideoTrack>(relaxed = true) { every { id() } returns "video-id" }
+        val initSlot = slot<RtpTransceiver.RtpTransceiverInit>()
+        every { mockPeerConnection.addTransceiver(any<MediaStreamTrack>(), capture(initSlot)) } returns
+            mockk<RtpTransceiver>(relaxed = true)
+        val format = CameraEnumerationAndroid.CaptureFormat(1280, 720, 15_000, 30_000)
+
+        publisher.updateCaptureFrameRate(15)
+        publisher.addTransceiver(emptyList(), format, track, videoPublishOption)
+
+        assertEquals(listOf(15), sendEncodingsOf(initSlot.captured).map { it.maxFramerate })
+    }
+
+    @Test
+    fun `addTransceiver keeps 30 fps when the camera runs at 30 fps`() {
+        val track = mockk<VideoTrack>(relaxed = true) { every { id() } returns "video-id" }
+        val initSlot = slot<RtpTransceiver.RtpTransceiverInit>()
+        every { mockPeerConnection.addTransceiver(any<MediaStreamTrack>(), capture(initSlot)) } returns
+            mockk<RtpTransceiver>(relaxed = true)
+        val format = CameraEnumerationAndroid.CaptureFormat(1280, 720, 15_000, 30_000)
+
+        publisher.updateCaptureFrameRate(30)
+        publisher.addTransceiver(emptyList(), format, track, videoPublishOption)
+
+        assertEquals(listOf(30), sendEncodingsOf(initSlot.captured).map { it.maxFramerate })
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun sendEncodingsOf(
+        init: RtpTransceiver.RtpTransceiverInit,
+    ): List<RtpParameters.Encoding> =
+        RtpTransceiver.RtpTransceiverInit::class.java.getDeclaredMethod("getSendEncodings")
+            .apply { isAccessible = true }
+            .invoke(init) as List<RtpParameters.Encoding>
+
+    //endregion
+
     // change publish quality region
     @Test
     fun `changePublishQuality does nothing if sender is null`() = runTest {
@@ -1106,7 +1507,7 @@ class PublisherTest {
         publisher.changePublishQuality(videoSender)
 
         // Then
-        coVerify(exactly = 0) { publisher.updateEncodings(any(), any(), any()) }
+        coVerify(exactly = 0) { publisher.updateEncodings(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -1135,7 +1536,7 @@ class PublisherTest {
         publisher.changePublishQuality(videoSender)
 
         // Then
-        coVerify(exactly = 0) { publisher.updateEncodings(any(), any(), any()) }
+        coVerify(exactly = 0) { publisher.updateEncodings(any(), any(), any(), any(), any()) }
     }
 
     @Test
