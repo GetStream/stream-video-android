@@ -22,13 +22,31 @@ import okhttp3.logging.HttpLoggingInterceptor
  * Creates the HTTP logging interceptor shared by the coordinator and SFU clients.
  *
  * Both clients add it after [CoordinatorAuthInterceptor], so the requests it logs carry the
- * user or SFU token in the `Authorization` header.
+ * user or SFU token in the `Authorization` header. At [HttpLoggingInterceptor.Level.BODY] the
+ * JSON bodies carry tokens too, such as the SFU token and the ICE credentials in the join
+ * response, so each line goes through [redactSecrets] before it reaches [logger].
  */
 internal fun createHttpLoggingInterceptor(
     level: HttpLoggingInterceptor.Level,
     logger: HttpLoggingInterceptor.Logger = HttpLoggingInterceptor.Logger.DEFAULT,
-): HttpLoggingInterceptor = HttpLoggingInterceptor(logger).apply {
-    this.level = level
-    // Keep the token out of the logged headers.
-    redactHeader("Authorization")
+): HttpLoggingInterceptor {
+    val redactingLogger = HttpLoggingInterceptor.Logger { logger.log(redactSecrets(it)) }
+    return HttpLoggingInterceptor(redactingLogger).apply {
+        this.level = level
+        // Keep the token out of the logged headers.
+        redactHeader("Authorization")
+    }
 }
+
+/** JSON fields whose string values are credentials. */
+private val SECRET_JSON_FIELDS =
+    listOf("token", "access_token", "stats_token", "voip_token", "password")
+
+/** Matches `"field": "value"` for the fields in [SECRET_JSON_FIELDS], escaped quotes included. */
+private val SECRET_JSON_VALUE = Regex(
+    "(\"(?:${SECRET_JSON_FIELDS.joinToString("|")})\"\\s*:\\s*\")(?:[^\"\\\\]|\\\\.)*(\")",
+)
+
+/** Replaces the values of the [SECRET_JSON_FIELDS] in a logged line with `██`. */
+internal fun redactSecrets(message: String): String =
+    SECRET_JSON_VALUE.replace(message, "$1██$2")
