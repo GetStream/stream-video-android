@@ -17,8 +17,8 @@
 package io.getstream.video.android.xml.imageloading
 
 import android.content.Context
-import coil.ImageLoader
-import coil.ImageLoaderFactory
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
 
 /**
  * A factory that creates new Coil [ImageLoader] instances.
@@ -55,9 +55,9 @@ internal object DefaultStreamCoilImageLoaderFactory : StreamCoilImageLoaderFacto
     private var imageLoader: ImageLoader? = null
 
     /**
-     * Provides an [ImageLoader] using our custom [ImageLoaderFactory].
+     * Provides an [ImageLoader] using our custom [SingletonImageLoader.Factory].
      */
-    private var imageLoaderFactory: ImageLoaderFactory? = null
+    private var imageLoaderFactory: SingletonImageLoader.Factory? = null
 
     /**
      * Returns either the currently available [ImageLoader] or builds a new one.
@@ -77,20 +77,19 @@ internal object DefaultStreamCoilImageLoaderFactory : StreamCoilImageLoaderFacto
     private fun newImageLoader(context: Context): ImageLoader {
         imageLoader?.let { return it }
 
-        val imageLoaderFactory = imageLoaderFactory ?: newImageLoaderFactory(context)
-        return imageLoaderFactory.newImageLoader().apply {
+        val imageLoaderFactory = imageLoaderFactory ?: newImageLoaderFactory()
+        return imageLoaderFactory.newImageLoader(context).apply {
             imageLoader = this
         }
     }
 
     /**
-     * Uses Android [Context] to build a new [StreamImageLoaderFactory].
+     * Builds a new [StreamImageLoaderFactory].
      *
-     * @param context - The context to load the factory with.
-     * @return [ImageLoaderFactory] that loads all the images in the app.
+     * @return [SingletonImageLoader.Factory] that loads all the images in the app.
      */
-    private fun newImageLoaderFactory(context: Context): ImageLoaderFactory {
-        return StreamImageLoaderFactory(context).apply {
+    private fun newImageLoaderFactory(): SingletonImageLoader.Factory {
+        return StreamImageLoaderFactory().apply {
             imageLoaderFactory = this
         }
     }

@@ -53,7 +53,13 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.startup)
 
-    implementation(libs.landscapist.coil)
+    // Coil types are part of the public image loading API.
+    api(libs.coil)
+    implementation(libs.coil.network.okhttp)
 
     implementation(libs.stream.log)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.truth)
+    testImplementation(libs.robolectric)
 }

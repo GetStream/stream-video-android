@@ -67,9 +67,8 @@ dependencies {
     implementation(libs.accompanist.permission)
 
     // image loading
-    implementation(libs.landscapist.coil)
-    implementation(libs.landscapist.animation)
-    implementation(libs.landscapist.placeholder)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
 
     // renderscript-toolkit
     implementation(libs.stream.renderscript)

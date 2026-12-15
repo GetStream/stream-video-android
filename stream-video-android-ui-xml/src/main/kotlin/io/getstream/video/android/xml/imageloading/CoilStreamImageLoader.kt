@@ -18,18 +18,24 @@ package io.getstream.video.android.xml.imageloading
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.widget.ImageView
-import coil.load
-import coil.request.ImageRequest
-import coil.transform.CircleCropTransformation
+import coil3.BitmapImage
+import coil3.asDrawable
+import coil3.load
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
+import coil3.request.error
+import coil3.request.fallback
+import coil3.request.placeholder
+import coil3.request.transformations
+import coil3.transform.CircleCropTransformation
 import io.getstream.video.android.core.dispatchers.DispatcherProvider
 import io.getstream.video.android.xml.imageloading.StreamCoil.streamImageLoader
 import io.getstream.video.android.xml.utils.Disposable
 import kotlinx.coroutines.withContext
-import okhttp3.Headers.Companion.toHeaders
 
 internal object CoilStreamImageLoader : StreamImageLoader {
 
@@ -44,12 +50,12 @@ internal object CoilStreamImageLoader : StreamImageLoader {
             ?.let { url ->
                 val imageResult = context.streamImageLoader.execute(
                     ImageRequest.Builder(context)
-                        .headers(imageHeadersProvider.getImageRequestHeaders().toHeaders())
+                        .httpHeaders(networkHeaders())
                         .data(url)
                         .applyTransformation(transformation)
                         .build(),
                 )
-                (imageResult.drawable as? BitmapDrawable)?.bitmap
+                (imageResult.image as? BitmapImage)?.bitmap
             }
     }
 
@@ -63,7 +69,7 @@ internal object CoilStreamImageLoader : StreamImageLoader {
     ): Disposable {
         val context = target.context
         val disposable = target.load(data, context.streamImageLoader) {
-            headers(imageHeadersProvider.getImageRequestHeaders().toHeaders())
+            httpHeaders(networkHeaders())
 
             if (placeholderResId != null) {
                 placeholder(placeholderResId)
@@ -93,7 +99,7 @@ internal object CoilStreamImageLoader : StreamImageLoader {
     ): Disposable {
         val context = target.context
         val disposable = target.load(data, context.streamImageLoader) {
-            headers(imageHeadersProvider.getImageRequestHeaders().toHeaders())
+            httpHeaders(networkHeaders())
 
             if (placeholderDrawable != null) {
                 placeholder(placeholderDrawable)
@@ -137,7 +143,7 @@ internal object CoilStreamImageLoader : StreamImageLoader {
         val drawable = withContext(DispatcherProvider.IO) {
             val result = context.streamImageLoader.execute(
                 ImageRequest.Builder(context)
-                    .headers(imageHeadersProvider.getImageRequestHeaders().toHeaders())
+                    .httpHeaders(networkHeaders())
                     .placeholder(placeholderDrawable)
                     .fallback(placeholderDrawable)
                     .error(placeholderDrawable)
@@ -152,7 +158,7 @@ internal object CoilStreamImageLoader : StreamImageLoader {
                     .build(),
             )
 
-            result.drawable
+            result.image?.asDrawable(context.resources)
         } ?: return
 
         /* TODO remove gif dep
@@ -178,7 +184,7 @@ internal object CoilStreamImageLoader : StreamImageLoader {
     ): Disposable {
         val context = target.context
         val disposable = target.load(uri, context.streamImageLoader) {
-            headers(imageHeadersProvider.getImageRequestHeaders().toHeaders())
+            httpHeaders(networkHeaders())
 
             if (placeholderResId != null) {
                 placeholder(placeholderResId)
@@ -197,6 +203,16 @@ internal object CoilStreamImageLoader : StreamImageLoader {
 
         return CoilDisposable(disposable)
     }
+
+    private fun networkHeaders(): NetworkHeaders =
+        NetworkHeaders.Builder().apply {
+            imageHeadersProvider.getImageRequestHeaders().forEach { (name, value) ->
+                set(
+                    name,
+                    value,
+                )
+            }
+        }.build()
 
     private fun ImageRequest.Builder.applyTransformation(
         transformation: StreamImageLoader.ImageTransformation,
