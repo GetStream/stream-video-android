@@ -154,20 +154,38 @@ class ValidateTest(unittest.TestCase):
                 problems = cleanup.validate(notes(upgrade_notes=[note]), [1, 2, 3], allow_breaking=False)
                 self.assertTrue(any("without an action" in p for p in problems))
 
-    def test_notes_over_the_word_budget_are_rejected(self):
+    def test_entries_over_the_cap_are_rejected(self):
         long = notes(items=[
-            {"section": "bug_fixes", "group": None, "text": "word " * cleanup.WORD_BUDGET, "prs": [2]},
-            {"section": "internal", "group": None, "text": "word " * 1000, "prs": [3]},
+            {"section": "bug_fixes", "group": None, "text": "word " * (cleanup.ENTRY_WORD_CAP + 1), "prs": [2]},
+            {"section": "internal", "group": None, "text": "CI", "prs": [3]},
         ])
         problems = cleanup.validate(long, [1, 2, 3], allow_breaking=False)
-        self.assertTrue(any("under 400" in p for p in problems))
+        self.assertTrue(any("entry over 35 words" in p for p in problems))
+
+    def test_notes_over_the_ceiling_are_rejected(self):
+        many = notes(items=[
+            {"section": "bug_fixes", "group": None, "text": "word " * 30, "prs": [2]},
+            {"section": "internal", "group": None, "text": "CI", "prs": [3]},
+        ])
+        problems = cleanup.validate(many, [1, 2, 3], False, word_count=lambda n: cleanup.WORD_CEILING + 1)
+        self.assertTrue(any("under 600" in p for p in problems))
 
     def test_internal_entries_do_not_count_toward_the_budget(self):
         internal = notes(items=[
             {"section": "bug_fixes", "group": None, "text": "Joins retry.", "prs": [2]},
             {"section": "internal", "group": None, "text": "word " * 1000, "prs": [3]},
         ])
-        self.assertEqual(cleanup.validate(internal, [1, 2, 3], allow_breaking=False), [])
+        self.assertEqual(cleanup.validate(internal, [1, 2, 3], False, word_count=lambda n: 10), [])
+
+    def test_readable_words_skip_internal_links_and_the_changelog(self):
+        markdown = ("## Highlights\n\nJoins are faster.\n\n- Fix. ([#1](https://github.com/x/pull/1))\n\n"
+                    "<details>\n<summary>Internal</summary>\n\n- lots of words here\n</details>\n\n"
+                    "**Full Changelog**: https://github.com/x/compare/a...b\n")
+        self.assertEqual(cleanup.readable_words(markdown), 7)  # "(#1)" reads as two tokens
+
+    def test_upgrade_notes_do_not_count_toward_the_budget(self):
+        rows = [{"type": "behavior_change", "change": "word " * 40, "what_to_do": "If x, do y.", "prs": [1]}] * 20
+        self.assertEqual(cleanup.validate(notes(upgrade_notes=rows), [1, 2, 3], allow_breaking=False), [])
 
     def test_a_pr_cited_by_two_entries_is_rejected(self):
         twice = notes(items=[

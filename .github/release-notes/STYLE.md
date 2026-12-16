@@ -11,8 +11,13 @@ and whether they need to change anything. They do not care about internal class 
 ## Rules
 - Describe the effect for the integrator, not the implementation. Name a public API only when the reader can use it.
 - Keep every entry to one or two short sentences. Do not explain the same thing twice.
-- Keep the notes under 400 words, not counting `internal` entries. The budget does not grow with the
-  number of pull requests: merge related fixes into one entry that cites several pull requests.
+- Keep each entry under 35 words and each upgrade note under 45. Keep the specifics that matter to an
+  app (which errors, which values, which API) and drop the rest. Merge entries only when they describe
+  the same effect.
+- Keep the page under 600 words, not counting `upgrade_notes` or `internal` entries. Upgrade notes
+  are never cut for length: include every one.
+- Before answering, check each pull request's goal and implementation for changes to public composables,
+  builders and defaults (modifiers, parameters, back handling, permissions). Those are upgrade notes.
 - Cite each pull request in one entry only. A pull request in an upgrade note can also have one entry.
 - Write in plain, positive language. State what is now possible or now works.
 - Never imply the SDK was untested or that readers should test it. Do not write "re-test", "re-check",

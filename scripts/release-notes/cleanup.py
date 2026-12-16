@@ -38,8 +38,12 @@ EXCLUDED_AUTHORS = {"github-actions", "stream-public-bot", "stream-android-relea
 EXCLUDED_LABELS = {"pr:ignore-for-release"}
 BREAKING_LABEL = "pr:breaking-change"
 
-# Readers give release notes about two minutes. Internal entries are collapsed and don't count.
-WORD_BUDGET = 400
+# Each entry stays short so a big release stays readable, and the whole page stays under about three
+# minutes. The upgrade table must always be complete and internal entries are collapsed, so neither
+# counts toward the ceiling.
+ENTRY_WORD_CAP = 35
+UPGRADE_NOTE_WORD_CAP = 45
+WORD_CEILING = 600
 
 # Paths that never reach integrators.
 NON_SDK_ROOTS = ("demo-app", "tutorials", "benchmark", "metrics")
@@ -416,7 +420,7 @@ def call_openai(system, messages, model, api_key, timeout=240):
 # region validation and rendering
 
 
-def validate(notes, expected_prs, allow_breaking, api_removals=()):
+def validate(notes, expected_prs, allow_breaking, api_removals=(), word_count=None):
     """Return the problems with `notes`. An empty list means they can be published."""
     problems = []
     if not isinstance(notes, dict) or not {"highlights", "upgrade_notes", "items"} <= set(notes):
@@ -454,10 +458,16 @@ def validate(notes, expected_prs, allow_breaking, api_removals=()):
     if undisclosed:
         problems.append("public API removed or changed without a binary_change upgrade note naming it: "
                         + ", ".join(undisclosed))
-    words = public_words(notes)
-    if words > WORD_BUDGET:
-        problems.append(f"the notes are {words} words outside the internal section; keep them under "
-                        f"{WORD_BUDGET} by merging related entries and shortening sentences")
+    for item in notes["items"]:
+        if item["section"] != "internal" and len(item["text"].split()) > ENTRY_WORD_CAP:
+            problems.append(f"entry over {ENTRY_WORD_CAP} words, shorten it: {item['text'][:60]!r}")
+    for note in notes["upgrade_notes"]:
+        if len(f"{note['change']} {note['what_to_do']}".split()) > UPGRADE_NOTE_WORD_CAP:
+            problems.append(f"upgrade note over {UPGRADE_NOTE_WORD_CAP} words, shorten it: {note['change'][:60]!r}")
+    words = (word_count or public_words)(notes)
+    if words > WORD_CEILING:
+        problems.append(f"the notes are {words} words outside the upgrade table and internal section; keep "
+                        f"them under {WORD_CEILING} by merging related entries; keep every upgrade note")
 
     missing = sorted(set(expected_prs) - cited)
     unknown = sorted(cited - set(expected_prs))
@@ -479,14 +489,21 @@ def validate(notes, expected_prs, allow_breaking, api_removals=()):
 
 
 def public_words(notes):
-    """Words a reader sees outside the collapsed internal section, counting each PR link as one."""
+    """Words a reader sees outside the upgrade table and the internal section, counting each PR link as one."""
     texts = list(notes["highlights"])
-    for note in notes["upgrade_notes"]:
-        texts += [note["change"], note["what_to_do"], " ".join("#" for _ in note["prs"])]
     for item in notes["items"]:
         if item["section"] != "internal":
             texts += [item["text"], item["group"] or "", " ".join("#" for _ in item["prs"])]
     return sum(len(text.split()) for text in texts)
+
+
+def readable_words(markdown):
+    """Words a reader sees in rendered notes: no collapsed internal section, links read as their text."""
+    text = re.sub(r"<details>.*?</details>|<!--.*?-->|^\*\*Full Changelog\*\*.*$", "", markdown, flags=re.S | re.M)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"[|#*`>-]+", " ", text)
+    return len(text.split())
 
 
 def pr_links(repo, numbers):
@@ -561,13 +578,13 @@ def write_summary(markdown):
             handle.write("## Proposed release notes\n\n" + markdown + "\n")
 
 
-def generate(facts, expected_prs, allow_breaking, ask):
+def generate(facts, expected_prs, allow_breaking, ask, word_count=None):
     """Ask for notes, and once more with the problems listed if validation fails."""
     messages = [{"role": "user", "content": json.dumps(facts)}]
     problems = []
     for attempt in range(2):
         notes = ask(messages)
-        problems = validate(notes, expected_prs, allow_breaking, facts.get("public_api_removals", ()))
+        problems = validate(notes, expected_prs, allow_breaking, facts.get("public_api_removals", ()), word_count)
         if not problems:
             return notes
         print(f"Attempt {attempt + 1} failed validation: {problems}", file=sys.stderr)
@@ -637,7 +654,11 @@ def main(argv=None):
             system = handle.read()
         ask = lambda messages: call_openai(system, messages, model, api_key)
 
-    notes = generate(facts, expected, allow_breaking, ask)
+    # The budget applies to what readers see outside the upgrade table: headings and contributors
+    # included, banner excluded.
+    word_count = lambda notes: readable_words(
+        render({**notes, "upgrade_notes": []}, args.repo, args.tag, previous, "", contributors))
+    notes = generate(facts, expected, allow_breaking, ask, word_count)
     rendered = render(notes, args.repo, args.tag, previous, release_prefix(body), contributors)
     with open(args.out, "w") as handle:
         handle.write(rendered)
