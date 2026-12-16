@@ -11,6 +11,9 @@ and whether they need to change anything. They do not care about internal class 
 ## Rules
 - Describe the effect for the integrator, not the implementation. Name a public API only when the reader can use it.
 - Keep every entry to one or two short sentences. Do not explain the same thing twice.
+- Keep the notes under 400 words, not counting `internal` entries. The budget does not grow with the
+  number of pull requests: merge related fixes into one entry that cites several pull requests.
+- Cite each pull request in one entry only. A pull request in an upgrade note can also have one entry.
 - Write in plain, positive language. State what is now possible or now works.
 - Never imply the SDK was untested or that readers should test it. Do not write "re-test", "re-check",
   "make sure", "verify on your side", "double-check" or similar.
@@ -40,8 +43,7 @@ facts over the pull request prose when they disagree.
 ## Sections
 Put each entry in exactly one `section`:
 - `new`: new features and new public API.
-- `bug_fixes`: fixes. Use `group` to cluster related fixes under a short heading when there are more than five.
-- `improvements`: behaviour or performance improvements that are not fixes.
+- `bug_fixes`: fixes and improvements. Use `group` to cluster them under a short heading when there are more than five.
 - `dependencies`: dependency and artifact version changes that affect integrators.
 - `documentation`: README and docs changes.
 - `demo_app`: demo app and tutorial changes.

@@ -102,6 +102,29 @@ class ValidateTest(unittest.TestCase):
                 problems = cleanup.validate(notes(upgrade_notes=[note]), [1, 2, 3], allow_breaking=False)
                 self.assertTrue(any("without an action" in p for p in problems))
 
+    def test_notes_over_the_word_budget_are_rejected(self):
+        long = notes(items=[
+            {"section": "bug_fixes", "group": None, "text": "word " * cleanup.WORD_BUDGET, "prs": [2]},
+            {"section": "internal", "group": None, "text": "word " * 1000, "prs": [3]},
+        ])
+        problems = cleanup.validate(long, [1, 2, 3], allow_breaking=False)
+        self.assertTrue(any("under 400" in p for p in problems))
+
+    def test_internal_entries_do_not_count_toward_the_budget(self):
+        internal = notes(items=[
+            {"section": "bug_fixes", "group": None, "text": "Joins retry.", "prs": [2]},
+            {"section": "internal", "group": None, "text": "word " * 1000, "prs": [3]},
+        ])
+        self.assertEqual(cleanup.validate(internal, [1, 2, 3], allow_breaking=False), [])
+
+    def test_a_pr_cited_by_two_entries_is_rejected(self):
+        twice = notes(items=[
+            {"section": "new", "group": None, "text": "A helper.", "prs": [2]},
+            {"section": "bug_fixes", "group": None, "text": "A fix.", "prs": [2, 3]},
+        ])
+        problems = cleanup.validate(twice, [1, 2, 3], allow_breaking=False)
+        self.assertTrue(any("more than one entry" in p and "#2" in p for p in problems))
+
     def test_breaking_needs_the_label(self):
         bad = notes(highlights=["A breaking change"])
         self.assertTrue(cleanup.validate(bad, [1, 2, 3], allow_breaking=False))

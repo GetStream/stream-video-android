@@ -38,13 +38,15 @@ EXCLUDED_AUTHORS = {"github-actions", "stream-public-bot", "stream-android-relea
 EXCLUDED_LABELS = {"pr:ignore-for-release"}
 BREAKING_LABEL = "pr:breaking-change"
 
+# Readers give release notes about two minutes. Internal entries are collapsed and don't count.
+WORD_BUDGET = 400
+
 # Paths that never reach integrators.
 NON_SDK_ROOTS = ("demo-app", "tutorials", "benchmark", "metrics")
 
 SECTIONS = [
     ("new", "New"),
-    ("bug_fixes", "Bug fixes"),
-    ("improvements", "Improvements"),
+    ("bug_fixes", "Bug fixes & improvements"),
     ("dependencies", "Dependencies"),
     ("documentation", "Documentation"),
     ("demo_app", "Demo app"),
@@ -336,6 +338,16 @@ def validate(notes, expected_prs, allow_breaking):
         texts += [item["text"], item["group"] or ""]
     texts += notes["highlights"]
 
+    entry_prs = [n for item in notes["items"] if item["section"] != "internal" for n in item["prs"]]
+    repeated = sorted({n for n in entry_prs if entry_prs.count(n) > 1})
+    if repeated:
+        problems.append("pull requests cited by more than one entry, merge those entries: "
+                        + ", ".join(f"#{n}" for n in repeated))
+    words = public_words(notes)
+    if words > WORD_BUDGET:
+        problems.append(f"the notes are {words} words outside the internal section; keep them under "
+                        f"{WORD_BUDGET} by merging related entries and shortening sentences")
+
     missing = sorted(set(expected_prs) - cited)
     unknown = sorted(cited - set(expected_prs))
     if missing:
@@ -353,6 +365,17 @@ def validate(notes, expected_prs, allow_breaking):
     if not notes["highlights"]:
         problems.append("no highlights")
     return problems
+
+
+def public_words(notes):
+    """Words a reader sees outside the collapsed internal section, counting each PR link as one."""
+    texts = list(notes["highlights"])
+    for note in notes["upgrade_notes"]:
+        texts += [note["change"], note["what_to_do"], " ".join("#" for _ in note["prs"])]
+    for item in notes["items"]:
+        if item["section"] != "internal":
+            texts += [item["text"], item["group"] or "", " ".join("#" for _ in item["prs"])]
+    return sum(len(text.split()) for text in texts)
 
 
 def pr_links(repo, numbers):
