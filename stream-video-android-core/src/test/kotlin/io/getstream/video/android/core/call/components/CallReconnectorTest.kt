@@ -102,7 +102,9 @@ class CallReconnectorTest {
         every { state._connection } returns connectionFlow
     }
 
-    private fun reconnector() = CallReconnector(
+    private fun reconnector(
+        joinPublishOptions: () -> List<PublishOption> = { emptyList() },
+    ) = CallReconnector(
         clientImpl = clientImpl,
         sessionManager = sessionManager,
         sessionFactory = sessionFactory,
@@ -113,6 +115,7 @@ class CallReconnectorTest {
         sessionMonitor = { sessionMonitor },
         type = "default",
         id = "call-id",
+        joinPublishOptions = joinPublishOptions,
     )
 
     @Test
@@ -293,6 +296,66 @@ class CallReconnectorTest {
 
         coVerify(exactly = 2) { newSession.connectInternal(any(), negotiated) }
     }
+
+    @Test
+    fun `rejoin before the camera is published sends the camera option of the last join`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+            val audio = publishOption(TrackType.TRACK_TYPE_AUDIO, "opus")
+            val joinCamera = publishOption(TrackType.TRACK_TYPE_VIDEO, "H264")
+            stubCurrentOptions(oldSession, listOf(audio))
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+            reconnector(joinPublishOptions = { listOf(joinCamera) }).reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                "rejoin",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { newSession.connectInternal(any(), listOf(audio, joinCamera)) }
+        }
+
+    @Test
+    fun `rejoin without a publisher sends the camera option of the last join`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+            val joinCamera = publishOption(TrackType.TRACK_TYPE_VIDEO, "H264")
+            every { oldSession.publisher } returns MutableStateFlow<Publisher?>(null)
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+            reconnector(joinPublishOptions = { listOf(joinCamera) }).reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE,
+                "migrate",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { newSession.connectInternal(any(), listOf(joinCamera)) }
+        }
+
+    @Test
+    fun `rejoin keeps the negotiated camera option over the option of the last join`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+            val negotiatedCamera = publishOption(TrackType.TRACK_TYPE_VIDEO, "VP9")
+            stubCurrentOptions(oldSession, listOf(negotiatedCamera))
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+            reconnector(joinPublishOptions = {
+                listOf(publishOption(TrackType.TRACK_TYPE_VIDEO, "H264"))
+            }).reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                "rejoin",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { newSession.connectInternal(any(), listOf(negotiatedCamera)) }
+        }
 
     @Test
     fun `rejoin failures are retried until the attempts are exhausted`() = runTest(testDispatcher) {
