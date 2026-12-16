@@ -595,7 +595,7 @@ class CallApiClientTest {
             joinAnalyticsModel = JoinAnalyticsModel(0, JoinReason.FirstAttempt),
         )
 
-        verify { state.updateRingId("ring-1") }
+        verify { state.updateFromResponse(response) }
     }
 
     @Test
@@ -609,19 +609,20 @@ class CallApiClientTest {
 
         apiClient.create(ring = true)
 
-        verify { state.updateRingId("ring-1") }
+        verify { state.updateFromResponse(response) }
     }
 
     @Test
     fun `ring keeps the ring id from the response`() = runTest(testDispatcher) {
         val request = RingCallRequest(video = true)
+        val response = RingCallResponse(duration = "1ms", ringId = "ring-1")
         coEvery {
             clientImpl.ring("default", "call-id", request)
-        } returns Result.Success(RingCallResponse(duration = "1ms", ringId = "ring-1"))
+        } returns Result.Success(response)
 
         apiClient.ring(request)
 
-        verify { state.updateRingId("ring-1") }
+        verify { state.updateFromResponse(response) }
     }
 
     private suspend fun MockKMatcherScope.joinCallWithRingId(ringId: String?) =

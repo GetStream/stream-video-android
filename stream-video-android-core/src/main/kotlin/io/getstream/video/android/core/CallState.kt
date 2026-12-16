@@ -74,6 +74,7 @@ import io.getstream.android.video.generated.models.OwnCapability
 import io.getstream.android.video.generated.models.PermissionRequestEvent
 import io.getstream.android.video.generated.models.QueryCallMembersResponse
 import io.getstream.android.video.generated.models.ReactionResponse
+import io.getstream.android.video.generated.models.RingCallResponse
 import io.getstream.android.video.generated.models.StartHLSBroadcastingResponse
 import io.getstream.android.video.generated.models.StopLiveResponse
 import io.getstream.android.video.generated.models.TranscriptionSettingsResponse.ClosedCaptionMode
@@ -2306,6 +2307,8 @@ public class CallState(
     }
 
     fun updateFromResponse(response: GetOrCreateCallResponse) {
+        // Set only when this request rang the members (`ring = true`).
+        updateRingId(response.ringId)
         getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
         applyCallResponse(response.call)
@@ -2331,10 +2334,17 @@ public class CallState(
     }
 
     fun updateFromResponse(response: JoinCallResponse) {
+        // Set only when this join rang the members (`ring = true`).
+        updateRingId(response.ringId)
         _ownCapabilities.value = response.ownCapabilities
         getOrCreateMembers(response.members, updateRingingState = false)
         applyCallResponse(response.call)
         publishServerSnapshot()
+    }
+
+    /** The response to `ring(RingCallRequest)` carries only the id of the ring it sent. */
+    internal fun updateFromResponse(response: RingCallResponse) {
+        updateRingId(response.ringId)
     }
 
     fun getMember(userId: String): MemberState? {

@@ -142,8 +142,6 @@ internal class CallApiClient(
                 joinAnalyticsModel,
                 it.call.currentSessionId,
             )
-            // Set only when this join rang the members (`ring = true`).
-            state.updateRingId(it.ringId)
             state.updateFromResponse(it)
         }
         return result
@@ -197,8 +195,6 @@ internal class CallApiClient(
         }
 
         response.onSuccess {
-            // Set only when this request rang the members (`ring = true`).
-            state.updateRingId(it.ringId)
             // Ordering matters: updateFromResponse reads the client's ringing call, so this
             // call has to occupy that slot before the update and join the registry after it.
             if (ring) {
@@ -433,7 +429,7 @@ internal class CallApiClient(
     suspend fun ring(ringCallRequest: RingCallRequest): Result<RingCallResponse> {
         logger.d { "[ring] #ringing ringCallRequest: $ringCallRequest" }
         return clientImpl.ring(type, id, ringCallRequest)
-            .onSuccess { state.updateRingId(it.ringId) }
+            .onSuccess { state.updateFromResponse(it) }
     }
 
     suspend fun notify(): Result<GetCallResponse> {
