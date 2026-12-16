@@ -15,7 +15,8 @@ def notes(prs=(1, 2, 3), **overrides):
     base = {
         "highlights": ["Joins are more reliable."],
         "upgrade_notes": [
-            {"area": "Timeout", "whats_new": "Default is 10s | was 5s.", "good_to_know": "None.", "prs": [prs[0]]},
+            {"type": "new_default", "change": "Default is 10s | was 5s.",
+             "what_to_do": "If you rely on 5s, set it explicitly.", "prs": [prs[0]]},
         ],
         "items": [
             {"section": "bug_fixes", "group": None, "text": "Joins retry.", "prs": [prs[1]]},
@@ -94,6 +95,13 @@ class ValidateTest(unittest.TestCase):
                 bad = notes(highlights=[text])
                 self.assertTrue(cleanup.validate(bad, [1, 2, 3], allow_breaking=False))
 
+    def test_upgrade_notes_need_an_action(self):
+        for action in ("None.", "none", "No action needed.", "N/A"):
+            with self.subTest(action=action):
+                note = {"type": "corrected", "change": "Modifier applied once.", "what_to_do": action, "prs": [1]}
+                problems = cleanup.validate(notes(upgrade_notes=[note]), [1, 2, 3], allow_breaking=False)
+                self.assertTrue(any("without an action" in p for p in problems))
+
     def test_breaking_needs_the_label(self):
         bad = notes(highlights=["A breaking change"])
         self.assertTrue(cleanup.validate(bad, [1, 2, 3], allow_breaking=False))
@@ -113,6 +121,15 @@ class RenderTest(unittest.TestCase):
             self.assertIn(f"[#{number}](https://github.com/{REPO}/pull/{number})", out)
         self.assertIn("Thanks to @alice.", out)
         self.assertTrue(out.rstrip().endswith("compare/v1.39.0...v1.40.0"))
+
+    def test_upgrade_notes_are_ordered_by_risk(self):
+        ordered = notes(upgrade_notes=[
+            {"type": "corrected", "change": "Fixed.", "what_to_do": "If x, y.", "prs": [1]},
+            {"type": "binary_change", "change": "Removed.", "what_to_do": "If x, y.", "prs": [1]},
+        ])
+        out = self.render(notes=ordered)
+        self.assertIn("| Type | Change | What to do |", out)
+        self.assertLess(out.index("| Binary change |"), out.index("| Corrected |"))
 
     def test_table_cells_escape_pipes(self):
         self.assertIn("Default is 10s \\| was 5s.", self.render())

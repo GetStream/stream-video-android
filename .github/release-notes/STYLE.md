@@ -22,14 +22,17 @@ and whether they need to change anything. They do not care about internal class 
   An entry can cite several pull requests.
 
 ## Upgrade notes
-Use `upgrade_notes` for changes an integrator may want to know about when updating:
-default values, new or removed permissions, manifest entries, ProGuard or R8 rules, dependency
-or artifact changes, changed error types or messages, new public API that replaces older behaviour,
-and behaviour that now differs. Each note has three parts:
-- `area`: a short label.
-- `whats_new`: what changed and the benefit.
-- `good_to_know`: what the integrator can do, if anything. Write "None." when no action is needed.
-  Phrase actions as options ("you can", "set X to keep the previous value"), not as warnings.
+Use `upgrade_notes` only for changes an app can feel without changing its own code: default values,
+new or removed permissions, manifest entries, ProGuard or R8 rules, dependency or artifact changes,
+changed error types or messages, changed public signatures, and behaviour that now differs.
+Each note has four parts:
+- `type`: `binary_change` (a public signature was removed or changed), `behavior_change`
+  (the same code now does something different), `new_default` (a default value or setting changed),
+  or `corrected` (something that was wrong now works as documented, and an app may have worked around it).
+- `change`: what changed, in one sentence. Name the API and the before and after values.
+- `what_to_do`: the condition and the action, e.g. "If you rely on the 5s timeout, set
+  `connectionTimeoutInMs`." Phrase it as an option, not a warning.
+If no app could need to act on a change under any condition, it is not an upgrade note: put it in an entry.
 
 Use the API, manifest, ProGuard and dependency changes in the facts to find these. Prefer the
 facts over the pull request prose when they disagree.

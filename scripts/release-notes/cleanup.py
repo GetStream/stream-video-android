@@ -52,6 +52,16 @@ SECTIONS = [
 ]
 SECTION_KEYS = [key for key, _ in SECTIONS]
 
+# Upgrade-note types, riskiest first. The table is rendered in this order.
+UPGRADE_TYPES = [
+    ("binary_change", "Binary change"),
+    ("behavior_change", "Behavior change"),
+    ("new_default", "New default"),
+    ("corrected", "Corrected"),
+]
+UPGRADE_TYPE_KEYS = [key for key, _ in UPGRADE_TYPES]
+NO_ACTION = re.compile(r"^\s*(none|n/a|no action( needed| required)?|nothing)\.?\s*$", re.I)
+
 BANNED_PATTERNS = [
     (re.compile(r"[\u26a0\u2757\u274c\U0001f6a8]"), "warning icon"),
     (re.compile(r"re-?test|re-?check|double-?check|make sure|test (it )?on your|verify on your|please test", re.I),
@@ -73,11 +83,11 @@ NOTES_SCHEMA = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["area", "whats_new", "good_to_know", "prs"],
+                "required": ["type", "change", "what_to_do", "prs"],
                 "properties": {
-                    "area": {"type": "string"},
-                    "whats_new": {"type": "string"},
-                    "good_to_know": {"type": "string"},
+                    "type": {"type": "string", "enum": UPGRADE_TYPE_KEYS},
+                    "change": {"type": "string"},
+                    "what_to_do": {"type": "string"},
                     "prs": {"type": "array", "items": {"type": "integer"}},
                 },
             },
@@ -310,9 +320,13 @@ def validate(notes, expected_prs, allow_breaking):
     cited, texts = set(), []
     for note in notes["upgrade_notes"]:
         if not note["prs"]:
-            problems.append(f"upgrade note without a pull request: {note['area']!r}")
+            problems.append(f"upgrade note without a pull request: {note['change'][:60]!r}")
+        if note["type"] not in UPGRADE_TYPE_KEYS:
+            problems.append(f"unknown upgrade note type {note['type']!r}")
+        if NO_ACTION.match(note["what_to_do"]):
+            problems.append(f"upgrade note without an action, move it to the entries: {note['change'][:60]!r}")
         cited.update(note["prs"])
-        texts += [note["area"], note["whats_new"], note["good_to_know"]]
+        texts += [note["change"], note["what_to_do"]]
     for item in notes["items"]:
         if item["section"] not in SECTION_KEYS:
             problems.append(f"unknown section {item['section']!r}")
@@ -365,10 +379,12 @@ def render(notes, repo, tag, previous, prefix, contributors):
     out.append("")
 
     if notes["upgrade_notes"]:
-        out += ["## Upgrade notes", "", "| Area | What's new | Good to know |", "|---|---|---|"]
-        for note in notes["upgrade_notes"]:
-            area = f"**{table_cell(note['area'])}** ({pr_links(repo, note['prs'])})"
-            out.append(f"| {area} | {table_cell(note['whats_new'])} | {table_cell(note['good_to_know'])} |")
+        out += ["## Upgrade notes", "", "| Type | Change | What to do |", "|---|---|---|"]
+        titles = dict(UPGRADE_TYPES)
+        ordered = sorted(notes["upgrade_notes"], key=lambda note: UPGRADE_TYPE_KEYS.index(note["type"]))
+        for note in ordered:
+            change = f"{table_cell(note['change'])} ({pr_links(repo, note['prs'])})"
+            out.append(f"| {titles[note['type']]} | {change} | {table_cell(note['what_to_do'])} |")
         out.append("")
 
     for key, title in SECTIONS:
