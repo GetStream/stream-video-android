@@ -480,7 +480,6 @@ public class Call(
         sessionMonitor = { sessionMonitor },
         type = type,
         id = id,
-        preferredPublishOptions = { this@Call.preferredPublishOptions() },
     )
 
     /** Delegate that reacts to device connectivity changes (reconnect / leave-on-timeout). */
@@ -738,17 +737,35 @@ public class Call(
     /**
      * Asks the SFU to publish the camera with [options].
      *
-     * Takes effect on the next join, rejoin and migration. A value set here replaces the default
-     * from [StreamVideoBuilder], including when [options] has no fields set, which clears the
-     * preference for this call. Set it before [join]. H.264 is requested as baseline,
-     * packetization-mode 1, which is the profile moved to the front when the device offers it.
+     * Takes effect on the next join. A value set here replaces the default from
+     * [StreamVideoBuilder], including when [options] has no fields set, which clears the
+     * preference for the next join. A rejoin or migration keeps the options the publisher already
+     * negotiated, so set it before [join]. Calling it while the call is already joined logs a
+     * warning and leaves the running call as it is; the value is kept for the next join. H.264 is
+     * requested as baseline, packetization-mode 1, which is the profile moved to the front when
+     * the device offers it.
      *
      * This is a request to the SFU. Currently only [PreferredVideoPublishOptions.codec] has an
      * effect; the bitrate and simulcast layer values are hints that may be ignored.
      */
     fun updatePreferredPublishOptions(options: PreferredVideoPublishOptions) {
+        if (isJoined()) {
+            logger.w {
+                "[updatePreferredPublishOptions] The call is already joined, so this does not " +
+                    "change the running call. It applies on the next join."
+            }
+        }
         preferredVideoPublishOptionsOverride = options
         hasPreferredVideoPublishOptionsOverride = true
+    }
+
+    private fun isJoined(): Boolean = when (state.connection.value) {
+        is RealtimeConnection.Joined,
+        is RealtimeConnection.Connected,
+        is RealtimeConnection.Reconnecting,
+        is RealtimeConnection.Migrating,
+        -> true
+        else -> false
     }
 
     internal fun preferredPublishOptions(): List<PublishOption> {

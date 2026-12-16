@@ -30,7 +30,7 @@ private const val H264_BASELINE_FMTP =
     "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"
 
 /**
- * Camera publishing preferences sent to the SFU when joining, rejoining or migrating.
+ * Camera publishing preferences sent to the SFU when joining.
  *
  * These are requests, not guarantees. Currently the SFU only acts on [codec]; [maxBitrate] and
  * [maxSimulcastLayers] are sent along but may be ignored. Don't rely on them to cap bandwidth or

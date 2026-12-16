@@ -42,7 +42,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import stream.video.sfu.event.ReconnectDetails
-import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -102,7 +101,6 @@ internal class CallReconnector(
     private val sessionMonitor: () -> SessionMonitor,
     private val type: String,
     private val id: String,
-    private val preferredPublishOptions: () -> List<PublishOption> = { emptyList() },
 ) {
     private val logger by taggedLogger("Call:Reconnector:$type:$id")
 
@@ -594,8 +592,8 @@ internal class CallReconnector(
         }
 
         val cred = joinResponse.value.credentials
-        val currentOptions = oldSession.publisher.value?.currentOptions()
-        val publishOptions = publishOptionsForReconnect(currentOptions)
+        // Resend the options the publisher negotiated, so a rejoin keeps the codec in use.
+        val publishOptions = oldSession.publisher.value?.currentOptions()
         logger.i { "Rejoin SFU ${oldSession.sfuUrl} to ${cred.server.url}" }
 
         sessionManager.sessionId = UUID.randomUUID().toString()
@@ -662,8 +660,8 @@ internal class CallReconnector(
         }
 
         val cred = joinResponse.value.credentials
-        val currentOptions = oldSession.publisher.value?.currentOptions()
-        val publishOptions = publishOptionsForReconnect(currentOptions)
+        // Resend the options the publisher negotiated, so a migrate keeps the codec in use.
+        val publishOptions = oldSession.publisher.value?.currentOptions()
         val oldSfuName = oldSession.sfuName
         logger.i { "[reconnectMigrate] Migrate SFU $oldSfuName to ${cred.server.edgeName}" }
 
@@ -707,20 +705,6 @@ internal class CallReconnector(
         } finally {
             oldSession.finalizeMigration()
         }
-    }
-
-    /**
-     * Publish options for a rejoin or migrate. The preferred options replace the current options of
-     * the same track type, and the options of every other track type stay as they are. Without a
-     * preference the current options are sent unchanged.
-     */
-    private fun publishOptionsForReconnect(
-        currentOptions: List<PublishOption>?,
-    ): List<PublishOption>? {
-        val preferred = preferredPublishOptions()
-        if (preferred.isEmpty()) return currentOptions
-        val preferredTrackTypes = preferred.mapTo(mutableSetOf()) { it.track_type }
-        return currentOptions.orEmpty().filterNot { it.track_type in preferredTrackTypes } + preferred
     }
 
     /**
