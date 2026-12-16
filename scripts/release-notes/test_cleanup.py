@@ -64,7 +64,32 @@ class FactsTest(unittest.TestCase):
         summary = cleanup.summarize_api_diff(diff)
         self.assertEqual(summary["generated_json_adapter_lines"], 1)
         self.assertEqual(summary["added_sample"], ["public fun toJson ()V", "public final class a/NewApi {"])
-        self.assertEqual(summary["removed_sample"], ["public final class a/OldApi {"])
+
+    def test_api_removals_ignore_moved_lines_and_group_by_class(self):
+        before = cleanup.parse_api_dump(
+            "public final class a/Call {\n\tpublic final fun join (Z)V\n\tpublic final fun leave ()V\n}\n"
+            "public final class a/Gone {\n}\n"
+            "public final class a/FooJsonAdapter {\n\tpublic fun toJson ()V\n}\n")
+        after = cleanup.parse_api_dump(
+            "public final class a/Call {\n\tpublic final fun leave ()V\n\tpublic final fun join (ZZ)V\n}\n")
+        removals = cleanup.api_removals(before, after)
+        self.assertEqual(removals, [
+            {"class": "a.Call", "removed_class": False, "removed": [], "signature_changed": ["join"]},
+            {"class": "a.Gone", "removed_class": True, "removed": [], "signature_changed": []},
+        ])
+
+    def test_opening_a_final_member_is_not_a_removal(self):
+        before = cleanup.parse_api_dump("public final class a/S {\n\tpublic final fun connect ()V\n}\n")
+        after = cleanup.parse_api_dump("public class a/S {\n\tpublic fun connect ()V\n}\n")
+        self.assertEqual(cleanup.api_removals(before, after), [])
+
+    def test_file_facades_are_named_after_their_functions(self):
+        self.assertEqual(cleanup.simple_name("a.b.LivestreamPlayerKt"), "LivestreamPlayer")
+
+    def test_reordered_dump_has_no_removals(self):
+        dump = "public final class a/A {\n\tpublic fun x ()V\n}\npublic final class a/B {\n}\n"
+        reordered = "public final class a/B {\n}\npublic final class a/A {\n\tpublic fun x ()V\n}\n"
+        self.assertEqual(cleanup.api_removals(cleanup.parse_api_dump(dump), cleanup.parse_api_dump(reordered)), [])
 
 
 class ValidateTest(unittest.TestCase):
@@ -124,6 +149,14 @@ class ValidateTest(unittest.TestCase):
         ])
         problems = cleanup.validate(twice, [1, 2, 3], allow_breaking=False)
         self.assertTrue(any("more than one entry" in p and "#2" in p for p in problems))
+
+    def test_api_removals_need_a_binary_change_note(self):
+        removals = [{"class": "a.Call", "removed_class": False, "removed": [], "signature_changed": ["join"]}]
+        problems = cleanup.validate(notes(), [1, 2, 3], False, removals)
+        self.assertTrue(any("Call" in p and "binary_change" in p for p in problems))
+        disclosed = notes(upgrade_notes=[{"type": "binary_change", "change": "`Call.join` has a new parameter.",
+                                          "what_to_do": "If a library calls it, rebuild it.", "prs": [1]}])
+        self.assertEqual(cleanup.validate(disclosed, [1, 2, 3], False, removals), [])
 
     def test_breaking_needs_the_label(self):
         bad = notes(highlights=["A breaking change"])

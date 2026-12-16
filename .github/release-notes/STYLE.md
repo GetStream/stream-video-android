@@ -40,6 +40,12 @@ If no app could need to act on a change under any condition, it is not an upgrad
 Use the API, manifest, ProGuard and dependency changes in the facts to find these. Prefer the
 facts over the pull request prose when they disagree.
 
+Every class in `public_api_removals` needs a `binary_change` note whose `change` names the class
+by its simple name (`Call`, not `io.getstream.video.android.core.Call`). `signature_changed` means
+code compiled against the previous release must be rebuilt; `removed` means callers must change.
+Regenerated models (packages ending in `generated.models`) can share one note that names each class.
+A binary change is not "breaking" unless a pull request carries the `pr:breaking-change` label.
+
 ## Sections
 Put each entry in exactly one `section`:
 - `new`: new features and new public API.
