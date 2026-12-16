@@ -46,6 +46,10 @@ code compiled against the previous release must be rebuilt; `removed` means call
 Regenerated models (packages ending in `generated.models`) can share one note that names each class.
 A binary change is not "breaking" unless a pull request carries the `pr:breaking-change` label.
 
+`default_value_changes` lists literal values that changed in the SDK sources. When one is a default
+an app can rely on (a timeout, a limit, a flag a builder or config exposes), write a `new_default`
+note with the before and after values. Ignore internal constants that no app can observe.
+
 ## Sections
 Put each entry in exactly one `section`:
 - `new`: new features and new public API.

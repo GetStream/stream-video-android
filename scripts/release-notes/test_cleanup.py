@@ -86,6 +86,33 @@ class FactsTest(unittest.TestCase):
     def test_file_facades_are_named_after_their_functions(self):
         self.assertEqual(cleanup.simple_name("a.b.LivestreamPlayerKt"), "LivestreamPlayer")
 
+    def test_default_changes_pair_old_and_new_values(self):
+        diff = "\n".join([
+            "--- a/core/StreamVideoBuilder.kt", "+++ b/core/StreamVideoBuilder.kt",
+            "-    private val connectionTimeoutInMs: Long = 10_000,",
+            "+    private val connectionTimeoutInMs: Long = 5_000,",
+            "-    val retries = foo()", "+    val retries = bar()",
+            "+    const val NEW_ONLY = 3",
+            "-        isConnected = false", "+        isConnected = true",
+            "-    val message = \"left after $a\"", "+    val message = \"left after $b\"",
+        ])
+        with mock.patch.object(cleanup, "run", return_value=diff):
+            changes = cleanup.default_changes("v1", "v2")
+        self.assertEqual(changes, [{"file": "core/StreamVideoBuilder.kt", "name": "connectionTimeoutInMs",
+                                    "before": "10_000", "after": "5_000"}])
+
+    def test_a_default_moved_into_a_constant_reports_the_constant_value(self):
+        diff = "\n".join([
+            "--- a/core/StreamVideoClient.kt", "+++ b/core/StreamVideoClient.kt",
+            "+internal const val DEFAULT_TIMEOUT_MS = 10_000L",
+            "--- a/core/StreamVideoBuilder.kt", "+++ b/core/StreamVideoBuilder.kt",
+            "-    private val timeoutInMs: Long = 5_000,",
+            "+    private val timeoutInMs: Long = DEFAULT_TIMEOUT_MS,",
+        ])
+        with mock.patch.object(cleanup, "run", return_value=diff):
+            changes = cleanup.default_changes("v1", "v2")
+        self.assertEqual([(c["name"], c["before"], c["after"]) for c in changes], [("timeoutInMs", "5_000", "10_000L")])
+
     def test_reordered_dump_has_no_removals(self):
         dump = "public final class a/A {\n\tpublic fun x ()V\n}\npublic final class a/B {\n}\n"
         reordered = "public final class a/B {\n}\npublic final class a/A {\n\tpublic fun x ()V\n}\n"

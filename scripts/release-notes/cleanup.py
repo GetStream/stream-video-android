@@ -305,6 +305,45 @@ def api_removals(before, after):
     return removals
 
 
+LITERAL = r'-?\d[\d_]*(?:\.\d+)?[LlFf]?|true|false|null|"[^"$]*"|[A-Z]\w*\.[A-Z][A-Z0-9_]*|[A-Z][A-Z0-9_]+'
+# A property (`val`/`var`) or a typed parameter. Bare assignments are statements, not defaults.
+DEFAULT_RE = re.compile(
+    r"^\s*(?:(?:private|internal|public|protected|override|const)\s+)*"
+    rf"(?:(?:val|var)\s+(\w+)\s*(?::\s*[^=]+?)?|(\w+)\s*:\s*[^=]+?)\s*=\s*({LITERAL})\s*,?\s*$"
+)
+
+
+def default_changes(previous, tag, cap=40):
+    """Properties, parameters and constants in SDK sources whose literal value changed.
+
+    Kotlin default values are not part of the .api dumps, so a changed default such as a
+    timeout only shows up in the source diff.
+    """
+    out = run(["git", "diff", "--unified=0", previous, tag, "--",
+               ":(glob)**/src/main/**/*.kt", *exclude_specs()], check=False)
+    changes, path, before, constants = [], None, {}, {}
+    for line in out.splitlines():
+        if line.startswith("+++ b/"):
+            path, before = line[6:], {}
+            continue
+        if line.startswith(("+++", "---")) or not line.startswith(("+", "-")):
+            continue
+        match = DEFAULT_RE.match(line[1:])
+        if not match:
+            continue
+        name, value = match.group(1) or match.group(2), match.group(3)
+        if line.startswith("+") and re.fullmatch(r"[A-Z][A-Z0-9_]+", name):
+            constants[name] = value
+        if line.startswith("-"):
+            before[name] = value
+        elif name in before and before[name] != value:
+            changes.append({"file": path, "name": name, "before": before.pop(name), "after": value})
+    # A default that moved into a new constant: report the constant's value.
+    for change in changes:
+        change["after"] = constants.get(change["after"], change["after"])
+    return [c for c in changes if c["before"] != c["after"]][:cap]
+
+
 def simple_name(class_name):
     """`a.b.LivestreamPlayerKt` -> `LivestreamPlayer`: file facades are named after their functions."""
     return re.sub(r"Kt$", "", class_name.rsplit(".", 1)[-1].split("$")[0])
@@ -324,6 +363,7 @@ def collect_facts(repo, tag, previous):
         "pull_requests": [pr_facts(pr, limit) for pr in prs],
         "public_api_changes": summarize_api_diff(api_diff),
         "public_api_removals": api_removals(api_dumps(previous), api_dumps(tag)),
+        "default_value_changes": default_changes(previous, tag),
         "manifest_changes": git_diff_lines(previous, tag, [":(glob)**/src/main/AndroidManifest.xml", *exclude_specs()], 60),
         "proguard_changes": git_diff_lines(previous, tag, [":(glob)**/*.pro", *exclude_specs()], 60),
         "dependency_changes": git_diff_lines(previous, tag, ["gradle/libs.versions.toml"], 60),
