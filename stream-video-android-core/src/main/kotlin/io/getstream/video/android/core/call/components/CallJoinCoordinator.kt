@@ -102,7 +102,7 @@ internal class CallJoinCoordinator(
         { _, _ -> null },
     // Monotonic milliseconds, for the join time budget.
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
-    // Camera preference for this join. Empty keeps the historical no-arg connectInternal() call.
+    // Camera preference for this join. Empty sends no preferred publish options.
     private val preferredPublishOptions: () -> List<PublishOption> = { emptyList() },
 ) {
     private companion object {
@@ -927,14 +927,10 @@ internal class CallJoinCoordinator(
         localSession: RtcSession,
         joinResponse: JoinCallResponse,
     ): Result<RtcSession> {
-        // This is the SFU ws connection. An empty preference stays a no-arg call so existing
-        // connectInternal() stubs keep matching.
-        val preferred = preferredPublishOptions()
-        val sfuConnectionResult = if (preferred.isNotEmpty()) {
-            localSession.connectInternal(options = preferred)
-        } else {
-            localSession.connectInternal()
-        }
+        // This is the SFU ws connection.
+        val sfuConnectionResult = localSession.connectInternal(
+            options = preferredPublishOptions().ifEmpty { null },
+        )
 
         when (sfuConnectionResult) {
             is SfuConnectionResult.Success -> Unit

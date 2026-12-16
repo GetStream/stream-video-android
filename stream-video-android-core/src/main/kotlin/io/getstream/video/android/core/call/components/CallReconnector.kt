@@ -595,7 +595,7 @@ internal class CallReconnector(
 
         val cred = joinResponse.value.credentials
         val currentOptions = oldSession.publisher.value?.currentOptions()
-        val publishOptions = preferredPublishOptions().takeIf { it.isNotEmpty() } ?: currentOptions
+        val publishOptions = publishOptionsForReconnect(currentOptions)
         logger.i { "Rejoin SFU ${oldSession.sfuUrl} to ${cred.server.url}" }
 
         sessionManager.sessionId = UUID.randomUUID().toString()
@@ -663,7 +663,7 @@ internal class CallReconnector(
 
         val cred = joinResponse.value.credentials
         val currentOptions = oldSession.publisher.value?.currentOptions()
-        val publishOptions = preferredPublishOptions().takeIf { it.isNotEmpty() } ?: currentOptions
+        val publishOptions = publishOptionsForReconnect(currentOptions)
         val oldSfuName = oldSession.sfuName
         logger.i { "[reconnectMigrate] Migrate SFU $oldSfuName to ${cred.server.edgeName}" }
 
@@ -707,6 +707,20 @@ internal class CallReconnector(
         } finally {
             oldSession.finalizeMigration()
         }
+    }
+
+    /**
+     * Publish options for a rejoin or migrate. The preferred options replace the current options of
+     * the same track type, and the options of every other track type stay as they are. Without a
+     * preference the current options are sent unchanged.
+     */
+    private fun publishOptionsForReconnect(
+        currentOptions: List<PublishOption>?,
+    ): List<PublishOption>? {
+        val preferred = preferredPublishOptions()
+        if (preferred.isEmpty()) return currentOptions
+        val preferredTrackTypes = preferred.mapTo(mutableSetOf()) { it.track_type }
+        return currentOptions.orEmpty().filterNot { it.track_type in preferredTrackTypes } + preferred
     }
 
     /**

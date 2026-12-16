@@ -164,10 +164,32 @@ class CallActivity : ComposeStreamCallActivity() {
                 e2eeCid = call.cid
             }
         }
-        StreamVideoInitHelper.preferredVideoCodec?.let { codec ->
-            call.updatePreferredPublishOptions(PreferredVideoPublishOptions(codec = codec))
-        }
+        applyPreferredVideoCodec(call)
         super.join(call, onSuccess, onError)
+    }
+
+    /**
+     * An incoming call is accepted through [Call.acceptThenJoin], which never reaches [join], so
+     * the codec chosen in Call Settings has to be applied here as well.
+     */
+    @StreamCallActivityDelicateApi
+    override fun accept(
+        call: Call,
+        onSuccess: (suspend (Call) -> Unit)?,
+        onError: (suspend (Exception) -> Unit)?,
+    ) {
+        applyPreferredVideoCodec(call)
+        super.accept(call, onSuccess, onError)
+    }
+
+    /**
+     * Applies the codec chosen in Call Settings. It is applied even when no codec is chosen: a
+     * [Call] is reused by its cid, so a codec chosen earlier would otherwise stay on it.
+     */
+    private fun applyPreferredVideoCodec(call: Call) {
+        call.updatePreferredPublishOptions(
+            PreferredVideoPublishOptions(codec = StreamVideoInitHelper.preferredVideoCodec),
+        )
     }
 
     @StreamCallActivityDelicateApi

@@ -317,6 +317,17 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `join without a preferred codec sends no publish options`() = runTest(testDispatcher) {
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+        coordinator().join()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { mockSession.connectInternal(null, null) }
+    }
+
+    @Test
     fun `join succeeds and returns the connected session`() = runTest(testDispatcher) {
         stubJoinCall(Success(mockJoinResponse))
         coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success

@@ -55,7 +55,9 @@ import org.junit.Before
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
+import stream.video.sfu.models.Codec
 import stream.video.sfu.models.PublishOption
+import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.WebsocketReconnectStrategy
 
 /**
@@ -294,6 +296,82 @@ class CallReconnectorTest {
             )
         }
     }
+
+    @Test
+    fun `rejoin replaces only the camera option and keeps the other current options`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+            val screenShare = publishOption(TrackType.TRACK_TYPE_SCREEN_SHARE, "VP8")
+            val audio = publishOption(TrackType.TRACK_TYPE_AUDIO, "opus")
+            stubCurrentOptions(
+                oldSession,
+                listOf(publishOption(TrackType.TRACK_TYPE_VIDEO, "VP9"), screenShare, audio),
+            )
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+            val preferred = PreferredVideoPublishOptions(codec = VideoCodec.H264)
+                .toCameraPublishOption()!!
+
+            reconnector(preferredPublishOptions = { listOf(preferred) }).reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                "rejoin",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) {
+                newSession.connectInternal(any(), listOf(screenShare, audio, preferred))
+            }
+        }
+
+    @Test
+    fun `migrate replaces only the camera option and keeps the other current options`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+            val screenShare = publishOption(TrackType.TRACK_TYPE_SCREEN_SHARE, "VP8")
+            val audio = publishOption(TrackType.TRACK_TYPE_AUDIO, "opus")
+            stubCurrentOptions(
+                oldSession,
+                listOf(publishOption(TrackType.TRACK_TYPE_VIDEO, "VP9"), screenShare, audio),
+            )
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+            val preferred = PreferredVideoPublishOptions(codec = VideoCodec.H264)
+                .toCameraPublishOption()!!
+
+            reconnector(preferredPublishOptions = { listOf(preferred) }).reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_MIGRATE,
+                "migrate",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) {
+                newSession.connectInternal(any(), listOf(screenShare, audio, preferred))
+            }
+        }
+
+    @Test
+    fun `rejoin without a preference sends the current options unchanged`() =
+        runTest(testDispatcher) {
+            val oldSession = mockk<RtcSession>(relaxed = true)
+            val newSession = mockk<RtcSession>(relaxed = true)
+            prepareRejoinOrMigrate(oldSession, newSession, mockk(relaxed = true))
+            val current = listOf(
+                publishOption(TrackType.TRACK_TYPE_VIDEO, "VP9"),
+                publishOption(TrackType.TRACK_TYPE_AUDIO, "opus"),
+            )
+            stubCurrentOptions(oldSession, current)
+            coEvery { newSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+            reconnector().reconnect(
+                WebsocketReconnectStrategy.WEBSOCKET_RECONNECT_STRATEGY_REJOIN,
+                "rejoin",
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { newSession.connectInternal(any(), current) }
+        }
 
     @Test
     fun `rejoin failures are retried until the attempts are exhausted`() = runTest(testDispatcher) {
@@ -992,6 +1070,15 @@ class CallReconnectorTest {
      * Wires up the shared happy-path state a rejoin/migrate needs: a resolvable location,
      * an existing (old) session, a stubbed join request and an injected new session.
      */
+    private fun publishOption(trackType: TrackType, codecName: String) =
+        PublishOption(track_type = trackType, codec = Codec(name = codecName))
+
+    private fun stubCurrentOptions(session: RtcSession, options: List<PublishOption>) {
+        val publisher = mockk<Publisher>(relaxed = true)
+        every { publisher.currentOptions() } returns options
+        every { session.publisher } returns MutableStateFlow<Publisher?>(publisher)
+    }
+
     private fun prepareRejoinOrMigrate(
         oldSession: RtcSession,
         newSession: RtcSession,

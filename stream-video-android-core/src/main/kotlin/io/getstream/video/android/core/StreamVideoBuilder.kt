@@ -186,6 +186,8 @@ public class StreamVideoBuilder @JvmOverloads constructor(
      * Codec, bitrate and simulcast depth to prefer for the camera on every call.
      * A call replaces this with [Call.updatePreferredPublishOptions] before [Call.join].
      * H.264 is requested as baseline, packetization-mode 1.
+     * Currently only the codec has an effect; bitrate and simulcast depth are hints the SFU may
+     * ignore.
      */
     private val preferredVideoPublishOptions: PreferredVideoPublishOptions? = null,
 ) {

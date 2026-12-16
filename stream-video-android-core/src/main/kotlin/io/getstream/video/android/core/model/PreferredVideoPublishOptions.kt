@@ -30,10 +30,19 @@ private const val H264_BASELINE_FMTP =
     "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"
 
 /**
- * Options to configure video publishing.
- * @param codec The preferred video codec to use for publishing.
- * @param maxBitrate The preferred maximum bitrate to use for publishing.
- * @param maxSimulcastLayers The maximum number of simulcast layers to use for publishing.
+ * Camera publishing preferences sent to the SFU when joining, rejoining or migrating.
+ *
+ * These are requests, not guarantees. Currently the SFU only acts on [codec]; [maxBitrate] and
+ * [maxSimulcastLayers] are sent along but may be ignored. Don't rely on them to cap bandwidth or
+ * the number of simulcast layers.
+ *
+ * Leaving every field `null` sends no preference.
+ *
+ * @param codec The preferred video codec to use for publishing. The SFU honours it when the
+ * device offers a matching encoder profile; otherwise it falls back to its own choice.
+ * @param maxBitrate A hint for the maximum bitrate, in bits per second. May be ignored by the SFU.
+ * @param maxSimulcastLayers A hint for the maximum number of simulcast layers. May be ignored by
+ * the SFU.
  *
  * @see VideoCodec
  * @see [Call.updatePreferredPublishOptions]

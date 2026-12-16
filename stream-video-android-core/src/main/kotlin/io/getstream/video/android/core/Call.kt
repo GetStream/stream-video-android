@@ -739,8 +739,12 @@ public class Call(
      * Asks the SFU to publish the camera with [options].
      *
      * Takes effect on the next join, rejoin and migration. A value set here replaces the default
-     * from [StreamVideoBuilder]. Set it before [join]. H.264 is requested as baseline,
+     * from [StreamVideoBuilder], including when [options] has no fields set, which clears the
+     * preference for this call. Set it before [join]. H.264 is requested as baseline,
      * packetization-mode 1, which is the profile moved to the front when the device offers it.
+     *
+     * This is a request to the SFU. Currently only [PreferredVideoPublishOptions.codec] has an
+     * effect; the bitrate and simulcast layer values are hints that may be ignored.
      */
     fun updatePreferredPublishOptions(options: PreferredVideoPublishOptions) {
         preferredVideoPublishOptionsOverride = options
