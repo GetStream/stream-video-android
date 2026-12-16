@@ -1469,46 +1469,6 @@ class PublisherTest {
         assertOnlyRequestedRidStaysActive(codecName = "VP8")
     }
 
-    @Test
-    fun `changePublishQuality applies to the only video sender when the publish option id misses`() =
-        runTest {
-            val params = simulcastParameters(codecName = "H264")
-            val sender = senderReturning(params)
-            val transceiver = mockk<RtpTransceiver>(relaxed = true) {
-                every { this@mockk.sender } returns sender
-            }
-            every { mockTransceiverCache.get(any()) } returns null
-            every {
-                mockTransceiverCache.getByTrackType(TrackType.TRACK_TYPE_VIDEO)
-            } returns listOf(transceiver)
-
-            publisher.changePublishQuality(sfuVideoSender(codecName = "H264", publishOptionId = 99))
-
-            assertEquals(false, params.encodings.first { it.rid == "h" }.active)
-            assertEquals(false, params.encodings.first { it.rid == "q" }.active)
-            verify { sender.setParameters(params) }
-        }
-
-    @Test
-    fun `changePublishQuality does nothing when the id misses and two video senders exist`() =
-        runTest {
-            val first = mockk<RtpSender>(relaxed = true)
-            val second = mockk<RtpSender>(relaxed = true)
-            every { mockTransceiverCache.get(any()) } returns null
-            every {
-                mockTransceiverCache.getByTrackType(TrackType.TRACK_TYPE_VIDEO)
-            } returns listOf(first, second).map { rtpSender ->
-                mockk<RtpTransceiver>(relaxed = true) {
-                    every { sender } returns rtpSender
-                }
-            }
-
-            publisher.changePublishQuality(sfuVideoSender(codecName = "H264", publishOptionId = 99))
-
-            verify(exactly = 0) { first.setParameters(any()) }
-            verify(exactly = 0) { second.setParameters(any()) }
-        }
-
     /**
      * The SFU's 1:1 request names one rid, payload type 0 and an empty fmtp, while the sender's
      * codec list can still start with VP9. Unrequested rids go inactive, and the empty

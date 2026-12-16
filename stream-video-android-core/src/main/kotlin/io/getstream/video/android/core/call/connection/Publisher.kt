@@ -696,12 +696,9 @@ internal class Publisher(
             "Update publish quality ($publishOptionId-$trackType-${videoSender.codec?.name}), requested layers by SFU: $enabledLayers"
         }
 
-        // The SFU's VideoSender carries the codec it selected (often payload type 0 and an empty
-        // fmtp). Look that publish option up first. When the id misses and this track type has
-        // exactly one live transceiver, that is the sender the request is for.
-        val direct = transceiverCache.get(videoSender.toPublishOption())
-        val transceiver = direct ?: transceiverCache.getByTrackType(trackType).singleOrNull()
-        val sender = transceiver?.sender?.takeUnless { it.track()?.isDisposed == true }
+        val sender = transceiverCache.get(videoSender.toPublishOption())?.sender?.takeUnless {
+            it.track()?.isDisposed == true
+        }
 
         if (sender == null) {
             logger.w { "Update publish quality, no video sender found." }
