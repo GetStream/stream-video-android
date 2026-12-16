@@ -777,7 +777,12 @@ class CallJoinCoordinatorTest {
         advanceUntilIdle()
 
         assertThat(result).isInstanceOf(Failure::class.java)
-        assertThat((result as Failure).value.message).isEqualTo("Join timed out after 3 attempts")
+        val timedOut = (result as Failure).value as Error.NetworkError
+        assertThat(timedOut.message).isEqualTo("Join timed out after 3 attempts")
+        assertThat(timedOut.statusCode).isEqualTo(-1)
+        assertThat(timedOut.serverErrorCode).isEqualTo(-1)
+        assertThat(timedOut.cause).isInstanceOf(TimeoutCancellationException::class.java)
+        assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Failed(timedOut))
         verify(exactly = 0) {
             joinAnalytics.onJoinRequestPermanentError(any(), "SERVER_ERROR", any())
         }
@@ -810,8 +815,10 @@ class CallJoinCoordinatorTest {
             advanceUntilIdle()
 
             assertThat(result).isInstanceOf(Failure::class.java)
-            assertThat((result as Failure).value.message)
-                .isEqualTo("Join failed after ${JoinRetryPolicy.MAX_ATTEMPTS} attempts")
+            val surfaced = (result as Failure).value as Error.ThrowableError
+            assertThat(surfaced.message).startsWith("Safe call failed with")
+            assertThat(surfaced.cause).isInstanceOf(TimeoutCancellationException::class.java)
+            assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Failed(surfaced))
             coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
                 apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
             }
@@ -1054,6 +1061,56 @@ class CallJoinCoordinatorTest {
                 )
             }
         }
+
+    @Test
+    fun `an exhausted 429 returns the server NetworkError instead of a generic message`() =
+        runTest(testDispatcher) {
+            val networkError = Error.NetworkError(
+                message = "Too many requests",
+                serverErrorCode = 9,
+                statusCode = 429,
+            )
+            stubJoinCall(Failure(networkError))
+            val joinAnalytics = stubJoinAnalytics()
+
+            val result = coordinator().join()
+            advanceUntilIdle()
+
+            val returned = (result as Failure).value as Error.NetworkError
+            assertThat(returned.message).isEqualTo("Too many requests")
+            assertThat(returned.serverErrorCode).isEqualTo(9)
+            assertThat(returned.statusCode).isEqualTo(429)
+            assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Failed(networkError))
+            coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            verify(exactly = 1) {
+                joinAnalytics.onJoinRequestRetryExhausted(
+                    JoinRetryPolicy.MAX_ATTEMPTS,
+                    "429",
+                    "Join failed after ${JoinRetryPolicy.MAX_ATTEMPTS} attempts",
+                )
+            }
+        }
+
+    @Test
+    fun `an exhausted 503 returns the server NetworkError`() = runTest(testDispatcher) {
+        val networkError = Error.NetworkError(
+            message = "Service unavailable",
+            serverErrorCode = 17,
+            statusCode = 503,
+        )
+        stubJoinCall(Failure(networkError))
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        val returned = (result as Failure).value as Error.NetworkError
+        assertThat(returned.message).isEqualTo("Service unavailable")
+        assertThat(returned.serverErrorCode).isEqualTo(17)
+        assertThat(returned.statusCode).isEqualTo(503)
+        assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Failed(networkError))
+    }
 
     @Test
     fun `concurrent joins issue a single coordinator join and share one session`() = runTest(
