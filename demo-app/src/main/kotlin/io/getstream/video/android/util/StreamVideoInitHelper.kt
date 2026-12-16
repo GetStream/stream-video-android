@@ -34,6 +34,7 @@ import io.getstream.video.android.core.StreamVideoBuilder
 import io.getstream.video.android.core.call.CallType
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.logging.LoggingLevel
+import io.getstream.video.android.core.model.VideoCodec
 import io.getstream.video.android.core.moderations.ModerationConfig
 import io.getstream.video.android.core.moderations.ModerationWarningConfig
 import io.getstream.video.android.core.moderations.VideoModerationConfig
@@ -142,6 +143,12 @@ object StreamVideoInitHelper {
      */
     var callServiceConfigRegistry: CallServiceConfigRegistry? = null
         private set
+
+    /**
+     * Camera codec chosen on the demo Call Settings screen. Null leaves the SDK default in place.
+     * [io.getstream.video.android.CallActivity] applies it on the next join.
+     */
+    var preferredVideoCodec: VideoCodec? = null
 
     fun init(appContext: Context, testNotificationConfig: NotificationConfig? = null) {
         context = appContext.applicationContext

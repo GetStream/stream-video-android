@@ -64,6 +64,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -101,6 +102,8 @@ internal class CallJoinCoordinator(
         { _, _ -> null },
     // Monotonic milliseconds, for the join time budget.
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    // Camera preference for this join. Empty sends no preferred publish options.
+    private val preferredPublishOptions: () -> List<PublishOption> = { emptyList() },
 ) {
     private companion object {
         const val JOIN_FLIGHT_KEY = "join"
@@ -924,8 +927,10 @@ internal class CallJoinCoordinator(
         localSession: RtcSession,
         joinResponse: JoinCallResponse,
     ): Result<RtcSession> {
-        // This is the SFU ws connection
-        val sfuConnectionResult = localSession.connectInternal()
+        // This is the SFU ws connection.
+        val sfuConnectionResult = localSession.connectInternal(
+            options = preferredPublishOptions().ifEmpty { null },
+        )
 
         when (sfuConnectionResult) {
             is SfuConnectionResult.Success -> Unit

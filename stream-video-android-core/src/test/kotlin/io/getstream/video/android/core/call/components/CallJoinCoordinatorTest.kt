@@ -50,6 +50,8 @@ import io.getstream.video.android.core.call.hls.HlsPlayer
 import io.getstream.video.android.core.call.hls.HlsStatsReporter
 import io.getstream.video.android.core.call.scope.ScopeProvider
 import io.getstream.video.android.core.model.PlaybackType
+import io.getstream.video.android.core.model.PreferredVideoPublishOptions
+import io.getstream.video.android.core.model.VideoCodec
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
@@ -87,6 +89,7 @@ import org.threeten.bp.OffsetDateTime
 import org.threeten.bp.ZoneOffset
 import retrofit2.HttpException
 import retrofit2.Response
+import stream.video.sfu.models.PublishOption
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
 import kotlin.test.assertFailsWith
@@ -227,6 +230,7 @@ class CallJoinCoordinatorTest {
             HlsPlayer,
             JoinCallResponse,
         ) -> HlsStatsReporter? = { _, _ -> null },
+        preferredPublishOptions: () -> List<PublishOption> = { emptyList() },
     ) = CallJoinCoordinator(
         clientImpl = clientImpl,
         state = state,
@@ -247,6 +251,7 @@ class CallJoinCoordinatorTest {
         hlsPlayerFactory = { createHlsPlayer },
         createHlsStatsReporter = createHlsStatsReporter,
         clockMs = { testDispatcher.scheduler.currentTime },
+        preferredPublishOptions = preferredPublishOptions,
     )
 
     /** Replaces the mocked session manager and lifecycle with real ones sharing the test scope. */
@@ -288,6 +293,38 @@ class CallJoinCoordinatorTest {
             type = PlaybackResponse.Type.Hls,
         )
         stubJoinCall(Success(mockJoinResponse))
+    }
+
+    @Test
+    fun `join passes the preferred camera codec to connectInternal`() = runTest(testDispatcher) {
+        stubJoinCall(Success(mockJoinResponse))
+        val option = PreferredVideoPublishOptions(codec = VideoCodec.H264).toCameraPublishOption()!!
+        coEvery { mockSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+        coordinator(preferredPublishOptions = { listOf(option) }).join()
+        advanceUntilIdle()
+
+        coVerify {
+            mockSession.connectInternal(
+                null,
+                match { options ->
+                    val preferred = options?.singleOrNull()
+                    preferred?.codec?.name == "H264" &&
+                        preferred.codec?.fmtp?.contains("42e01f") == true
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `join without a preferred codec sends no publish options`() = runTest(testDispatcher) {
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+        coordinator().join()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { mockSession.connectInternal(null, null) }
     }
 
     @Test
