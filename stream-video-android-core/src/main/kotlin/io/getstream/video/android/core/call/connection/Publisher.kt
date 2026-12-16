@@ -711,8 +711,12 @@ internal class Publisher(
             return
         }
 
-        val codecInUse = params.codecs.firstOrNull()
-        val usesSvcCodec = codecInUse != null && isSvcCodec(codecInUse.name)
+        // The SFU names the codec on the request. params.codecs can still list the offer order,
+        // with VP9 first, which would treat an H.264/VP8 simulcast sender as SVC and leave every
+        // rid active.
+        val codecName = videoSender.codec?.name?.takeIf { it.isNotEmpty() }
+            ?: params.codecs.firstOrNull()?.name
+        val usesSvcCodec = isSvcCodec(codecName)
         var changed = updateEncodings(params, usesSvcCodec, enabledLayers)
 
         val degradationPreference = videoSender.degradation_preference.toRtcDegradationPreference()
@@ -730,7 +734,13 @@ internal class Publisher(
             return
         }
 
-        sender.parameters = params
+        // setParameters returns false when WebRTC rejects the whole update. Assigning the
+        // property drops that result and the log below would claim the layers changed.
+        val accepted = safeCallWithDefault(false) { sender.setParameters(params) }
+        if (!accepted) {
+            logger.w { "Update publish quality, the sender rejected the layer update" }
+            return
+        }
         logger.i { "Update publish quality, enabled rids: $activeLayers" }
         activeLayers.forEach { layer ->
             logger.i { "Update publish quality, enabled rid: ${layer.rid}" }
@@ -772,7 +782,9 @@ internal class Publisher(
                 encoder.maxFramerate = maxFramerate
                 changed = true
             }
-            if (scalabilityMode != encoder.scalabilityMode) {
+            // An empty mode is the proto default, not a request. Writing it makes setParameters
+            // reject the whole update, so rids that should go inactive stay active.
+            if (!scalabilityMode.isNullOrEmpty() && scalabilityMode != encoder.scalabilityMode) {
                 encoder.scalabilityMode = scalabilityMode
                 changed = true
             }
