@@ -686,7 +686,7 @@ internal class StreamVideoClient internal constructor(
     /**
      * Records a newer ring of a call (a `call.ring` event or ring push), so that accept, reject
      * and join can send its id back. A ring without an id clears the id of an older ring, and
-     * creates no call object for it.
+     * creates no call object for it. A ring push without an id is not recorded at all.
      */
     internal fun recordRingId(callCid: String, ringId: String?) {
         val streamCallId = StreamCallId.fromCallCid(callCid)

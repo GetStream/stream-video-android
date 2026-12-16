@@ -849,8 +849,9 @@ public class CallState(
      * Id of the latest ring of this call seen on this device: from a `call.ring` event, a ring
      * push, or the response to [Call.ring], [Call.create] or [Call.join] with `ring = true`.
      * Sent back on accept, reject and join so the backend can tell which ring they answer.
-     * A newer ring replaces it, a newer ring without an id clears it, and leaving the call
-     * clears it. The id is best-effort: without one the backend answers the newest pending ring.
+     * A newer ring replaces it, a newer `call.ring` event without an id clears it, and leaving
+     * the call clears it. A ring push without an id leaves it alone. The id is best-effort:
+     * without one the backend answers the newest pending ring.
      */
     @Volatile
     private var currentRingId: String? = null

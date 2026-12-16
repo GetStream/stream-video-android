@@ -65,11 +65,12 @@ internal class VideoPushDelegate : PushDelegate() {
         val callDisplayName = getCallDisplayName(payload)
         val streamVideo = getStreamVideo("ring-type-notification") ?: return
         // Kept on the call before any handler runs, so an accept or decline from the
-        // notification, Telecom or the call screen can name the ring it answers.
-        (streamVideo as? StreamVideoClient)?.recordRingId(
-            callId.cid,
-            payload.getStringValue(KEY_RING_ID),
-        )
+        // notification, Telecom or the call screen can name the ring it answers. A push
+        // without an id leaves the known one alone: the backend can send `ring_id` on the
+        // `call.ring` event but not in the push, and the push usually arrives after the event.
+        payload.getStringValue(KEY_RING_ID)?.takeIf { it.isNotBlank() }?.let { ringId ->
+            (streamVideo as? StreamVideoClient)?.recordRingId(callId.cid, ringId)
+        }
         streamVideo.onRingingCall(callId, callDisplayName, payload)
     }
 

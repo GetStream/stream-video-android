@@ -119,7 +119,7 @@ class VideoPushDelegateTest {
     }
 
     @Test
-    fun `ring payload without a ring id is recorded as a ring with no id`() {
+    fun `ring payload without a ring id leaves the known ring id alone`() {
         val client = mockk<StreamVideoClient>(relaxed = true)
         every { StreamVideo.instanceOrNull() } returns client
 
@@ -127,9 +127,13 @@ class VideoPushDelegateTest {
             metadata = emptyMap(),
             payload = validPayload(type = "call.ring"),
         )
+        delegate.handlePushMessage(
+            metadata = emptyMap(),
+            payload = validPayload(type = "call.ring") + (KEY_RING_ID to " "),
+        )
 
-        verify { client.recordRingId("default:123", null) }
-        verify { client.onRingingCall(StreamCallId("default", "123"), any(), any()) }
+        verify(exactly = 0) { client.recordRingId(any(), any()) }
+        verify(exactly = 2) { client.onRingingCall(StreamCallId("default", "123"), any(), any()) }
     }
 
     @Test
