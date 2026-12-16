@@ -17,6 +17,7 @@
 package io.getstream.video.android.core.events
 
 import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.video.android.core.socket.sfu.withRedactedToken
 import io.getstream.video.android.model.UserAudioLevel
 import stream.video.sfu.event.ChangePublishOptions
 import stream.video.sfu.event.ChangePublishQuality
@@ -42,6 +43,9 @@ public data class SfuDataRequest(val sfuRequest: SfuRequest) : SfuDataEvent() {
     override fun getEventType(): String {
         return "SfuDataRequest"
     }
+
+    // Sent requests are logged, and a join request carries the SFU token.
+    override fun toString(): String = "SfuDataRequest(sfuRequest=${sfuRequest.withRedactedToken()})"
 }
 
 public data class InboundStateNotificationEventState(
