@@ -318,7 +318,7 @@ class CallReconnectorTest {
         }
 
     @Test
-    fun `rejoin without a publisher sends the camera option of the last join`() =
+    fun `migrate without a publisher sends the camera option of the last join`() =
         runTest(testDispatcher) {
             val oldSession = mockk<RtcSession>(relaxed = true)
             val newSession = mockk<RtcSession>(relaxed = true)

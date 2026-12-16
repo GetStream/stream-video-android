@@ -749,8 +749,10 @@ public class Call(
      * [StreamVideoBuilder], including when [options] has no fields set, which clears the
      * preference for the next join. A rejoin or migration resends the options the publisher
      * negotiated, and the camera option of the last join if the publisher has no camera yet, so
-     * set it before [join]. Calling it while a join is in progress or after the call has joined
-     * logs a warning and leaves the running call as it is; the value is kept for the next join.
+     * set it before [join]. Calling it after the call has joined logs a warning and leaves the
+     * running call as it is. During a join in progress, the change applies only if the join has
+     * not read the preference yet, so it may or may not reach that join. The value is kept for
+     * the next join either way.
      * H.264 is requested as baseline, packetization-mode 1, which is the profile moved to the
      * front when the device offers it.
      *
