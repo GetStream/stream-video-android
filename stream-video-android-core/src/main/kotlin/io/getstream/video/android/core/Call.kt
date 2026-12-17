@@ -85,6 +85,7 @@ import io.getstream.video.android.core.closedcaptions.ClosedCaptionsSettings
 import io.getstream.video.android.core.e2ee.E2EEManager
 import io.getstream.video.android.core.e2ee.StreamEncryptionManager
 import io.getstream.video.android.core.events.VideoEventListener
+import io.getstream.video.android.core.internal.AudioOnly
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.model.PreferredVideoPublishOptions
 import io.getstream.video.android.core.model.PreferredVideoResolution
@@ -785,6 +786,7 @@ public class Call(
         preferredPublishOptions().also { joinPublishOptions = it }
 
     internal fun preferredPublishOptions(): List<PublishOption> {
+        if (AudioOnly.ENABLED) return emptyList()
         val options = if (hasPreferredVideoPublishOptionsOverride) {
             preferredVideoPublishOptionsOverride
         } else {

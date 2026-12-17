@@ -30,6 +30,7 @@ import io.getstream.video.android.core.call.utils.TrackOverridesHandler
 import io.getstream.video.android.core.call.utils.stringify
 import io.getstream.video.android.core.e2ee.E2EEManager
 import io.getstream.video.android.core.e2ee.toE2EETrackType
+import io.getstream.video.android.core.internal.AudioOnly
 import io.getstream.video.android.core.internal.module.SfuConnectionModule
 import io.getstream.video.android.core.model.AudioTrack
 import io.getstream.video.android.core.model.IceCandidate
@@ -379,6 +380,7 @@ internal class Subscriber(
                 // if we're not using the default, sub to visible tracks
                 visibleTracks(remoteParticipants)
             }.let(trackOverridesHandler::applyOverrides)
+                .filterNot { AudioOnly.skips(it.track_type) }
 
             val newTracks = tracks.associateBy { it.session_id to it.track_type }
             subscriptions.clear()
@@ -414,10 +416,12 @@ internal class Subscriber(
     }
 
     internal fun addTransceivers() {
-        connection.addTransceiver(
-            MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
-            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
-        )
+        if (!AudioOnly.ENABLED) {
+            connection.addTransceiver(
+                MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
+            )
+        }
         connection.addTransceiver(
             MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
             RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),

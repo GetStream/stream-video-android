@@ -15,6 +15,7 @@ spotless {
 dependencies {
     constraints {
         api(project(":stream-video-android-core"))
+        api(project(":stream-video-android-core-audioonly"))
         api(project(":stream-video-android-ui-core"))
         api(project(":stream-video-android-ui-xml"))
         api(project(":stream-video-android-ui-compose"))

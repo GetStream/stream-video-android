@@ -56,6 +56,7 @@ import io.getstream.video.android.core.call.video.FilterVideoProcessor
 import io.getstream.video.android.core.camera.CameraCharacteristicsValidator
 import io.getstream.video.android.core.camera.DefaultCameraCharacteristicsValidator
 import io.getstream.video.android.core.dispatchers.DispatcherProvider
+import io.getstream.video.android.core.internal.AudioOnly
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.JetpackTelecomRepository
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCall
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCallAction
@@ -415,6 +416,7 @@ class ScreenShareManager internal constructor(
     }
 
     fun enable(mediaProjectionPermissionResultData: Intent, fromUser: Boolean = true, includeAudio: Boolean = false) {
+        if (AudioOnly.skips("Screen share")) return
         // A second start would stop the foreground service, then bail because a share is
         // already running, leaving capture going with no media-projection service.
         if (isScreenSharing) {
@@ -2057,6 +2059,7 @@ class CameraManager(
     }
 
     internal fun enable(fromUser: Boolean = true) {
+        if (AudioOnly.skips("Camera")) return
         setup()
         // 1. update our local state
         // 2. update the track enabled status
@@ -2218,6 +2221,7 @@ class CameraManager(
      * Capture is called whenever you call enable()
      */
     internal fun startCapture() = synchronized(this) {
+        if (AudioOnly.skips("Camera")) return
         safeCall {
             if (isCapturingVideo) {
                 stopCapture()

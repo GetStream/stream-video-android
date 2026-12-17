@@ -30,6 +30,7 @@ import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.audio.StreamAudioDevice
 import io.getstream.video.android.core.call.connection.StreamPeerConnectionFactory
 import io.getstream.video.android.core.call.utils.SoundInputProcessor
+import io.getstream.video.android.core.internal.AudioOnly
 import io.getstream.video.android.core.utils.RampValueUpAndDownHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -326,6 +327,7 @@ internal class CallMediaManager(
         mediaProjectionPermissionResultData: Intent,
         includeAudio: Boolean = false,
     ) {
+        if (AudioOnly.skips("Screen share")) return
         if (state.ownCapabilities.value.contains(OwnCapability.Screenshare)) {
             sessionManager.session.value?.setScreenShareTrack()
             mediaManager.screenShare.enable(

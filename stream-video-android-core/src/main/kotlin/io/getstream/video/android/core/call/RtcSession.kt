@@ -78,6 +78,7 @@ import io.getstream.video.android.core.events.SfuDataRequest
 import io.getstream.video.android.core.events.SubscriberOfferEvent
 import io.getstream.video.android.core.events.TrackPublishedEvent
 import io.getstream.video.android.core.events.TrackUnpublishedEvent
+import io.getstream.video.android.core.internal.AudioOnly
 import io.getstream.video.android.core.internal.module.SfuConnectionModule
 import io.getstream.video.android.core.model.AudioTrack
 import io.getstream.video.android.core.model.IceCandidate
@@ -1652,9 +1653,10 @@ public open class RtcSession internal constructor(
         }
 
         val addTempTransceivers = { spc: StreamPeerConnection ->
-            val init = spc.buildVideoTransceiverInit(emptyList(), false)
             spc.connection.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO)
-            spc.connection.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO)
+            if (!AudioOnly.ENABLED) {
+                spc.connection.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO)
+            }
         }
 
         return call.peerConnectionFactory.makePeerConnection(

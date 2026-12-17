@@ -84,6 +84,7 @@ android {
             "STREAM_WEBRTC_VERSION",
             "\"${Configuration.streamWebRtcVersionName}\"",
         )
+        buildConfigField("boolean", "STREAM_AUDIO_ONLY", "false")
     }
 
     buildFeatures {
@@ -159,6 +160,16 @@ baselineProfile {
         include("io.getstream.video.android.model.**")
         include("io.getstream.android.video.generated.**")
         include("org.webrtc.**")
+    }
+}
+
+// Core and core-audioonly ship the same classes, so a classpath can hold only one of them.
+val coreCapability = "io.getstream:stream-video-android-core-capability:$version"
+val ownCapability = "$group:$name:$version"
+configurations.configureEach {
+    if (isCanBeConsumed) {
+        outgoing.capability(ownCapability)
+        outgoing.capability(coreCapability)
     }
 }
 

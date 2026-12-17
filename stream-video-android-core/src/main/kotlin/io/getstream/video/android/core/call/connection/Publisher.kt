@@ -34,6 +34,7 @@ import io.getstream.video.android.core.call.connection.utils.toVideoDimension
 import io.getstream.video.android.core.call.connection.utils.toVideoLayers
 import io.getstream.video.android.core.e2ee.E2EEManager
 import io.getstream.video.android.core.e2ee.toE2EETrackType
+import io.getstream.video.android.core.internal.AudioOnly
 import io.getstream.video.android.core.model.IceCandidate
 import io.getstream.video.android.core.model.StreamPeerType
 import io.getstream.video.android.core.trace.Tracer
@@ -284,6 +285,11 @@ internal class Publisher(
         captureFormat: CaptureFormat? = null,
     ): MediaStreamTrack? {
         logger.i { "[trackPublishing] Publishing track: $trackType" }
+
+        if (AudioOnly.skips(trackType)) {
+            logger.w { "[trackPublishing] $trackType is unavailable in an audio-only build" }
+            return null
+        }
 
         if (publishOptions.none { it.track_type == trackType }) {
             logger.e { "[trackPublishing] No publish options found for $trackType" }
@@ -580,6 +586,7 @@ internal class Publisher(
         logger.d { "New publish options: $publishOptions" }
         for (publishOption in publishOptions) {
             val trackType = publishOption.track_type
+            if (AudioOnly.skips(trackType)) continue
             if (!isPublishing(trackType)) {
                 logger.d { "Not publishing $trackType" }
                 continue

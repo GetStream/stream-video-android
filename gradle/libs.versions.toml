@@ -166,6 +166,7 @@ turbine = { group = "app.cash.turbine", name = "turbine", version.ref = "turbine
 ituDate = { group = "com.ethlo.time", name = "itu", version.ref = "itu" }
 
  stream-webrtc = { group = "io.getstream", name = "stream-video-webrtc-android", version.ref = "streamWebRTC" }
+stream-webrtc-audioonly = { group = "io.getstream", name = "stream-video-webrtc-android-audioonly", version.ref = "streamWebRTC" }
 stream-result = { group = "io.getstream", name = "stream-result", version.ref = "streamResult" }
 stream-result-call = { group = "io.getstream", name = "stream-result-call", version.ref = "streamResult" }
 stream-renderscript = { group = "io.getstream", name = "stream-video-renderscript-android", version.ref = "streamRenderscript" }

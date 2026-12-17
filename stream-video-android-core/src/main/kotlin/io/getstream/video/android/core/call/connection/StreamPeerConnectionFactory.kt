@@ -33,6 +33,7 @@ import io.getstream.video.android.core.call.utils.addAndConvertBuffers
 import io.getstream.video.android.core.call.video.FilterVideoProcessor
 import io.getstream.video.android.core.defaultAudioUsage
 import io.getstream.video.android.core.e2ee.E2EEManager
+import io.getstream.video.android.core.internal.AudioOnly
 import io.getstream.video.android.core.internal.module.SfuConnectionModule
 import io.getstream.video.android.core.model.IceCandidate
 import io.getstream.video.android.core.model.StreamPeerType
@@ -371,8 +372,12 @@ public class StreamPeerConnectionFactory(
                     setAudioProcessingEnabled(false)
                 }
             }
-            .setVideoDecoderFactory(videoDecoderFactory)
-            .setVideoEncoderFactory(videoEncoderFactory)
+            .apply {
+                if (!AudioOnly.ENABLED) {
+                    setVideoDecoderFactory(videoDecoderFactory)
+                    setVideoEncoderFactory(videoEncoderFactory)
+                }
+            }
             .setAudioDeviceModule(
                 adm,
             )

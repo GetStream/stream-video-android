@@ -41,6 +41,7 @@ include(":demo-app")
 // SDK
 include(":benchmark")
 include(":stream-video-android-core")
+include(":stream-video-android-core-audioonly")
 include(":stream-video-android-ui-core")
 include(":stream-video-android-ui-xml")
 include(":stream-video-android-ui-compose")
