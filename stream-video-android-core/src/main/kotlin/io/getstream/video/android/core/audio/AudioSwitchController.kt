@@ -18,6 +18,7 @@ package io.getstream.video.android.core.audio
 
 import android.content.Context
 import io.getstream.log.taggedLogger
+import kotlinx.coroutines.CancellationException
 import kotlin.getValue
 
 internal class AudioSwitchController(
@@ -30,6 +31,13 @@ internal class AudioSwitchController(
     private var streamAudioSwitch: StreamAudioSwitch? = null
     private var isAudioSwitchInitScheduled = false
 
+    /**
+     * Switches stopped with `stop(releaseActiveAudioRouting = false)` that still hold the audio
+     * mode, focus and route, in the order they were stopped. Released by the next
+     * `stop(releaseActiveAudioRouting = true)`.
+     */
+    private val pendingReleaseAudioSwitches = mutableListOf<StreamAudioSwitch>()
+
     override fun start() {
         if (!isAudioSwitchInitScheduled) {
             isAudioSwitchInitScheduled = true
@@ -41,7 +49,16 @@ internal class AudioSwitchController(
                 onDeviceSelected = onDeviceSelected,
             )
             streamAudioSwitch = switch
-            switch.start(audioDeviceChangeListener)
+            try {
+                switch.start(audioDeviceChangeListener)
+            } catch (t: Throwable) {
+                // Nothing runs, so a later start() must be allowed to try again.
+                streamAudioSwitch = null
+                synchronized(this) {
+                    isAudioSwitchInitScheduled = false
+                }
+                throw t
+            }
         }
     }
 
@@ -52,22 +69,71 @@ internal class AudioSwitchController(
     /**
      * Stops device tracking and cleans up this controller.
      *
-     * When [releaseActiveAudioRouting] is `false` (a non-owning call tearing down while another
-     * call owns process-wide audio routing), the switch is stopped with
-     * [StreamAudioSwitch.stopKeepingAudioRouting]: device tracking and this switch's focus request
-     * are released, but the audio mode and the current route are left for the active call.
+     * When [releaseActiveAudioRouting] is `true`, the current switch is stopped with
+     * [StreamAudioSwitch.stop] and so is every switch whose release was deferred by an earlier
+     * `stop(releaseActiveAudioRouting = false)`, so the audio mode, audio focus and route are
+     * restored.
+     *
+     * When `false` (handing routing off to Telecom, or a non-owning call tearing down while another
+     * call owns audio), the switch is stopped with [StreamAudioSwitch.stopKeepingAudioRouting]:
+     * device tracking is released, but the audio mode, focus and route stay as they are. The switch
+     * is retained so a later `stop(releaseActiveAudioRouting = true)` can restore the audio state
+     * it saved when the call ends.
      */
     fun stop(releaseActiveAudioRouting: Boolean) {
-        if (releaseActiveAudioRouting) {
-            logger.d { "[stop] AudioSwitch" }
-            streamAudioSwitch?.stop()
-        } else {
-            logger.d { "[stop] AudioSwitch, keeping the active call's audio routing" }
-            streamAudioSwitch?.stopKeepingAudioRouting()
+        val switch = streamAudioSwitch
+        try {
+            if (releaseActiveAudioRouting) {
+                logger.d { "[stop] AudioSwitch" }
+                releaseAll(switch)
+            } else if (switch != null) {
+                logger.d { "[stop] AudioSwitch, keeping the active call's audio routing" }
+                try {
+                    switch.stopKeepingAudioRouting()
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    logger.e(t) { "[stop] Failed to stop AudioSwitch without releasing routing" }
+                }
+            }
+        } finally {
+            streamAudioSwitch = null
+            synchronized(this) {
+                isAudioSwitchInitScheduled = false
+            }
+            if (releaseActiveAudioRouting) {
+                pendingReleaseAudioSwitches.clear()
+            } else if (
+                switch != null &&
+                switch.hasDeferredRouting() &&
+                pendingReleaseAudioSwitches.none { it === switch }
+            ) {
+                pendingReleaseAudioSwitches.add(switch)
+            }
         }
-        streamAudioSwitch = null
-        synchronized(this) {
-            isAudioSwitchInitScheduled = false
+    }
+
+    private fun releaseAll(current: StreamAudioSwitch?) {
+        val deferred = pendingReleaseAudioSwitches.toList()
+        if (current != null) {
+            try {
+                current.stop()
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                logger.e(t) { "[stop] Failed to stop AudioSwitch" }
+            }
+        }
+        // Reverse order, so the earliest pre-call audio state is restored last.
+        for (switch in deferred.asReversed()) {
+            if (switch === current) continue
+            try {
+                switch.stop()
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                logger.e(t) { "[stop] Failed to stop deferred AudioSwitch" }
+            }
         }
     }
 

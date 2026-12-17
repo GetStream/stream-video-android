@@ -22,14 +22,17 @@ import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.slot
 import io.mockk.unmockkObject
 import io.mockk.verify
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class ModernAudioDeviceManagerTest {
 
     private lateinit var audioManager: AudioManager
@@ -405,12 +408,112 @@ class ModernAudioDeviceManagerTest {
     }
 
     @Test
-    fun `start does nothing for modern API`() {
-        // When
+    fun `start observes communication device changes and stop stops observing`() {
+        val listener = slot<AudioManager.OnCommunicationDeviceChangedListener>()
+        every {
+            StreamAudioManager.addOnCommunicationDeviceChangedListener(audioManager, any(), capture(listener))
+        } returns true
+        every {
+            StreamAudioManager.removeOnCommunicationDeviceChangedListener(audioManager, any())
+        } returns true
+        every { StreamAudioManager.clearCommunicationDevice(audioManager) } returns true
+
+        manager.start()
+        manager.start()
+        manager.stop()
+
+        verify(exactly = 1) {
+            StreamAudioManager.addOnCommunicationDeviceChangedListener(audioManager, any(), any())
+        }
+        verify(exactly = 1) {
+            StreamAudioManager.removeOnCommunicationDeviceChangedListener(
+                audioManager,
+                listener.captured,
+            )
+        }
+    }
+
+    @Test
+    fun `an external communication device change triggers a device refresh`() {
+        val listener = slot<AudioManager.OnCommunicationDeviceChangedListener>()
+        every {
+            StreamAudioManager.addOnCommunicationDeviceChangedListener(audioManager, any(), capture(listener))
+        } returns true
+        var changes = 0
+        val observing = ModernAudioDeviceManager(audioManager) { changes++ }
+
+        observing.start()
+        listener.captured.onCommunicationDeviceChanged(null)
+
+        assertThat(changes).isEqualTo(1)
+    }
+
+    @Test
+    fun `a communication device change delivered after release is ignored`() {
+        val listener = slot<AudioManager.OnCommunicationDeviceChangedListener>()
+        every {
+            StreamAudioManager.addOnCommunicationDeviceChangedListener(audioManager, any(), capture(listener))
+        } returns true
+        every {
+            StreamAudioManager.removeOnCommunicationDeviceChangedListener(audioManager, any())
+        } returns true
+        var changes = 0
+        val observing = ModernAudioDeviceManager(audioManager) { changes++ }
+        observing.start()
+
+        observing.release()
+        listener.captured.onCommunicationDeviceChanged(null)
+
+        assertThat(changes).isEqualTo(0)
+    }
+
+    @Test
+    fun `release stops observing without clearing the route`() {
+        val listener = slot<AudioManager.OnCommunicationDeviceChangedListener>()
+        every {
+            StreamAudioManager.addOnCommunicationDeviceChangedListener(audioManager, any(), capture(listener))
+        } returns true
+        every {
+            StreamAudioManager.removeOnCommunicationDeviceChangedListener(audioManager, any())
+        } returns true
         manager.start()
 
-        // Then
-        // Should not crash - no special setup needed
+        manager.release()
+
+        verify(exactly = 1) {
+            StreamAudioManager.removeOnCommunicationDeviceChangedListener(
+                audioManager,
+                listener.captured,
+            )
+        }
+        verify(exactly = 0) { StreamAudioManager.clearCommunicationDevice(audioManager) }
+    }
+
+    @Test
+    fun `a rejected wired headset drops the communication device request instead of failing`() {
+        val wiredInfo = mockk<AudioDeviceInfo>(relaxed = true)
+        every { wiredInfo.type } returns AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+        every { StreamAudioManager.setCommunicationDevice(audioManager, wiredInfo) } returns false
+        every { StreamAudioManager.clearCommunicationDevice(audioManager) } returns true
+        val wired = StreamAudioDevice.WiredHeadset(audioDeviceInfo = wiredInfo)
+
+        val selected = manager.selectDevice(wired)
+
+        assertThat(selected).isTrue()
+        verify(exactly = 1) { StreamAudioManager.clearCommunicationDevice(audioManager) }
+    }
+
+    @Test
+    fun `a rejected speakerphone is reported as not selected`() {
+        val speakerInfo = mockk<AudioDeviceInfo>(relaxed = true)
+        every { speakerInfo.type } returns AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        every { StreamAudioManager.setCommunicationDevice(audioManager, speakerInfo) } returns false
+        val speaker = StreamAudioDevice.Speakerphone(audioDeviceInfo = speakerInfo)
+
+        val selected = manager.selectDevice(speaker)
+
+        assertThat(selected).isFalse()
+        verify(exactly = 0) { StreamAudioManager.clearCommunicationDevice(audioManager) }
     }
 
     @Test
