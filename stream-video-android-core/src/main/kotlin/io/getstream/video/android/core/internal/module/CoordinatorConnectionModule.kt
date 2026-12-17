@@ -33,7 +33,6 @@ import io.getstream.video.android.model.ApiKey
 import io.getstream.video.android.model.UserToken
 import kotlinx.coroutines.CoroutineScope
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.converter.scalars.ScalarsConverterFactory
@@ -84,10 +83,8 @@ internal class CoordinatorConnectionModule(
                 }
             }
             .addInterceptor(authInterceptor).addInterceptor(
-                HttpLoggingInterceptor {
+                createHttpLoggingInterceptor(loggingLevel.httpLoggingLevel.level) {
                     streamLog(tag = "Video:Http") { it }
-                }.apply {
-                    level = loggingLevel.httpLoggingLevel.level
                 },
             ).addInterceptor(CoordinatorRequestErrorInterceptor())
             .retryOnConnectionFailure(true)

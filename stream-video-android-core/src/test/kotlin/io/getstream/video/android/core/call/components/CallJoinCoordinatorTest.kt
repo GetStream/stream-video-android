@@ -50,8 +50,11 @@ import io.getstream.video.android.core.call.hls.HlsPlayer
 import io.getstream.video.android.core.call.hls.HlsStatsReporter
 import io.getstream.video.android.core.call.scope.ScopeProvider
 import io.getstream.video.android.core.model.PlaybackType
+import io.getstream.video.android.core.model.PreferredVideoPublishOptions
+import io.getstream.video.android.core.model.VideoCodec
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
@@ -84,6 +87,7 @@ import org.junit.Rule
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
+import stream.video.sfu.models.PublishOption
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
 import kotlin.test.assertFailsWith
@@ -225,6 +229,7 @@ class CallJoinCoordinatorTest {
             HlsPlayer,
             JoinCallResponse,
         ) -> HlsStatsReporter? = { _, _ -> null },
+        preferredPublishOptions: () -> List<PublishOption> = { emptyList() },
     ) = CallJoinCoordinator(
         clientImpl = clientImpl,
         state = state,
@@ -245,6 +250,7 @@ class CallJoinCoordinatorTest {
         hlsPlayerFactory = { createHlsPlayer },
         createHlsStatsReporter = createHlsStatsReporter,
         clockMs = { testDispatcher.scheduler.currentTime },
+        preferredPublishOptions = preferredPublishOptions,
     )
 
     /** Replaces the mocked session manager and lifecycle with real ones sharing the test scope. */
@@ -286,6 +292,38 @@ class CallJoinCoordinatorTest {
             type = PlaybackResponse.Type.Hls,
         )
         stubJoinCall(Success(mockJoinResponse))
+    }
+
+    @Test
+    fun `join passes the preferred camera codec to connectInternal`() = runTest(testDispatcher) {
+        stubJoinCall(Success(mockJoinResponse))
+        val option = PreferredVideoPublishOptions(codec = VideoCodec.H264).toCameraPublishOption()!!
+        coEvery { mockSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+        coordinator(preferredPublishOptions = { listOf(option) }).join()
+        advanceUntilIdle()
+
+        coVerify {
+            mockSession.connectInternal(
+                null,
+                match { options ->
+                    val preferred = options?.singleOrNull()
+                    preferred?.codec?.name == "H264" &&
+                        preferred.codec?.fmtp?.contains("42e01f") == true
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `join without a preferred codec sends no publish options`() = runTest(testDispatcher) {
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+
+        coordinator().join()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { mockSession.connectInternal(null, null) }
     }
 
     @Test
@@ -738,7 +776,12 @@ class CallJoinCoordinatorTest {
         advanceUntilIdle()
 
         assertThat(result).isInstanceOf(Failure::class.java)
-        assertThat((result as Failure).value.message).isEqualTo("Join timed out after 3 attempts")
+        val timedOut = (result as Failure).value as Error.NetworkError
+        assertThat(timedOut.message).isEqualTo("Join timed out after 3 attempts")
+        assertThat(timedOut.statusCode).isEqualTo(-1)
+        assertThat(timedOut.serverErrorCode).isEqualTo(-1)
+        assertThat(timedOut.cause).isInstanceOf(TimeoutCancellationException::class.java)
+        assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Failed(timedOut))
         verify(exactly = 0) {
             joinAnalytics.onJoinRequestPermanentError(any(), "SERVER_ERROR", any())
         }
@@ -771,8 +814,10 @@ class CallJoinCoordinatorTest {
             advanceUntilIdle()
 
             assertThat(result).isInstanceOf(Failure::class.java)
-            assertThat((result as Failure).value.message)
-                .isEqualTo("Join failed after ${JoinRetryPolicy.MAX_ATTEMPTS} attempts")
+            val surfaced = (result as Failure).value as Error.ThrowableError
+            assertThat(surfaced.message).startsWith("Safe call failed with")
+            assertThat(surfaced.cause).isInstanceOf(TimeoutCancellationException::class.java)
+            assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Failed(surfaced))
             coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
                 apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
             }
@@ -891,6 +936,48 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `a 403 ended livestream NetworkError is returned verbatim with backend message and codes`() =
+        runTest(testDispatcher) {
+            val body =
+                """{"code":17,"message":"Can't join call, it has already ended","StatusCode":403,"unrecoverable":true}"""
+            val raw = OkHttpResponse.Builder()
+                .code(403)
+                .message("Forbidden")
+                .protocol(Protocol.HTTP_1_1)
+                .request(Request.Builder().url("https://video.stream-io-api.com/join").build())
+                .build()
+            val httpException = HttpException(Response.error<Any>(body.toResponseBody(), raw))
+            val networkError = Error.NetworkError(
+                message = "Can't join call, it has already ended",
+                serverErrorCode = 17,
+                statusCode = 403,
+                cause = httpException,
+            )
+            stubJoinCall(Failure(networkError))
+            val joinAnalytics = stubJoinAnalytics()
+
+            val result = coordinator().join()
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            val returnedError = (result as Failure).value as Error.NetworkError
+            assertThat(returnedError.message).isEqualTo("Can't join call, it has already ended")
+            assertThat(returnedError.serverErrorCode).isEqualTo(17)
+            assertThat(returnedError.statusCode).isEqualTo(403)
+            assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Failed(networkError))
+            coVerify(exactly = 1) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            verify(exactly = 1) {
+                joinAnalytics.onJoinRequestPermanentError(
+                    0,
+                    "403",
+                    "Can't join call, it has already ended",
+                )
+            }
+        }
+
+    @Test
     fun `a leave during the retry delay stops the join without another attempt`() = runTest(
         testDispatcher,
     ) {
@@ -973,6 +1060,56 @@ class CallJoinCoordinatorTest {
                 )
             }
         }
+
+    @Test
+    fun `an exhausted 429 returns the server NetworkError instead of a generic message`() =
+        runTest(testDispatcher) {
+            val networkError = Error.NetworkError(
+                message = "Too many requests",
+                serverErrorCode = 9,
+                statusCode = 429,
+            )
+            stubJoinCall(Failure(networkError))
+            val joinAnalytics = stubJoinAnalytics()
+
+            val result = coordinator().join()
+            advanceUntilIdle()
+
+            val returned = (result as Failure).value as Error.NetworkError
+            assertThat(returned.message).isEqualTo("Too many requests")
+            assertThat(returned.serverErrorCode).isEqualTo(9)
+            assertThat(returned.statusCode).isEqualTo(429)
+            assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Failed(networkError))
+            coVerify(exactly = JoinRetryPolicy.MAX_ATTEMPTS) {
+                apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            verify(exactly = 1) {
+                joinAnalytics.onJoinRequestRetryExhausted(
+                    JoinRetryPolicy.MAX_ATTEMPTS,
+                    "429",
+                    "Join failed after ${JoinRetryPolicy.MAX_ATTEMPTS} attempts",
+                )
+            }
+        }
+
+    @Test
+    fun `an exhausted 503 returns the server NetworkError`() = runTest(testDispatcher) {
+        val networkError = Error.NetworkError(
+            message = "Service unavailable",
+            serverErrorCode = 17,
+            statusCode = 503,
+        )
+        stubJoinCall(Failure(networkError))
+
+        val result = coordinator().join()
+        advanceUntilIdle()
+
+        val returned = (result as Failure).value as Error.NetworkError
+        assertThat(returned.message).isEqualTo("Service unavailable")
+        assertThat(returned.serverErrorCode).isEqualTo(17)
+        assertThat(returned.statusCode).isEqualTo(503)
+        assertThat(connectionFlow.value).isEqualTo(RealtimeConnection.Failed(networkError))
+    }
 
     @Test
     fun `concurrent joins issue a single coordinator join and share one session`() = runTest(
@@ -1348,6 +1485,8 @@ class CallJoinCoordinatorTest {
 
     @Test
     fun `joinAndRing joins then rings the members`() = runTest(testDispatcher) {
+        val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+        every { state.settings } returns MutableStateFlow(callSettings)
         stubJoinCall(Success(mockJoinResponse))
         coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
         coEvery { apiClient.ring(any<RingCallRequest>()) } returns
@@ -1357,14 +1496,23 @@ class CallJoinCoordinatorTest {
         advanceUntilIdle()
 
         assertThat(result).isInstanceOf(Success::class.java)
-        coVerify { apiClient.ring(any<RingCallRequest>()) }
-        // registerOutgoingRing (not markRinging) so the outgoing call foreground service
-        // starts and the caller gets the outgoing call notification, like create-with-ring.
-        verify { callRegistry.registerOutgoingRing() }
+        // Media setup must run only after registerOutgoingRing and Telecom registration settle so
+        // MicrophoneManager observes TelecomCall.Registered and skips starting AudioSwitch.
+        coVerifyOrder {
+            apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            mockSession.connectInternal()
+            apiClient.ring(any<RingCallRequest>())
+            callRegistry.registerOutgoingRing()
+            callRegistry.awaitOutgoingTelecomRegistration()
+            state.updateRingingState()
+            media.updateMediaManagerFromSettings(callSettings)
+        }
     }
 
     @Test
     fun `joinAndRing leaves the call when ringing fails`() = runTest(testDispatcher) {
+        val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+        every { state.settings } returns MutableStateFlow(callSettings)
         stubJoinCall(Success(mockJoinResponse))
         coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
         coEvery { apiClient.ring(any<RingCallRequest>()) } returns
@@ -1375,7 +1523,260 @@ class CallJoinCoordinatorTest {
 
         assertThat(result).isInstanceOf(Failure::class.java)
         coVerify { lifecycle.leave(any<CallLeaveReason>()) }
+        verify { state.toggleJoinAndRingProgress(false) }
+        verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+        coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
+        verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
     }
+
+    @Test
+    fun `joinAndRing resets progress and skips Telecom and media when join fails`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(httpFailure(403))
+
+            val result = coordinator().joinAndRing(members = listOf("u1"))
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            verify { state.toggleJoinAndRingProgress(true) }
+            verify { state.toggleJoinAndRingProgress(false) }
+            coVerify(exactly = 0) { apiClient.ring(any<RingCallRequest>()) }
+            verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+            coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
+            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
+        }
+
+    @Test
+    fun `joinAndRing skips outgoing registration and media when leave starts during ring`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            var leaveStarted = false
+            every { lifecycle.hasLeaveStarted() } answers { leaveStarted }
+            coEvery { apiClient.ring(any<RingCallRequest>()) } coAnswers {
+                leaveStarted = true
+                Success(mockk<RingCallResponse>(relaxed = true))
+            }
+
+            val result = coordinator().joinAndRing(members = listOf("u1"))
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            verify { state.toggleJoinAndRingProgress(false) }
+            verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+            coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
+            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
+        }
+
+    @Test
+    fun `joinAndRing skips media setup when leave starts while awaiting Telecom`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Success(mockk<RingCallResponse>(relaxed = true))
+            var leaveStarted = false
+            every { lifecycle.hasLeaveStarted() } answers { leaveStarted }
+            coEvery { callRegistry.awaitOutgoingTelecomRegistration() } coAnswers {
+                leaveStarted = true
+            }
+
+            val result = coordinator().joinAndRing(members = listOf("u1"))
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            verify { state.toggleJoinAndRingProgress(false) }
+            verify(exactly = 1) { callRegistry.registerOutgoingRing() }
+            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
+        }
+
+    @Test
+    fun `joinAndRing coalesced onto an in-flight join still rings members and registers outgoing call`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            val joinGate = CompletableDeferred<Unit>()
+            coEvery {
+                apiClient.joinRequest(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } coAnswers {
+                joinGate.await()
+                Success(mockJoinResponse)
+            }
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Success(mockk<RingCallResponse>(relaxed = true))
+
+            val subject = coordinator()
+            val plainJoin = async { subject.join() }
+            runCurrent()
+            val ringJoin = async { subject.joinAndRing(members = listOf("u1")) }
+            runCurrent()
+
+            joinGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertThat(plainJoin.await()).isInstanceOf(Success::class.java)
+            assertThat(ringJoin.await()).isInstanceOf(Success::class.java)
+            coVerify(exactly = 1) { apiClient.ring(any<RingCallRequest>()) }
+            verify(exactly = 1) { callRegistry.registerOutgoingRing() }
+            verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+        }
+
+    @Test
+    fun `plain join coalesced onto an in-flight joinAndRing returns join success even when ring fails`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            val joinGate = CompletableDeferred<Unit>()
+            coEvery {
+                apiClient.joinRequest(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } coAnswers {
+                joinGate.await()
+                Success(mockJoinResponse)
+            }
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Failure(Error.GenericError("ring failed"))
+
+            val subject = coordinator()
+            val ringJoin = async { subject.joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            val plainJoin = async { subject.join() }
+            runCurrent()
+
+            joinGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertThat(ringJoin.await()).isInstanceOf(Failure::class.java)
+            assertThat(plainJoin.await()).isInstanceOf(Success::class.java)
+            coVerify(exactly = 1) { apiClient.ring(any<RingCallRequest>()) }
+        }
+
+    @Test
+    fun `join awaits outgoing Telecom registration before initializing media`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+
+            val result = coordinator().join()
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Success::class.java)
+            assertThat(currentTime).isEqualTo(0L)
+            coVerifyOrder {
+                callRegistry.awaitOutgoingTelecomRegistration()
+                media.updateMediaManagerFromSettings(callSettings)
+            }
+        }
+
+    @Test
+    fun `join skips media initialization when leave starts while awaiting Telecom`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            var leaveStarted = false
+            every { lifecycle.hasLeaveStarted() } answers { leaveStarted }
+            coEvery { callRegistry.awaitOutgoingTelecomRegistration() } coAnswers {
+                leaveStarted = true
+            }
+
+            coordinator().join()
+            advanceUntilIdle()
+
+            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
+        }
+
+    @Test
+    fun `coalesced join cancelled while awaiting Telecom preserves deferred media init for a later join`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            val joinGate = CompletableDeferred<Unit>()
+            val telecomGate = CompletableDeferred<Unit>()
+            var telecomWaits = 0
+            coEvery {
+                apiClient.joinRequest(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } coAnswers {
+                joinGate.await()
+                Success(mockJoinResponse)
+            }
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { callRegistry.awaitOutgoingTelecomRegistration() } coAnswers {
+                telecomWaits += 1
+                if (telecomWaits == 1) {
+                    telecomGate.await()
+                }
+            }
+
+            val subject = coordinator()
+            val ringJoin = async { subject.joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            val firstPlainJoin = async { subject.join() }
+            runCurrent()
+
+            // Cancel joinAndRing before the shared join finishes so firstPlainJoin takes over
+            // deferred media initialization.
+            ringJoin.cancel()
+            runCurrent()
+            joinGate.complete(Unit)
+            runCurrent()
+
+            // Cancel firstPlainJoin while it is suspended in awaitOutgoingTelecomRegistration().
+            firstPlainJoin.cancel()
+            runCurrent()
+            assertFailsWith<CancellationException> { firstPlainJoin.await() }
+            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
+
+            // A subsequent join must still initialize media once Telecom settles.
+            val recoveryJoin = subject.join()
+            advanceUntilIdle()
+
+            assertThat(recoveryJoin).isInstanceOf(Success::class.java)
+            verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+        }
 
     @Test
     fun `HLS playback joins without an SFU connection`() = runTest(testDispatcher) {

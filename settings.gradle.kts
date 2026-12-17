@@ -7,7 +7,12 @@ pluginManagement {
         google()
         mavenCentral()
         mavenLocal()
-        maven("https://stream-io-repo.com")
+        maven("https://stream-io-repo.com") {
+            content {
+                // Subgroups too: a convention plugin's marker uses the plugin id as its group.
+                includeGroupAndSubgroups("io.getstream")
+            }
+        }
     }
 }
 dependencyResolutionManagement {
@@ -19,7 +24,12 @@ dependencyResolutionManagement {
         maven(url = "https://central.sonatype.com/repository/maven-snapshots/") {
             mavenContent { snapshotsOnly() }
         }
-        maven("https://stream-io-repo.com")
+        maven("https://stream-io-repo.com") {
+            content {
+                // Subgroups too: a convention plugin's marker uses the plugin id as its group.
+                includeGroupAndSubgroups("io.getstream")
+            }
+        }
     }
 }
 

@@ -49,6 +49,71 @@ internal class JetpackTelecomRepository(
     private val _currentCall: MutableStateFlow<TelecomCall> = MutableStateFlow(TelecomCall.None)
     val currentCall = _currentCall.asStateFlow()
 
+    private enum class RegistrationState {
+        Idle,
+        InFlight,
+        CancelRequested,
+    }
+
+    private val registrationStateLock = Any()
+    private var registrationState: RegistrationState = RegistrationState.Idle
+    private var pendingRegistrationToken: Any? = null
+
+    internal fun isRegistered(): Boolean = _currentCall.value is TelecomCall.Registered
+
+    internal fun isRegistrationInFlight(): Boolean =
+        synchronized(registrationStateLock) { registrationState != RegistrationState.Idle }
+
+    /**
+     * Marks a Telecom registration as pending before [registerCall] begins on a background
+     * coroutine so an early [cancelPendingRegistration] can cancel it cleanly.
+     */
+    internal fun beginPendingRegistration(): Any {
+        val token = Any()
+        synchronized(registrationStateLock) {
+            if (_currentCall.value !is TelecomCall.Registered &&
+                registrationState == RegistrationState.Idle
+            ) {
+                pendingRegistrationToken = token
+                registrationState = RegistrationState.InFlight
+            }
+        }
+        return token
+    }
+
+    /**
+     * Releases a pending registration token if the registration coroutine completed without
+     * entering [registerCall].
+     */
+    internal fun clearPendingRegistration(token: Any) {
+        synchronized(registrationStateLock) {
+            if (pendingRegistrationToken === token) {
+                pendingRegistrationToken = null
+                registrationState = RegistrationState.Idle
+            }
+        }
+    }
+
+    /**
+     * Cancels an in-flight registration before Telecom enters [CallControlScope], or disconnects
+     * immediately if registration already completed.
+     */
+    internal fun cancelPendingRegistration() {
+        val registeredCall = synchronized(registrationStateLock) {
+            val registered = _currentCall.value as? TelecomCall.Registered
+            if (registered == null && registrationState == RegistrationState.InFlight) {
+                registrationState = RegistrationState.CancelRequested
+            }
+            registered
+        }
+        registeredCall?.processAction(
+            TelecomCallAction.Disconnect(
+                DisconnectCause(DisconnectCause.LOCAL),
+                InteractionSource.PHONE,
+            ),
+        )
+    }
+
     /**
      * Register a new call with the provided attributes.
      * Use the [currentCall] StateFlow to receive status updates and process call related actions.
@@ -80,39 +145,53 @@ internal class JetpackTelecomRepository(
         onException: (Exception) -> Unit,
     ) {
         logger.d { "[registerCall]" }
-        // For simplicity we don't support multiple calls
-        if (_currentCall.value is TelecomCall.Registered) {
-            logger.e { "[registerCall] There cannot be more than one call at the same time." }
-            return
+        val activeToken = synchronized(registrationStateLock) {
+            // For simplicity we don't support multiple calls
+            if (_currentCall.value is TelecomCall.Registered) {
+                logger.e { "[registerCall] There cannot be more than one call at the same time." }
+                return
+            }
+            if (registrationState == RegistrationState.CancelRequested) {
+                pendingRegistrationToken = null
+                registrationState = RegistrationState.Idle
+                logger.d { "[registerCall] Registration cancelled before addCall" }
+                return
+            }
+            val token = pendingRegistrationToken ?: Any()
+            pendingRegistrationToken = token
+            registrationState = RegistrationState.InFlight
+            token
         }
 
-        // Create the call attributes
-        val attributes = CallAttributesCompat(
-            displayName = displayName,
-            address = address,
-            direction = if (isIncoming) {
-                CallAttributesCompat.DIRECTION_INCOMING
-            } else {
-                CallAttributesCompat.DIRECTION_OUTGOING
-            },
-            callType = if (isVideoCall) {
-                CallAttributesCompat.CALL_TYPE_VIDEO_CALL
-            } else {
-                CallAttributesCompat.CALL_TYPE_AUDIO_CALL
-            },
-            callCapabilities = (
-                CallAttributesCompat.SUPPORTS_SET_INACTIVE
-                    or CallAttributesCompat.SUPPORTS_STREAM
-                    or CallAttributesCompat.SUPPORTS_TRANSFER
-                ),
-        )
-
-        // Creates a channel to send actions to the call scope.
-        val actionSource = Channel<TelecomCallAction>(
-            capacity = Channel.BUFFERED,
-        )
         // Register the call and handle actions in the scope
         try {
+            // Create the call attributes inside the try block so validation/platform errors
+            // invoke onException and reset RegistrationState in finally.
+            val attributes = CallAttributesCompat(
+                displayName = displayName,
+                address = address,
+                direction = if (isIncoming) {
+                    CallAttributesCompat.DIRECTION_INCOMING
+                } else {
+                    CallAttributesCompat.DIRECTION_OUTGOING
+                },
+                callType = if (isVideoCall) {
+                    CallAttributesCompat.CALL_TYPE_VIDEO_CALL
+                } else {
+                    CallAttributesCompat.CALL_TYPE_AUDIO_CALL
+                },
+                callCapabilities = (
+                    CallAttributesCompat.SUPPORTS_SET_INACTIVE
+                        or CallAttributesCompat.SUPPORTS_STREAM
+                        or CallAttributesCompat.SUPPORTS_TRANSFER
+                    ),
+            )
+
+            // Creates a channel to send actions to the call scope.
+            val actionSource = Channel<TelecomCallAction>(
+                capacity = Channel.BUFFERED,
+            )
+
             logger.d { "[registerCall] addCall" }
             callsManager.addCall(
                 attributes,
@@ -121,23 +200,41 @@ internal class JetpackTelecomRepository(
                 onIsCallActive,
                 onIsCallInactive,
             ) {
+                // Update the state to registered unless the call already left while addCall was
+                // in flight.
+                val cancelledDuringAddCall = synchronized(registrationStateLock) {
+                    if (registrationState == RegistrationState.CancelRequested) {
+                        true
+                    } else {
+                        _currentCall.value = TelecomCall.Registered(
+                            id = getCallId(),
+                            isActive = false,
+                            isOnHold = false,
+                            callAttributes = attributes,
+                            isMuted = false,
+                            errorCode = null,
+                            currentCallEndpoint = null,
+                            availableCallEndpoints = emptyList(),
+                            actionSource = actionSource,
+                        )
+                        if (pendingRegistrationToken === activeToken) {
+                            pendingRegistrationToken = null
+                            registrationState = RegistrationState.Idle
+                        }
+                        false
+                    }
+                }
+                if (cancelledDuringAddCall) {
+                    logger.d {
+                        "[registerCall] Registration cancelled while addCall was in flight; disconnecting"
+                    }
+                    launch { disconnect(DisconnectCause(DisconnectCause.LOCAL)) }
+                    return@addCall
+                }
                 // Consume the actions to interact with the call inside the scope
                 launch {
                     processCallActions(actionSource.consumeAsFlow())
                 }
-
-                // Update the state to registered with default values while waiting for Telecom updates
-                _currentCall.value = TelecomCall.Registered(
-                    id = getCallId(),
-                    isActive = false,
-                    isOnHold = false,
-                    callAttributes = attributes,
-                    isMuted = false,
-                    errorCode = null,
-                    currentCallEndpoint = null,
-                    availableCallEndpoints = emptyList(),
-                    actionSource = actionSource,
-                )
                 logger.d { "[registerCall] _currentCall set to Registered" }
                 onRegistered()
                 launch {
@@ -165,11 +262,17 @@ internal class JetpackTelecomRepository(
         } catch (ex: CancellationException) {
             throw ex
         } catch (ex: Exception) {
-            onException(ex)
             logger.e(ex) { "[registerCall] exception: ${ex.message}" }
+            onException(ex)
         } finally {
             logger.d { "[registerCall] finally" }
-            _currentCall.value = TelecomCall.None
+            synchronized(registrationStateLock) {
+                _currentCall.value = TelecomCall.None
+                if (pendingRegistrationToken === activeToken) {
+                    pendingRegistrationToken = null
+                    registrationState = RegistrationState.Idle
+                }
+            }
         }
     }
 
@@ -180,66 +283,72 @@ internal class JetpackTelecomRepository(
     private suspend fun CallControlScope.processCallActions(actionSource: Flow<TelecomCallAction>) {
         actionSource.collect { action ->
             logger.d { "[processCallActions]: action: $action" }
-            when (action) {
-                is TelecomCallAction.Answer -> {
-                    doAnswer(action.isAudioCall)
-                }
-
-                is TelecomCallAction.Disconnect -> {
-                    doDisconnect(action)
-                }
-
-                is TelecomCallAction.SwitchAudioEndpoint -> {
-                    doSwitchEndpoint(action)
-                }
-
-                is TelecomCallAction.TransferCall -> {
-                    val call = _currentCall.value as? TelecomCall.Registered
-                    val endpoints = call?.availableCallEndpoints?.firstOrNull {
-                        it.identifier == action.endpointId
+            try {
+                when (action) {
+                    is TelecomCallAction.Answer -> {
+                        doAnswer(action.isAudioCall)
                     }
-                    requestEndpointChange(
-                        endpoint = endpoints ?: return@collect,
-                    )
-                }
 
-                TelecomCallAction.Hold -> {
-                    when (val result = setInactive()) {
-                        is CallControlResult.Success -> {
-                            onIsCallInactive()
+                    is TelecomCallAction.Disconnect -> {
+                        doDisconnect(action)
+                    }
+
+                    is TelecomCallAction.SwitchAudioEndpoint -> {
+                        doSwitchEndpoint(action)
+                    }
+
+                    is TelecomCallAction.TransferCall -> {
+                        val call = _currentCall.value as? TelecomCall.Registered
+                        val endpoints = call?.availableCallEndpoints?.firstOrNull {
+                            it.identifier == action.endpointId
                         }
+                        requestEndpointChange(
+                            endpoint = endpoints ?: return@collect,
+                        )
+                    }
 
-                        is CallControlResult.Error -> {
-                            updateCurrentCall {
-                                copy(errorCode = result.errorCode)
+                    TelecomCallAction.Hold -> {
+                        when (val result = setInactive()) {
+                            is CallControlResult.Success -> {
+                                onIsCallInactive()
+                            }
+
+                            is CallControlResult.Error -> {
+                                updateCurrentCall {
+                                    copy(errorCode = result.errorCode)
+                                }
                             }
                         }
                     }
-                }
 
-                TelecomCallAction.Activate -> {
-                    when (val result = setActive()) {
-                        is CallControlResult.Success -> {
-                            logger.d { "[processCallActions] CallControlResult.Success" }
-                            onIsCallActive()
-                        }
+                    TelecomCallAction.Activate -> {
+                        when (val result = setActive()) {
+                            is CallControlResult.Success -> {
+                                logger.d { "[processCallActions] CallControlResult.Success" }
+                                onIsCallActive()
+                            }
 
-                        is CallControlResult.Error -> {
-                            logger.d { "[processCallActions] CallControlResult.Error errorCode: ${result.errorCode}" }
-                            updateCurrentCall {
-                                copy(errorCode = result.errorCode)
+                            is CallControlResult.Error -> {
+                                logger.d { "[processCallActions] CallControlResult.Error errorCode: ${result.errorCode}" }
+                                updateCurrentCall {
+                                    copy(errorCode = result.errorCode)
+                                }
                             }
                         }
                     }
-                }
 
-                is TelecomCallAction.ToggleMute -> {
-                    // We cannot programmatically mute the telecom stack. Instead we just update
-                    // the state of the call and this will start/stop audio capturing.
-                    updateCurrentCall {
-                        copy(isMuted = !isMuted)
+                    is TelecomCallAction.ToggleMute -> {
+                        // We cannot programmatically mute the telecom stack. Instead we just update
+                        // the state of the call and this will start/stop audio capturing.
+                        updateCurrentCall {
+                            copy(isMuted = !isMuted)
+                        }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (ex: Exception) {
+                logger.e(ex) { "[processCallActions] Failed to process action: $action" }
             }
         }
     }
@@ -263,8 +372,10 @@ internal class JetpackTelecomRepository(
         action: TelecomCallAction.SwitchAudioEndpoint,
     ) {
         logger.d { "[doSwitchEndpoint], action: $action" }
-        // TODO once availableCallEndpoints is a state flow we can just get the value
-        val endpoints = (_currentCall.value as TelecomCall.Registered).availableCallEndpoints
+        // The call can already be Unregistered (remote hang-up, failed answer) when a late route
+        // change arrives; dropping it is correct, throwing would cancel the action collector.
+        val endpoints = (_currentCall.value as? TelecomCall.Registered)?.availableCallEndpoints
+            ?: return
 
         // Switch to the given endpoint or fallback to the best possible one.
         val newEndpoint = endpoints.firstOrNull { it.identifier == action.endpointId }

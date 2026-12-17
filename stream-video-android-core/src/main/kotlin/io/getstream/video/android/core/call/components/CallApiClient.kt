@@ -204,6 +204,9 @@ internal class CallApiClient(
                 callRegistry.registerOutgoingRing()
             }
         }
+        if (ring && response is Result.Success) {
+            callRegistry.awaitOutgoingTelecomRegistration()
+        }
         return response
     }
 

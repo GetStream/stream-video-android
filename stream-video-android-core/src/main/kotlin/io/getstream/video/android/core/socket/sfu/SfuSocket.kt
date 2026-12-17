@@ -131,7 +131,7 @@ internal open class SfuSocket(
                         socketFactory.createSocket<SfuDataEvent>(connectionConf, "#sfu").apply {
                             listeners.forEach { it.onCreated() }
 
-                            logger.d { "[connectUser] send join request = ${connectionConf.joinRequest}" }
+                            logger.d { "[connectUser] send join request = ${connectionConf.joinRequest.withRedactedToken()}" }
                             send(
                                 SfuDataRequest(
                                     SfuRequest(
@@ -399,7 +399,7 @@ internal open class SfuSocket(
      * Send raw data to the web socket connection.
      */
     internal fun sendRawData(data: String) {
-        logger.d { "[sendRawData] data: $data" }
+        logger.d { "[sendRawData] ${data.encodeToByteArray().size} bytes" }
         streamWebSocket?.sendRaw(data) ?: Unit
     }
 

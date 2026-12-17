@@ -33,6 +33,14 @@ internal interface ClientCallRegistry {
     /** Registers this call as an outgoing ringing call. */
     fun registerOutgoingRing()
 
+    /**
+     * Waits up to a bounded timeout for an in-flight outgoing Telecom registration to settle.
+     *
+     * Returns immediately when no outgoing Telecom registration was started (non-ringing calls,
+     * incoming calls, or when Telecom is disabled or unavailable).
+     */
+    suspend fun awaitOutgoingTelecomRegistration() = Unit
+
     /** Promotes this call to the client's active call. */
     fun markActive()
 

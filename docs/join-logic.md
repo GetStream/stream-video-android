@@ -116,8 +116,9 @@ attempt fails
      │
      ├── ensureActive() rethrows the
      │        join deadline ──────────────────► rethrow
+     │                                          return NetworkError
      │                                          "Join timed out after N attempts"
-     │                                          REQUEST_TIMEOUT
+     │                                          analytics: REQUEST_TIMEOUT
      │
      ├── nested TimeoutCancellationException
      │        while the coroutine is active ──► retry (not a permanent error)
@@ -126,8 +127,17 @@ attempt fails
      │
      └── retryable, attempts and time left ───► backoff, try again
               │
-              └── attempts used up ───────────► "Join failed after N attempts"
+              └── attempts used up ───────────► return the last attempt's Error
+                                                 analytics: "Join failed after N attempts"
 ```
+
+What `join()` returns when it gives up:
+
+- **Attempts used up:** the last attempt's own `Error`. A 429 or 503 stays a `NetworkError` with its HTTP status and server code. A transport failure stays a `ThrowableError`. `RealtimeConnection.Failed` carries the same error.
+- **30 s deadline:** a `NetworkError` with message "Join timed out after N attempts", status code and server code `-1`, and the `TimeoutCancellationException` as its cause. The last attempt was cancelled and never produced an error of its own.
+- **Leave already started:** a `GenericError` with the summary message. The connection state is left alone.
+
+"Join failed after N attempts" and "Join timed out after N attempts" are the analytics summary on `ClientEvent`. For an exhausted retry they are not the returned error.
 
 ---
 

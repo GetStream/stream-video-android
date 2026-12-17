@@ -107,6 +107,7 @@ import io.getstream.video.android.core.internal.module.restoreCoordinatorRequest
 import io.getstream.video.android.core.logging.LoggingLevel
 import io.getstream.video.android.core.model.EdgeData
 import io.getstream.video.android.core.model.MuteUsersData
+import io.getstream.video.android.core.model.PreferredVideoPublishOptions
 import io.getstream.video.android.core.model.QueriedCalls
 import io.getstream.video.android.core.model.QueriedMembers
 import io.getstream.video.android.core.model.RejectReason
@@ -124,7 +125,6 @@ import io.getstream.video.android.core.permission.android.DefaultStreamPermissio
 import io.getstream.video.android.core.permission.android.StreamPermissionCheck
 import io.getstream.video.android.core.recording.RecordingType
 import io.getstream.video.android.core.ringing.RingStatePollingConfig
-import io.getstream.video.android.core.socket.ErrorResponse
 import io.getstream.video.android.core.socket.common.scope.ClientScope
 import io.getstream.video.android.core.socket.common.token.TokenRepository
 import io.getstream.video.android.core.sounds.CallSoundAndVibrationPlayer
@@ -138,7 +138,6 @@ import io.getstream.video.android.core.utils.getLatencyMeasurementsOKHttp
 import io.getstream.video.android.core.utils.peekErrorBody
 import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.safeSuspendingCall
-import io.getstream.video.android.core.utils.safeSuspendingCallWithResult
 import io.getstream.video.android.core.utils.toEdge
 import io.getstream.video.android.core.utils.toQueriedCalls
 import io.getstream.video.android.core.utils.toQueriedMembers
@@ -174,6 +173,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import okhttp3.Callback
 import okhttp3.Request
 import okhttp3.Response
@@ -234,6 +236,11 @@ internal class StreamVideoClient internal constructor(
         coordinatorConnectionModule.api,
         scope,
     ),
+    /**
+     * Camera publish preference for every call that has not called
+     * [Call.updatePreferredPublishOptions].
+     */
+    internal val preferredVideoPublishOptions: PreferredVideoPublishOptions? = null,
     internal val cleanupDisconnectTimeoutMs: Long = CLEANUP_DISCONNECT_TIMEOUT_MS,
 ) : StreamVideo, NotificationHandler by streamNotificationManager {
 
@@ -385,37 +392,51 @@ internal class StreamVideoClient internal constructor(
      */
     internal suspend fun <T : Any> apiCall(
         apiCall: suspend () -> T,
-    ): Result<T> = safeSuspendingCallWithResult {
-        // Guest users have an asynchronous setup (createGuest) that fetches their JWT.
-        // Any authenticated request that fires before that completes goes out without
-        // an Authorization header and stream-auth-type "anonymous", so the backend
-        // can't associate it with the guest — push device registration silently lands
-        // on the wrong identity. Wait here so every API call sees the right auth.
-        // Skip the wait when this apiCall is itself running inside the guest setup,
-        // otherwise createGuestUser would await its own enclosing job. Let the
-        // await throw if setupGuestUser failed — safeSuspendingCallWithResult turns
-        // it into Result.Failure, which is the right outcome (the caller didn't get
-        // a valid guest session, so the request can't proceed).
-        guestUserJob?.takeIf { currentCoroutineContext()[Job] !== it }?.await()
-        try {
-            apiCall()
-        } catch (e: HttpException) {
-            // Retry once with a new token if the token is expired. Anonymous users have no
-            // provider to refresh from (AnonymousStreamTokenProvider always throws), so the
-            // original auth error is the result instead of a confusing IllegalStateException.
-            // REST-side: tokenRepository update stays for CoordinatorAuthInterceptor until
-            // HTTP is unified through core. WS-side: handled by core's StreamTokenManager
-            // via the StreamTokenProvider wired at builder time.
-            if (e.isAuthError() && user.type != UserType.Anonymous) {
-                val newToken = tokenProvider.loadToken(StreamUserId.fromString(userId)).rawValue
-                tokenRepository.updateToken(newToken)
-                token = newToken
+    ): Result<T> {
+        return try {
+            // Guest users have an asynchronous setup (createGuest) that fetches their JWT.
+            // Any authenticated request that fires before that completes goes out without
+            // an Authorization header and stream-auth-type "anonymous", so the backend
+            // can't associate it with the guest — push device registration silently lands
+            // on the wrong identity. Wait here so every API call sees the right auth.
+            // Skip the wait when this apiCall is itself running inside the guest setup,
+            // otherwise createGuestUser would await its own enclosing job. Let the
+            // await throw if setupGuestUser failed — caught below as Result.Failure,
+            // which is the right outcome (the caller didn't get a valid guest session,
+            // so the request can't proceed).
+            guestUserJob?.takeIf { currentCoroutineContext()[Job] !== it }?.await()
+            val value = try {
                 apiCall()
-            } else {
-                throw e
+            } catch (e: HttpException) {
+                val parsedError = parseError(e)
+                // Retry once with a new token if the token is expired. Anonymous users have no
+                // provider to refresh from (AnonymousStreamTokenProvider always throws), so the
+                // original auth error is the result instead of a confusing IllegalStateException.
+                // REST-side: tokenRepository update stays for CoordinatorAuthInterceptor until
+                // HTTP is unified through core. WS-side: handled by core's StreamTokenManager
+                // via the StreamTokenProvider wired at builder time.
+                if (parsedError.isAuthError() && user.type != UserType.Anonymous) {
+                    val newToken = tokenProvider.loadToken(StreamUserId.fromString(userId)).rawValue
+                    tokenRepository.updateToken(newToken)
+                    token = newToken
+                    apiCall()
+                } else {
+                    logger.e(e) { "[apiCall] HTTP error: ${parsedError.message}" }
+                    return Failure(parsedError)
+                }
             }
+            Success(value)
+        } catch (e: HttpException) {
+            val parsedError = parseError(e)
+            logger.e(e) { "[apiCall] HTTP error: ${parsedError.message}" }
+            Failure(parsedError)
         } catch (e: IOException) {
-            throw e.restoreCoordinatorRequestContextFromCause()
+            val contextual = e.restoreCoordinatorRequestContextFromCause()
+            logger.e(contextual) { "[apiCall] IO error: ${contextual.message}" }
+            Failure(Error.ThrowableError("Safe call failed with ${contextual.message}", contextual))
+        } catch (e: Exception) {
+            logger.e(e) { "[apiCall] Exception occurred: ${e.message}" }
+            Failure(Error.ThrowableError("Safe call failed with ${e.message}", e))
         }
     }
 
@@ -431,19 +452,15 @@ internal class StreamVideoClient internal constructor(
         }
     }
 
-    private fun HttpException.isAuthError(): Boolean {
-        val failure = parseError(this)
-        val parsedError = failure.value as Error.NetworkError
-        return when (parsedError.serverErrorCode) {
-            VideoErrorCode.AUTHENTICATION_ERROR.code,
-            VideoErrorCode.TOKEN_EXPIRED.code,
-            VideoErrorCode.TOKEN_NOT_VALID.code,
-            VideoErrorCode.TOKEN_DATE_INCORRECT.code,
-            VideoErrorCode.TOKEN_SIGNATURE_INCORRECT.code,
-            -> true
+    private fun Error.NetworkError.isAuthError(): Boolean = when (serverErrorCode) {
+        VideoErrorCode.AUTHENTICATION_ERROR.code,
+        VideoErrorCode.TOKEN_EXPIRED.code,
+        VideoErrorCode.TOKEN_NOT_VALID.code,
+        VideoErrorCode.TOKEN_DATE_INCORRECT.code,
+        VideoErrorCode.TOKEN_SIGNATURE_INCORRECT.code,
+        -> true
 
-            else -> false
-        }
+        else -> false
     }
 
     /**
@@ -464,32 +481,40 @@ internal class StreamVideoClient internal constructor(
         }
     }
 
-    private fun parseError(e: HttpException): Failure {
-        val error = e.peekErrorBody()?.let { errorBody ->
-            try {
-                val format = Json {
-                    prettyPrint = true
-                    ignoreUnknownKeys = true
-                }
-                format.decodeFromString<ErrorResponse>(errorBody)
-            } catch (e: Exception) {
-                return Failure(
-                    Error.NetworkError(
-                        "failed to parse error response from server: ${e.message}",
-                        VideoErrorCode.PARSER_ERROR.code,
-                    ),
-                )
-            }
-        } ?: return Failure(
-            Error.NetworkError("failed to parse error response from server", e.code()),
+    private fun parseError(e: HttpException): Error.NetworkError {
+        val httpStatusCode = e.code()
+        val fallbackMessage = e.message?.takeIf { it.isNotBlank() } ?: "HTTP $httpStatusCode"
+        val errorBody = e.peekErrorBody()
+        if (errorBody.isNullOrBlank()) {
+            return Error.NetworkError(
+                message = fallbackMessage,
+                serverErrorCode = VideoErrorCode.NO_ERROR_BODY.code,
+                statusCode = httpStatusCode,
+                cause = e,
+            )
+        }
+        val jsonObject = try {
+            Json.parseToJsonElement(errorBody) as? JsonObject
+        } catch (_: Exception) {
+            null
+        } ?: return Error.NetworkError(
+            message = fallbackMessage,
+            serverErrorCode = VideoErrorCode.PARSER_ERROR.code,
+            statusCode = httpStatusCode,
+            cause = e,
         )
-        return Failure(
-            Error.NetworkError(
-                message = error.message,
-                serverErrorCode = error.code,
-                statusCode = error.statusCode,
-                cause = Throwable(error.moreInfo),
-            ),
+        val serverMessage = (jsonObject["message"] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.content
+            ?.takeIf { it.isNotBlank() }
+            ?: fallbackMessage
+        val serverCode = (jsonObject["code"] as? JsonPrimitive)?.intOrNull ?: -1
+        val bodyStatusCode = (jsonObject["StatusCode"] as? JsonPrimitive)?.intOrNull ?: -1
+        return Error.NetworkError(
+            message = serverMessage,
+            serverErrorCode = serverCode,
+            statusCode = httpStatusCode.takeIf { it > 0 } ?: bodyStatusCode,
+            cause = e,
         )
     }
 

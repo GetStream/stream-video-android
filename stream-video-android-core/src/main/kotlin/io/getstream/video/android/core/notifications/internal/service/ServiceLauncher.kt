@@ -40,6 +40,7 @@ import androidx.core.net.toUri
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.StreamVideoClient
+import io.getstream.video.android.core.dispatchers.DispatcherProvider
 import io.getstream.video.android.core.notifications.internal.Throttler
 import io.getstream.video.android.core.notifications.internal.VideoPushDelegate.Companion.DEFAULT_CALL_TEXT
 import io.getstream.video.android.core.notifications.internal.service.incomingcallcoordinator.Android17IncomingCallCoordinator
@@ -48,12 +49,16 @@ import io.getstream.video.android.core.notifications.internal.service.models.Ser
 import io.getstream.video.android.core.notifications.internal.telecom.TelecomCallController
 import io.getstream.video.android.core.notifications.internal.telecom.TelecomHelper
 import io.getstream.video.android.core.notifications.internal.telecom.TelecomPermissions
+import io.getstream.video.android.core.notifications.internal.telecom.jetpack.JetpackTelecomRepository
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCall
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCallAction
 import io.getstream.video.android.core.utils.isAndroid17OrHigher
 import io.getstream.video.android.model.StreamCallId
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 internal class ServiceLauncher(private val client: StreamVideoClient) {
@@ -159,31 +164,91 @@ internal class ServiceLauncher(private val client: StreamVideoClient) {
 
         if (telecomPermissions.canUseTelecom(callConfig, context)) {
             if (telecomHelper.canUseJetpackTelecom()) {
-                val jetpackTelecomRepository = jetpackTelecomRepositoryProvider.get(callId)
+                val existingRegistration = call.state.outgoingTelecomRegistration
+                val existingRepository = call.state.jetpackTelecomRepository
+                val alreadyRegisteredOrInFlight =
+                    existingRepository?.isRegistered() == true ||
+                        existingRepository?.isRegistrationInFlight() == true
+                if (existingRegistration?.isActive == true ||
+                    alreadyRegisteredOrInFlight ||
+                    !call.scope.isActive
+                ) {
+                    return
+                }
 
-                val appSchema = client.telecomConfig?.schema
-                val addressUri = "$appSchema:${callId.id}".toUri()
-                val formattedCallDisplayName =
-                    callDisplayName?.takeIf { it.isNotBlank() } ?: DEFAULT_CALL_TEXT
+                var jetpackTelecomRepository: JetpackTelecomRepository? = null
+                var registration: CompletableDeferred<Boolean>? = null
+                var registrationToken: Any? = null
+                try {
+                    val repository = jetpackTelecomRepositoryProvider.get(callId)
+                    jetpackTelecomRepository = repository
 
-                call.state.jetpackTelecomRepository = jetpackTelecomRepository
+                    val appSchema = client.telecomConfig?.schema
+                    val addressUri = "$appSchema:${callId.id}".toUri()
+                    val formattedCallDisplayName =
+                        callDisplayName?.takeIf { it.isNotBlank() } ?: DEFAULT_CALL_TEXT
 
-                call.scope.launch(Dispatchers.Default) {
-                    launch {
-                        jetpackTelecomRepository.registerCall(
-                            formattedCallDisplayName,
-                            addressUri,
-                            false,
-                            call.isVideoEnabled(),
+                    val deferred = CompletableDeferred<Boolean>()
+                    registration = deferred
+                    val token = repository.beginPendingRegistration()
+                    registrationToken = token
+                    call.state.outgoingTelecomRegistration = deferred
+                    call.state.jetpackTelecomRepository = repository
+
+                    val registrationExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+                        logger.e(throwable) {
+                            "[showOutgoingCall] Uncaught exception in outgoing Telecom registration"
+                        }
+                    }
+                    val registrationJob =
+                        call.scope.launch(
+                            DispatcherProvider.Default + registrationExceptionHandler,
+                        ) {
+                            launch {
+                                try {
+                                    repository.registerCall(
+                                        displayName = formattedCallDisplayName,
+                                        address = addressUri,
+                                        isIncoming = false,
+                                        isVideoCall = call.isVideoEnabled(),
+                                        onRegistered = { deferred.complete(true) },
+                                        onException = { deferred.complete(false) },
+                                    )
+                                } finally {
+                                    deferred.complete(false)
+                                }
+                            }
+                            launch {
+                                delay(2000L)
+                                val result =
+                                    (repository.currentCall.value as? TelecomCall.Registered)?.processAction(
+                                        TelecomCallAction.Activate,
+                                    )
+                                logger.d { "Telecom is activated: $result" }
+                            }
+                        }
+                    registrationJob.invokeOnCompletion {
+                        repository.clearPendingRegistration(token)
+                        deferred.complete(false)
+                    }
+                } catch (t: CancellationException) {
+                    registrationToken?.let {
+                        jetpackTelecomRepository?.clearPendingRegistration(
+                            it,
                         )
                     }
-                    launch {
-                        delay(2000L)
-                        val result = (jetpackTelecomRepository.currentCall.value as? TelecomCall.Registered)?.processAction(
-                            TelecomCallAction.Activate,
+                    registration?.complete(false)
+                    throw t
+                } catch (t: Throwable) {
+                    logger.e(
+                        t,
+                    ) { "[showOutgoingCall] Failed to start outgoing Telecom registration" }
+                    registrationToken?.let {
+                        jetpackTelecomRepository?.clearPendingRegistration(
+                            it,
                         )
-                        logger.d { "Telecom is activated: $result" }
                     }
+                    registration?.complete(false)
                 }
             }
         }

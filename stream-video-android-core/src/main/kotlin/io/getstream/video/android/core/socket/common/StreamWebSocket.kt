@@ -117,7 +117,8 @@ internal class StreamWebSocket<V, T : GenericParser<V>>(
     fun listen(): Flow<StreamWebSocketEvent> = eventFlow.asSharedFlow()
 
     fun sendRaw(data: String) {
-        logger.d { "[send#raw] event: `$data`" }
+        // Raw frames include the coordinator auth request, which carries the user token.
+        logger.d { "[send#raw] ${data.encodeToByteArray().size} bytes" }
         webSocket.send(data)
     }
 }

@@ -278,6 +278,110 @@ class CallMediaManagerTest {
     }
 
     @Test
+    fun `updateMediaManagerFromSettings does not force speaker when bluetooth headset is available`() =
+        runTest(testDispatcher) {
+            val bluetooth = StreamAudioDevice.BluetoothHeadset("Headset", mockk(relaxed = true))
+            val speakerDevice = StreamAudioDevice.Speakerphone("Speaker", mockk(relaxed = true))
+            val settings = mockk<CallSettingsResponse>(relaxed = true)
+            val speakerManager = mediaManager.speaker
+            val microphoneManager = mediaManager.microphone
+            every { settings.video.cameraDefaultOn } returns true
+            every { speakerManager.status } returns MutableStateFlow(DeviceStatus.NotSelected)
+            every { mediaManager.camera.status } returns MutableStateFlow(DeviceStatus.NotSelected)
+            every { microphoneManager.status } returns MutableStateFlow(DeviceStatus.NotSelected)
+            every { microphoneManager.devices } returns MutableStateFlow(listOf(bluetooth, speakerDevice))
+            every { microphoneManager.nonHeadsetFallbackDevice } returns null
+
+            manager().updateMediaManagerFromSettings(settings)
+            advanceUntilIdle()
+
+            verify(exactly = 0) { speakerManager.setEnabled(any()) }
+            verify { microphoneManager.nonHeadsetFallbackDevice = speakerDevice }
+            verify { microphoneManager.select(bluetooth) }
+        }
+
+    @Test
+    fun `monitorHeadset selects newly connected bluetooth headset and falls back on disconnect`() =
+        runTest(testDispatcher) {
+            val speaker = StreamAudioDevice.Speakerphone("Speaker", mockk(relaxed = true))
+            val earpiece = StreamAudioDevice.Earpiece("Earpiece", mockk(relaxed = true))
+            val bluetooth = StreamAudioDevice.BluetoothHeadset("Headset", mockk(relaxed = true))
+            val devicesFlow = MutableStateFlow<List<StreamAudioDevice>>(listOf(earpiece, speaker))
+            val microphoneManager = mediaManager.microphone
+            every { microphoneManager.devices } returns devicesFlow
+            every { microphoneManager.nonHeadsetFallbackDevice } returns earpiece
+
+            manager().updateMediaManagerFromSettings(mockk(relaxed = true))
+            advanceUntilIdle()
+
+            // Bluetooth connects mid-call -> takes audio.
+            devicesFlow.value = listOf(bluetooth, earpiece, speaker)
+            advanceUntilIdle()
+            verify(exactly = 1) { microphoneManager.select(bluetooth) }
+
+            // Unrelated change while Bluetooth stays present must not re-force Bluetooth.
+            devicesFlow.value = listOf(bluetooth, speaker)
+            advanceUntilIdle()
+            verify(exactly = 1) { microphoneManager.select(bluetooth) }
+
+            // Bluetooth disconnects -> returns to fallback device.
+            devicesFlow.value = listOf(earpiece, speaker)
+            advanceUntilIdle()
+            verify(atLeast = 1) { microphoneManager.select(earpiece) }
+        }
+
+    @Test
+    fun `monitorHeadset skips automatic bluetooth selection when Telecom owns routing`() =
+        runTest(testDispatcher) {
+            val speaker = StreamAudioDevice.Speakerphone("Speaker", mockk(relaxed = true))
+            val earpiece = StreamAudioDevice.Earpiece("Earpiece", mockk(relaxed = true))
+            val bluetooth = StreamAudioDevice.BluetoothHeadset("Headset", mockk(relaxed = true))
+            val devicesFlow = MutableStateFlow<List<StreamAudioDevice>>(
+                listOf(bluetooth, earpiece, speaker),
+            )
+            val microphoneManager = mediaManager.microphone
+            every { microphoneManager.devices } returns devicesFlow
+            every { microphoneManager.nonHeadsetFallbackDevice } returns speaker
+            every { microphoneManager.isTelecomOwnedRouting() } returns true
+
+            manager().updateMediaManagerFromSettings(mockk(relaxed = true))
+            advanceUntilIdle()
+
+            // Initial BT presence must not trigger an explicit Telecom endpoint switch.
+            verify(exactly = 0) { microphoneManager.select(bluetooth) }
+
+            // BT turns off mid-call -> falls back to preferred non-headset device.
+            devicesFlow.value = listOf(earpiece, speaker)
+            advanceUntilIdle()
+            verify(exactly = 1) { microphoneManager.select(speaker) }
+
+            // BT turns back on mid-call -> Telecom owns routing, so monitorHeadset must not race
+            // Telecom's own automatic BT activation with an immediate select(bluetooth).
+            devicesFlow.value = listOf(bluetooth, earpiece, speaker)
+            advanceUntilIdle()
+            verify(exactly = 0) { microphoneManager.select(bluetooth) }
+        }
+
+    @Test
+    fun `monitorHeadset still selects wired headset when Telecom owns routing`() =
+        runTest(testDispatcher) {
+            val wired = StreamAudioDevice.WiredHeadset("Wired", mockk(relaxed = true))
+            val speaker = StreamAudioDevice.Speakerphone("Speaker", mockk(relaxed = true))
+            val devicesFlow = MutableStateFlow<List<StreamAudioDevice>>(listOf(speaker))
+            val microphoneManager = mediaManager.microphone
+            every { microphoneManager.devices } returns devicesFlow
+            every { microphoneManager.isTelecomOwnedRouting() } returns true
+
+            manager().updateMediaManagerFromSettings(mockk(relaxed = true))
+            advanceUntilIdle()
+
+            devicesFlow.value = listOf(wired, speaker)
+            advanceUntilIdle()
+
+            verify(exactly = 1) { microphoneManager.select(wired) }
+        }
+
+    @Test
     fun `a factory built later applies the state the call already asked for`() {
         val processor = mockk<ManagedAudioProcessingFactory>(relaxed = true)
         every { clientImpl.audioProcessing } returns processor

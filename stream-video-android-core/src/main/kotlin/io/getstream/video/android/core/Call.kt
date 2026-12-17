@@ -85,6 +85,7 @@ import io.getstream.video.android.core.closedcaptions.ClosedCaptionsSettings
 import io.getstream.video.android.core.e2ee.E2EEManager
 import io.getstream.video.android.core.e2ee.StreamEncryptionManager
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
+import io.getstream.video.android.core.model.PreferredVideoPublishOptions
 import io.getstream.video.android.core.model.PreferredVideoResolution
 import io.getstream.video.android.core.model.QueriedMembers
 import io.getstream.video.android.core.model.RejectReason
@@ -117,6 +118,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import stream.video.sfu.models.ClientCapability
+import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.concurrent.ConcurrentHashMap
@@ -248,6 +250,10 @@ public class Call(
 
         override fun registerOutgoingRing() {
             client.state.addRingingCall(this@Call, RingingState.Outgoing())
+        }
+
+        override suspend fun awaitOutgoingTelecomRegistration() {
+            state.awaitOutgoingTelecomRegistration()
         }
 
         override fun markActive() {
@@ -447,6 +453,19 @@ public class Call(
         id = id,
     )
 
+    @Volatile
+    private var preferredVideoPublishOptionsOverride: PreferredVideoPublishOptions? = null
+
+    @Volatile
+    private var hasPreferredVideoPublishOptionsOverride: Boolean = false
+
+    /**
+     * Publish options the last SFU join was sent with. A rejoin or migration falls back to the
+     * camera option here when the publisher has not published a camera yet.
+     */
+    @Volatile
+    private var joinPublishOptions: List<PublishOption> = emptyList()
+
     /** Delegate that owns the unified reconnect state machine (fast / rejoin / migrate). */
     private val reconnector: CallReconnector = CallReconnector(
         clientImpl = clientImpl,
@@ -459,6 +478,7 @@ public class Call(
         sessionMonitor = { sessionMonitor },
         type = type,
         id = id,
+        joinPublishOptions = { joinPublishOptions },
     )
 
     /** Delegate that reacts to device connectivity changes (reconnect / leave-on-timeout). */
@@ -584,6 +604,7 @@ public class Call(
                 }
             }
         },
+        preferredPublishOptions = { this@Call.preferredPublishOptionsForJoin() },
         createHlsStatsReporter = { player, joinResponse ->
             HlsStatsConfig.from(
                 response = joinResponse,
@@ -711,6 +732,57 @@ public class Call(
         enableHlsPlayback,
         callJoinInterceptor,
     )
+
+    /**
+     * Asks the SFU to publish the camera with [options].
+     *
+     * Takes effect on the next join. A value set here replaces the default from
+     * [StreamVideoBuilder], including when [options] has no fields set, which clears the
+     * preference for the next join. A rejoin or migration resends the options the publisher
+     * negotiated, and the camera option of the last join if the publisher has no camera yet, so
+     * set it before [join]. Calling it after the call has joined logs a warning and leaves the
+     * running call as it is. During a join in progress, the change applies only if the join has
+     * not read the preference yet, so it may or may not reach that join. The value is kept for
+     * the next join either way.
+     * H.264 is requested as baseline, packetization-mode 1, which is the profile moved to the
+     * front when the device offers it.
+     *
+     * This is a request to the SFU. Currently only [PreferredVideoPublishOptions.codec] has an
+     * effect; the bitrate and simulcast layer values are hints that may be ignored.
+     */
+    fun updatePreferredPublishOptions(options: PreferredVideoPublishOptions) {
+        if (isJoiningOrJoined()) {
+            logger.w {
+                "[updatePreferredPublishOptions] A join is in progress or the call has joined, so " +
+                    "this may not change the running call. It applies on the next join."
+            }
+        }
+        preferredVideoPublishOptionsOverride = options
+        hasPreferredVideoPublishOptionsOverride = true
+    }
+
+    private fun isJoiningOrJoined(): Boolean = when (state.connection.value) {
+        is RealtimeConnection.InProgress,
+        is RealtimeConnection.Joined,
+        is RealtimeConnection.Connected,
+        is RealtimeConnection.Reconnecting,
+        is RealtimeConnection.Migrating,
+        -> true
+        else -> false
+    }
+
+    /** Reads the preference for a join and remembers what that join asked the SFU for. */
+    private fun preferredPublishOptionsForJoin(): List<PublishOption> =
+        preferredPublishOptions().also { joinPublishOptions = it }
+
+    internal fun preferredPublishOptions(): List<PublishOption> {
+        val options = if (hasPreferredVideoPublishOptionsOverride) {
+            preferredVideoPublishOptionsOverride
+        } else {
+            clientImpl.preferredVideoPublishOptions
+        }
+        return listOfNotNull(options?.toCameraPublishOption())
+    }
 
     suspend fun joinAndRing(
         members: List<String>,

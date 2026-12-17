@@ -145,6 +145,42 @@ class JoinRetryPolicyTest {
     }
 
     @Test
+    fun `a network error carrying an unrecoverable HttpException is not retried`() {
+        val http503 = http(503, unrecoverableBody).cause as HttpException
+        val error = Error.NetworkError(
+            message = "call has ended",
+            serverErrorCode = 17,
+            statusCode = 503,
+            cause = http503,
+        )
+
+        assertThat(JoinRetryPolicy.isUnrecoverable(error)).isTrue()
+        assertThat(JoinRetryPolicy.isRetryable(error)).isFalse()
+        assertThat(JoinRetryPolicy.isTransportFailure(error)).isFalse()
+        assertThat(JoinRetryPolicy.failureCode(error)).isEqualTo("503")
+    }
+
+    @Test
+    fun `a network error carrying a retryable HttpException keeps retry and rate-limit semantics`() {
+        val http429 = http(
+            429,
+            """{"code":9,"message":"rate limited","StatusCode":429}""",
+        ).cause as HttpException
+        val rateLimited = Error.NetworkError(
+            message = "rate limited",
+            serverErrorCode = 9,
+            statusCode = 429,
+            cause = http429,
+        )
+
+        assertThat(JoinRetryPolicy.isUnrecoverable(rateLimited)).isFalse()
+        assertThat(JoinRetryPolicy.isRetryable(rateLimited)).isTrue()
+        assertThat(JoinRetryPolicy.isRateLimited(rateLimited)).isTrue()
+        assertThat(JoinRetryPolicy.isTransportFailure(rateLimited)).isFalse()
+        assertThat(JoinRetryPolicy.failureCode(rateLimited)).isEqualTo("429")
+    }
+
+    @Test
     fun `certificate failures, cancellation and errors without a cause are not retried`() {
         val certificate = SSLHandshakeException("handshake").apply {
             initCause(CertificateException("untrusted"))
