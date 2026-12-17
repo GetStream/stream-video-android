@@ -19,11 +19,18 @@ package io.getstream.video.android.core
 import app.cash.turbine.test
 import app.cash.turbine.testIn
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.MemberRequest
+import io.getstream.android.core.api.model.connection.StreamConnectionState
+import io.getstream.android.video.api.generated.models.MemberRequest
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.api.SignalServerService
 import io.getstream.video.android.core.call.video.FilterVideoProcessor
 import io.getstream.video.android.core.utils.buildAudioConstraints
+import io.getstream.webrtc.DefaultVideoDecoderFactory
+import io.getstream.webrtc.DefaultVideoEncoderFactory
+import io.getstream.webrtc.MediaStreamTrack
+import io.getstream.webrtc.PeerConnection
+import io.getstream.webrtc.RTCStats
+import io.getstream.webrtc.VideoCodecInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
@@ -31,12 +38,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import org.junit.Test
-import org.webrtc.DefaultVideoDecoderFactory
-import org.webrtc.DefaultVideoEncoderFactory
-import org.webrtc.MediaStreamTrack
-import org.webrtc.PeerConnection
-import org.webrtc.RTCStats
-import org.webrtc.VideoCodecInfo
 import retrofit2.Retrofit
 import retrofit2.converter.wire.WireConverterFactory
 import stream.video.sfu.signal.UpdateMuteStatesRequest
@@ -67,7 +68,6 @@ class AndroidDeviceTest : IntegrationTestBase(connectCoordinatorWS = false) {
     private val newClient: StreamVideo = StreamVideoBuilder(
         context = context,
         apiKey = apiKey,
-        geo = GEO.GlobalEdgeNetwork,
         testData.users["thierry"]!!,
         testData.tokens["thierry"]!!,
         ensureSingleInstance = false,
@@ -260,7 +260,9 @@ class AndroidDeviceTest : IntegrationTestBase(connectCoordinatorWS = false) {
 
     @Test
     fun coordinatorWSConnection() = runTest {
-        assertThat(client.state.connection.value).isEqualTo(ConnectionState.Connected)
+        assertThat(
+            client.state.connection.value,
+        ).isInstanceOf(StreamConnectionState.Connected::class.java)
     }
 
     @Test

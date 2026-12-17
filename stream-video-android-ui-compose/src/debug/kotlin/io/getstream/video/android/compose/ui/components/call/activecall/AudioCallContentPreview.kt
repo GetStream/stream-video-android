@@ -25,56 +25,11 @@ import io.getstream.video.android.mock.previewCall
 
 @Preview
 @Composable
-private fun AudioCallContentRootPreview() {
-    StreamPreviewDataUtils.initializeStreamVideo(LocalContext.current)
-    VideoTheme {
-        AudioCallContentPreview()
-    }
-}
-
-@Preview
-@Composable
-private fun AudioCallContentWithoutHeaderRootPreview() {
-    StreamPreviewDataUtils.initializeStreamVideo(LocalContext.current)
-    VideoTheme {
-        AudioCallContentWithoutHeaderPreview()
-    }
-}
-
-@Preview
-@Composable
 private fun AudioOnlyCallContentRootPreview() {
     StreamPreviewDataUtils.initializeStreamVideo(LocalContext.current)
     VideoTheme {
         AudioOnlyCallContentPreview()
     }
-}
-
-@Preview
-@Composable
-private fun AudioOnlyCallContentWithoutHeaderRootPreview() {
-    StreamPreviewDataUtils.initializeStreamVideo(LocalContext.current)
-    VideoTheme {
-        AudioOnlyCallContentWithoutHeaderPreview()
-    }
-}
-
-@Composable
-internal fun AudioCallContentPreview() {
-    AudioCallContent(
-        call = previewCall,
-        isMicrophoneEnabled = false,
-        durationPlaceholder = "11:45",
-    )
-}
-
-@Composable
-internal fun AudioCallContentWithoutHeaderPreview() {
-    AudioCallContent(
-        call = previewCall,
-        isMicrophoneEnabled = false,
-        isShowingHeader = false,
-    )
 }
 
 @Composable
@@ -83,14 +38,5 @@ internal fun AudioOnlyCallContentPreview() {
         call = previewCall,
         isMicrophoneEnabled = false,
         durationPlaceholder = "11:45",
-    )
-}
-
-@Composable
-internal fun AudioOnlyCallContentWithoutHeaderPreview() {
-    AudioOnlyCallContent(
-        call = previewCall,
-        isMicrophoneEnabled = false,
-        isShowingHeader = false,
     )
 }

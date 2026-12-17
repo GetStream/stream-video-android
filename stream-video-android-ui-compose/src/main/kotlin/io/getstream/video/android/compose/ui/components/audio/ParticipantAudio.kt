@@ -33,21 +33,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
+import io.getstream.video.android.compose.R
+import io.getstream.video.android.compose.theme.UserAvatarParams
 import io.getstream.video.android.compose.theme.VideoTheme
-import io.getstream.video.android.compose.ui.components.avatar.UserAvatar
 import io.getstream.video.android.core.ParticipantState
 
 /**
@@ -81,12 +79,14 @@ public fun ParticipantAudio(
         verticalArrangement = Arrangement.Center,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            UserAvatar(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(VideoTheme.dimens.spacingM),
-                userImage = userImage,
-                userName = nameOrId,
+            VideoTheme.componentFactory.UserAvatar(
+                UserAvatarParams(
+                    userImage = userImage,
+                    userName = nameOrId,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(StreamTokens.spacingMd),
+                ),
             )
 
             if (isSpeaking && style.isShowingSpeakingBorder) {
@@ -99,21 +99,20 @@ public fun ParticipantAudio(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(VideoTheme.dimens.spacingM),
+                        .padding(StreamTokens.spacingMd),
                 ) {
                     microphoneIndicatorContent.invoke(this, participant)
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(StreamTokens.spacingXs))
 
         Text(
             modifier = Modifier.fillMaxWidth(),
             text = nameOrId,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            color = VideoTheme.colors.basePrimary,
+            style = VideoTheme.typography.captionEmphasis,
+            color = VideoTheme.colors.textPrimary,
             textAlign = TextAlign.Center,
             overflow = TextOverflow.Ellipsis,
             maxLines = 1,
@@ -132,8 +131,8 @@ public fun ParticipantAudio(
             Text(
                 modifier = Modifier.fillMaxWidth(),
                 text = roles.firstOrNull().orEmpty(),
-                fontSize = 11.sp,
-                color = VideoTheme.colors.basePrimary,
+                style = VideoTheme.typography.metadataDefault,
+                color = VideoTheme.colors.textPrimary,
                 textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1,
@@ -149,15 +148,15 @@ private fun BoxScope.DefaultMicrophoneIndicator(
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(VideoTheme.colors.baseSheetPrimary)
-            .size(VideoTheme.dimens.componentHeightM)
+            .background(VideoTheme.colors.backgroundCoreApp)
+            .size(StreamTokens.size32)
             .align(alignment),
     ) {
         Icon(
 
-            modifier = Modifier.align(alignment).fillMaxSize().padding(VideoTheme.dimens.spacingS),
-            imageVector = Icons.Default.MicOff,
-            tint = VideoTheme.colors.alertWarning,
+            modifier = Modifier.align(alignment).fillMaxSize().padding(StreamTokens.spacingXs),
+            painter = painterResource(R.drawable.stream_design_ic_voice_off_fill),
+            tint = VideoTheme.colors.accentError,
             contentDescription = null,
         )
     }

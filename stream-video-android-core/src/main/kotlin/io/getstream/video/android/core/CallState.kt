@@ -20,67 +20,67 @@ import android.app.Notification
 import android.os.Bundle
 import androidx.compose.runtime.Stable
 import androidx.core.app.NotificationManagerCompat
-import io.getstream.android.video.generated.models.BlockedUserEvent
-import io.getstream.android.video.generated.models.CallAcceptedEvent
-import io.getstream.android.video.generated.models.CallClosedCaption
-import io.getstream.android.video.generated.models.CallClosedCaptionsStartedEvent
-import io.getstream.android.video.generated.models.CallClosedCaptionsStoppedEvent
-import io.getstream.android.video.generated.models.CallCreatedEvent
-import io.getstream.android.video.generated.models.CallEndedEvent
-import io.getstream.android.video.generated.models.CallIngressResponse
-import io.getstream.android.video.generated.models.CallLiveStartedEvent
-import io.getstream.android.video.generated.models.CallMemberAddedEvent
-import io.getstream.android.video.generated.models.CallMemberRemovedEvent
-import io.getstream.android.video.generated.models.CallMemberUpdatedEvent
-import io.getstream.android.video.generated.models.CallMemberUpdatedPermissionEvent
-import io.getstream.android.video.generated.models.CallMissedEvent
-import io.getstream.android.video.generated.models.CallModerationBlurEvent
-import io.getstream.android.video.generated.models.CallParticipantResponse
-import io.getstream.android.video.generated.models.CallReactionEvent
-import io.getstream.android.video.generated.models.CallRecordingStartedEvent
-import io.getstream.android.video.generated.models.CallRecordingStoppedEvent
-import io.getstream.android.video.generated.models.CallRejectedEvent
-import io.getstream.android.video.generated.models.CallResponse
-import io.getstream.android.video.generated.models.CallRingEvent
-import io.getstream.android.video.generated.models.CallSessionEndedEvent
-import io.getstream.android.video.generated.models.CallSessionParticipantCountsUpdatedEvent
-import io.getstream.android.video.generated.models.CallSessionParticipantJoinedEvent
-import io.getstream.android.video.generated.models.CallSessionParticipantLeftEvent
-import io.getstream.android.video.generated.models.CallSessionResponse
-import io.getstream.android.video.generated.models.CallSessionStartedEvent
-import io.getstream.android.video.generated.models.CallSettingsResponse
-import io.getstream.android.video.generated.models.CallStateResponseFields
-import io.getstream.android.video.generated.models.CallTranscriptionFailedEvent
-import io.getstream.android.video.generated.models.CallTranscriptionStartedEvent
-import io.getstream.android.video.generated.models.CallTranscriptionStoppedEvent
-import io.getstream.android.video.generated.models.CallUpdatedEvent
-import io.getstream.android.video.generated.models.ClosedCaptionEvent
-import io.getstream.android.video.generated.models.ConnectedEvent
-import io.getstream.android.video.generated.models.CustomVideoEvent
-import io.getstream.android.video.generated.models.EgressHLSResponse
-import io.getstream.android.video.generated.models.EgressResponse
-import io.getstream.android.video.generated.models.GetCallResponse
-import io.getstream.android.video.generated.models.GetCallRingStateResponse
-import io.getstream.android.video.generated.models.GetOrCreateCallResponse
-import io.getstream.android.video.generated.models.GoLiveResponse
-import io.getstream.android.video.generated.models.HealthCheckEvent
-import io.getstream.android.video.generated.models.JoinCallResponse
-import io.getstream.android.video.generated.models.LocalCallAcceptedPostEvent
-import io.getstream.android.video.generated.models.LocalCallMissedEvent
-import io.getstream.android.video.generated.models.LocalCallRejectedPostEvent
-import io.getstream.android.video.generated.models.MemberResponse
-import io.getstream.android.video.generated.models.MuteUsersResponse
-import io.getstream.android.video.generated.models.OwnCapability
-import io.getstream.android.video.generated.models.PermissionRequestEvent
-import io.getstream.android.video.generated.models.QueryCallMembersResponse
-import io.getstream.android.video.generated.models.ReactionResponse
-import io.getstream.android.video.generated.models.StartHLSBroadcastingResponse
-import io.getstream.android.video.generated.models.StopLiveResponse
-import io.getstream.android.video.generated.models.TranscriptionSettingsResponse.ClosedCaptionMode
-import io.getstream.android.video.generated.models.UnblockedUserEvent
-import io.getstream.android.video.generated.models.UpdateCallResponse
-import io.getstream.android.video.generated.models.UpdatedCallPermissionsEvent
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.BlockedUserEvent
+import io.getstream.android.video.api.generated.models.CallAcceptedEvent
+import io.getstream.android.video.api.generated.models.CallClosedCaption
+import io.getstream.android.video.api.generated.models.CallClosedCaptionsStartedEvent
+import io.getstream.android.video.api.generated.models.CallClosedCaptionsStoppedEvent
+import io.getstream.android.video.api.generated.models.CallCreatedEvent
+import io.getstream.android.video.api.generated.models.CallEndedEvent
+import io.getstream.android.video.api.generated.models.CallIngressResponse
+import io.getstream.android.video.api.generated.models.CallLiveStartedEvent
+import io.getstream.android.video.api.generated.models.CallMemberAddedEvent
+import io.getstream.android.video.api.generated.models.CallMemberRemovedEvent
+import io.getstream.android.video.api.generated.models.CallMemberUpdatedEvent
+import io.getstream.android.video.api.generated.models.CallMemberUpdatedPermissionEvent
+import io.getstream.android.video.api.generated.models.CallMissedEvent
+import io.getstream.android.video.api.generated.models.CallModerationBlurEvent
+import io.getstream.android.video.api.generated.models.CallParticipantResponse
+import io.getstream.android.video.api.generated.models.CallReactionEvent
+import io.getstream.android.video.api.generated.models.CallRecordingStartedEvent
+import io.getstream.android.video.api.generated.models.CallRecordingStoppedEvent
+import io.getstream.android.video.api.generated.models.CallRejectedEvent
+import io.getstream.android.video.api.generated.models.CallResponse
+import io.getstream.android.video.api.generated.models.CallRingEvent
+import io.getstream.android.video.api.generated.models.CallSessionEndedEvent
+import io.getstream.android.video.api.generated.models.CallSessionParticipantCountsUpdatedEvent
+import io.getstream.android.video.api.generated.models.CallSessionParticipantJoinedEvent
+import io.getstream.android.video.api.generated.models.CallSessionParticipantLeftEvent
+import io.getstream.android.video.api.generated.models.CallSessionResponse
+import io.getstream.android.video.api.generated.models.CallSessionStartedEvent
+import io.getstream.android.video.api.generated.models.CallSettingsResponse
+import io.getstream.android.video.api.generated.models.CallStateResponseFields
+import io.getstream.android.video.api.generated.models.CallTranscriptionFailedEvent
+import io.getstream.android.video.api.generated.models.CallTranscriptionStartedEvent
+import io.getstream.android.video.api.generated.models.CallTranscriptionStoppedEvent
+import io.getstream.android.video.api.generated.models.CallUpdatedEvent
+import io.getstream.android.video.api.generated.models.ClosedCaptionEvent
+import io.getstream.android.video.api.generated.models.ConnectedEvent
+import io.getstream.android.video.api.generated.models.CustomVideoEvent
+import io.getstream.android.video.api.generated.models.EgressHLSResponse
+import io.getstream.android.video.api.generated.models.EgressResponse
+import io.getstream.android.video.api.generated.models.GetCallResponse
+import io.getstream.android.video.api.generated.models.GetCallRingStateResponse
+import io.getstream.android.video.api.generated.models.GetOrCreateCallResponse
+import io.getstream.android.video.api.generated.models.GoLiveResponse
+import io.getstream.android.video.api.generated.models.HealthCheckEvent
+import io.getstream.android.video.api.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.LocalCallAcceptedPostEvent
+import io.getstream.android.video.api.generated.models.LocalCallMissedEvent
+import io.getstream.android.video.api.generated.models.LocalCallRejectedPostEvent
+import io.getstream.android.video.api.generated.models.MemberResponse
+import io.getstream.android.video.api.generated.models.MuteUsersResponse
+import io.getstream.android.video.api.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.PermissionRequestEvent
+import io.getstream.android.video.api.generated.models.QueryCallMembersResponse
+import io.getstream.android.video.api.generated.models.StartHLSBroadcastingResponse
+import io.getstream.android.video.api.generated.models.StopLiveResponse
+import io.getstream.android.video.api.generated.models.TranscriptionSettingsResponse.ClosedCaptionMode
+import io.getstream.android.video.api.generated.models.UnblockedUserEvent
+import io.getstream.android.video.api.generated.models.UpdateCallResponse
+import io.getstream.android.video.api.generated.models.UpdatedCallPermissionsEvent
+import io.getstream.android.video.api.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.VideoReactionResponse
 import io.getstream.log.taggedLogger
 import io.getstream.result.Result
 import io.getstream.video.android.core.call.CallType
@@ -141,7 +141,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -149,10 +148,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
@@ -163,8 +160,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import org.threeten.bp.Clock
-import org.threeten.bp.OffsetDateTime
 import stream.video.sfu.models.Participant
 import stream.video.sfu.models.ParticipantSource
 import stream.video.sfu.models.TrackType
@@ -179,8 +174,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.collections.map
 import kotlin.collections.toMutableList
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.DurationUnit
+import kotlin.time.Instant
 import kotlin.time.toDuration
 
 @Stable
@@ -338,13 +335,13 @@ public class CallState(
     public val participants: StateFlow<List<ParticipantState>>
         get() = _sortedParticipantsState.sortedParticipants
 
-    private val _startedAt: MutableStateFlow<OffsetDateTime?> = MutableStateFlow(null)
+    private val _startedAt: MutableStateFlow<Instant?> = MutableStateFlow(null)
 
     /**
      * Will return always null with current SFU implementation - it may be fixed later. For now
      * do not use it.
      */
-    public val startedAt: StateFlow<OffsetDateTime?> = _startedAt
+    public val startedAt: StateFlow<Instant?> = _startedAt
 
     private val _participantCounts: MutableStateFlow<ParticipantCount?> = MutableStateFlow(null)
     val participantCounts: StateFlow<ParticipantCount?> = _participantCounts
@@ -410,7 +407,7 @@ public class CallState(
             combined.toMap()
         }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
-    internal val _pinnedParticipants: StateFlow<Map<SessionId, OffsetDateTime>> =
+    internal val _pinnedParticipants: StateFlow<Map<SessionId, Instant>> =
         _pinnedParticipantsDetailed.mapState { detailed ->
             detailed.mapValues { it.value.at }
         }
@@ -418,7 +415,7 @@ public class CallState(
     /**
      * Pinned participants, combined value both from server and local pins.
      */
-    val pinnedParticipants: StateFlow<Map<SessionId, OffsetDateTime>> = _pinnedParticipants
+    val pinnedParticipants: StateFlow<Map<SessionId, Instant>> = _pinnedParticipants
 
     val stats = CallStats(call, scope)
 
@@ -438,89 +435,6 @@ public class CallState(
         },
     )
 
-    private val livestreamFlow: Flow<ParticipantState.Video?> = channelFlow {
-        fun emitLivestreamVideo() {
-            val participants = participants.value
-            val filteredVideo = participants.firstOrNull {
-                it.video.value?.enabled == true
-            }?.video?.value
-            scope.launch {
-                if (_backstage.value) {
-                    send(null)
-                } else {
-                    send(filteredVideo)
-                }
-            }
-        }
-
-        scope.launch {
-            _participants.collect {
-                logger.v {
-                    "[livestreamFlow] #track; participants: ${it.size} =>" + "${it.map { "${it.value.userId.value} - ${it.value.video.value?.enabled}" }}"
-                }
-                emitLivestreamVideo()
-            }
-        }
-
-        // The caller i.e. `livestream` is deprecated as well
-        call.subscribe {
-            logger.v { "[livestreamFlow] #track; event.type: ${it.getEventType()}" }
-            if (it is TrackPublishedEvent) {
-                val participant = getOrCreateParticipant(
-                    it.sessionId,
-                    it.userId,
-                    source = it.participant?.source
-                        ?: ParticipantSource.PARTICIPANT_SOURCE_WEBRTC_UNSPECIFIED,
-                )
-
-                if (it.trackType == TrackType.TRACK_TYPE_VIDEO) {
-                    participant._videoEnabled.value = true
-                } else if (it.trackType == TrackType.TRACK_TYPE_AUDIO) {
-                    participant._audioEnabled.value = true
-                }
-            }
-
-            if (it is TrackUnpublishedEvent) {
-                val participant = getOrCreateParticipant(
-                    it.sessionId,
-                    it.userId,
-                    source = it.participant?.source
-                        ?: ParticipantSource.PARTICIPANT_SOURCE_WEBRTC_UNSPECIFIED,
-                )
-
-                if (it.trackType == TrackType.TRACK_TYPE_VIDEO) {
-                    participant._videoEnabled.value = false
-                } else if (it.trackType == TrackType.TRACK_TYPE_AUDIO) {
-                    participant._audioEnabled.value = false
-                }
-            }
-
-            emitLivestreamVideo()
-        }
-
-        // emit livestream Video
-        logger.d { "[livestreamFlow] #track; no args" }
-        emitLivestreamVideo()
-
-        awaitClose { }
-    }
-
-    @Deprecated(
-        message = "The correct approach is to find the participant with video from the participants list or if the id of the user who is host is known query that one directly.",
-        level = DeprecationLevel.WARNING,
-        replaceWith = ReplaceWith(
-            """
-                            call.state.participants.flatMapLatest { participants ->
-                                combine(participants.map { p -> p.videoEnabled.map { enabled -> p to enabled } }) { pairs ->
-                                    pairs.filter { (_, e) -> e }.map { (p, _) -> p }
-                                }
-                            }
-                         """,
-        ),
-    )
-    val livestream: StateFlow<ParticipantState.Video?> =
-        livestreamFlow.debounce(1000).stateIn(scope, SharingStarted.WhileSubscribed(10_000L), null)
-
     private val _sortedParticipantsState = SortedParticipantsState(
         scope = scope,
         call = call,
@@ -533,26 +447,6 @@ public class CallState(
     )
 
     /**
-     * Alias for [participants], which is already sorted by the active [SortPreset].
-     *
-     * Kept for source compatibility while callers migrate. The previous dual-flow design
-     * (raw `participants` map ordering vs. sorted list) created subtle staleness bugs in
-     * the renderer; collapsing into a single sorted flow eliminates that class of issue.
-     */
-    /**
-     * Deprecated alias for [participants]. Return type is intentionally declared as
-     * [Flow] (not [StateFlow]) to preserve binary compatibility with the pre-existing
-     * public API — [StateFlow] is a [Flow], so consumers see the same underlying value.
-     */
-    @Deprecated(
-        message = "participants is already sorted. Use participants directly.",
-        replaceWith = ReplaceWith("participants"),
-        level = DeprecationLevel.WARNING,
-    )
-    val sortedParticipants: Flow<List<ParticipantState>>
-        get() = participants
-
-    /**
      * Switch the active sort preset.
      */
     fun setSortPreset(preset: SortPreset) = _sortedParticipantsState.setPreset(preset)
@@ -561,7 +455,7 @@ public class CallState(
      * Plug in an ad-hoc [Comparator] for participant sorting. Overrides the active preset
      * until called again with a different comparator or [setSortPreset] is invoked.
      *
-     * @param comparator a new comparator to be used in [sortedParticipants] flow.
+     * @param comparator a new comparator to be used in [participants] flow.
      */
     fun updateParticipantSortingOrder(
         comparator: Comparator<ParticipantState>,
@@ -631,11 +525,11 @@ public class CallState(
         while (currentCoroutineContext().isActive) {
             delay(1000)
             val started = _session.value?.startedAt
-            val ended = _session.value?.endedAt ?: OffsetDateTime.now()
+            val ended = _session.value?.endedAt ?: Clock.System.now()
             val difference = if (started == null) {
                 null
             } else {
-                ended.toInstant().toEpochMilli() - started.toInstant().toEpochMilli()
+                ended.toEpochMilliseconds() - started.toEpochMilliseconds()
             }
             emit(difference)
         }
@@ -725,11 +619,10 @@ public class CallState(
             delay(1000)
 
             val liveStartedAt = _session.value?.liveStartedAt
-            val liveEndedAt = _session.value?.liveEndedAt ?: OffsetDateTime.now()
+            val liveEndedAt = _session.value?.liveEndedAt ?: Clock.System.now()
 
             liveStartedAt?.let {
-                val duration = liveEndedAt.toInstant().toEpochMilli() - liveStartedAt.toInstant()
-                    .toEpochMilli()
+                val duration = liveEndedAt.toEpochMilliseconds() - liveStartedAt.toEpochMilliseconds()
                 emit(duration)
             }
         }
@@ -774,16 +667,16 @@ public class CallState(
     val session: StateFlow<CallSessionResponse?> = _session
 
     /** startsAt */
-    private val _startsAt: MutableStateFlow<OffsetDateTime?> = MutableStateFlow(null)
-    val startsAt: StateFlow<OffsetDateTime?> = _startsAt
+    private val _startsAt: MutableStateFlow<Instant?> = MutableStateFlow(null)
+    val startsAt: StateFlow<Instant?> = _startsAt
 
-    private val _updatedAt: MutableStateFlow<OffsetDateTime?> = MutableStateFlow(null)
+    private val _updatedAt: MutableStateFlow<Instant?> = MutableStateFlow(null)
 
     /** updatedAt */
-    val updatedAt: StateFlow<OffsetDateTime?> = _updatedAt
+    val updatedAt: StateFlow<Instant?> = _updatedAt
 
-    private val _createdAt: MutableStateFlow<OffsetDateTime?> = MutableStateFlow(null)
-    val createdAt: StateFlow<OffsetDateTime?> = _createdAt
+    private val _createdAt: MutableStateFlow<Instant?> = MutableStateFlow(null)
+    val createdAt: StateFlow<Instant?> = _createdAt
 
     private val _blockedUserIds: MutableStateFlow<List<String>> = MutableStateFlow(emptyList())
     val blockedUserIds: StateFlow<List<String>> = _blockedUserIds
@@ -814,13 +707,13 @@ public class CallState(
 
     internal val _hasPermissionMap = mutableMapOf<String, StateFlow<Boolean>>()
 
-    private val _endedAt: MutableStateFlow<OffsetDateTime?> = MutableStateFlow(null)
-    val endedAt: StateFlow<OffsetDateTime?> = _endedAt
+    private val _endedAt: MutableStateFlow<Instant?> = MutableStateFlow(null)
+    val endedAt: StateFlow<Instant?> = _endedAt
     private val _endedByUser: MutableStateFlow<User?> = MutableStateFlow(null)
     val endedByUser: StateFlow<User?> = _endedByUser
 
-    internal val _reactions = MutableStateFlow<List<ReactionResponse>>(emptyList())
-    val reactions: StateFlow<List<ReactionResponse>> = _reactions
+    internal val _reactions = MutableStateFlow<List<VideoReactionResponse>>(emptyList())
+    val reactions: StateFlow<List<VideoReactionResponse>> = _reactions
 
     private val _errors: MutableStateFlow<List<ErrorEvent>> = MutableStateFlow(emptyList())
     public val errors: StateFlow<List<ErrorEvent>> = _errors
@@ -868,7 +761,7 @@ public class CallState(
     /**
      *  Holds the current closed caption mode for the video call. This object contains information about closed
      *  captioning feature availability. This state is updated dynamically based on the server's transcription
-     *  setting which is [io.getstream.android.video.generated.models.TranscriptionSettingsResponse.closedCaptionMode]
+     *  setting which is [io.getstream.android.video.api.generated.models.TranscriptionSettingsResponse.closedCaptionMode]
      *
      *  Possible values:
      *  - [ClosedCaptionMode.Available]: Closed captions are available and can be enabled.
@@ -1150,7 +1043,7 @@ public class CallState(
             is CallEndedEvent -> {
                 cancelTimeout()
                 updateFromResponse(event.call)
-                _endedAt.value = OffsetDateTime.now(Clock.systemUTC())
+                _endedAt.value = Clock.System.now()
                 _endedByUser.value = event.user?.toUser()
                 updateRingingState()
                 call.leave(
@@ -1161,7 +1054,7 @@ public class CallState(
             }
 
             is CallEndedSfuEvent -> {
-                _endedAt.value = OffsetDateTime.now(Clock.systemUTC())
+                _endedAt.value = Clock.System.now()
                 call.leave(
                     CallLeaveReason.Backend(
                         cause = BackendCause.CALL_ENDED_SFU_EVENT,
@@ -2444,11 +2337,6 @@ public class CallState(
 
     fun updateRejectActionBundle(bundle: Bundle) {
         _rejectActionBundle.value = bundle
-    }
-
-    @Deprecated("Use updateNotification(Int, Notification) instead")
-    fun updateNotification(notification: Notification) {
-        atomicNotification.set(notification)
     }
 
     fun updateNotification(notificationId: Int, notification: Notification) {

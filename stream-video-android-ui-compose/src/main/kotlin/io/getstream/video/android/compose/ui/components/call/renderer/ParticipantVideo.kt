@@ -18,7 +18,7 @@ package io.getstream.video.android.compose.ui.components.call.renderer
 
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.repeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -39,12 +40,11 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.SignalWifiBad
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,19 +55,17 @@ import androidx.compose.ui.Alignment.Companion.Center
 import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
+import io.getstream.video.android.compose.pip.rememberIsInPipMode
 import io.getstream.video.android.compose.theme.ParticipantLabelSoundIndicatorContentParams
 import io.getstream.video.android.compose.theme.ParticipantVideoActionsContentParams
 import io.getstream.video.android.compose.theme.ParticipantVideoConnectionIndicatorContentParams
@@ -75,6 +73,7 @@ import io.getstream.video.android.compose.theme.ParticipantVideoFallbackContentP
 import io.getstream.video.android.compose.theme.ParticipantVideoLabelContentParams
 import io.getstream.video.android.compose.theme.ParticipantVideoReactionContentParams
 import io.getstream.video.android.compose.theme.VideoTheme
+import io.getstream.video.android.compose.theme.indicatorSoundIndicatorSpeaking
 import io.getstream.video.android.compose.ui.components.avatar.LocalAvatarPreviewProvider
 import io.getstream.video.android.compose.ui.components.call.pinning.ParticipantAction
 import io.getstream.video.android.compose.ui.components.call.pinning.participantActions
@@ -155,18 +154,23 @@ public fun ParticipantVideo(
         }
     }
 
-    val containerShape = VideoTheme.shapes.sheet
+    // The system clips a Picture-in-Picture window with its own corner radius, which differs per device.
+    val containerShape = if (rememberIsInPipMode()) {
+        RectangleShape
+    } else {
+        RoundedCornerShape(StreamTokens.radiusXl)
+    }
     val containerModifier = if (style.isFocused && participants.size > 1) {
         modifier.border(
             border = if (style.isScreenSharing) {
                 BorderStroke(
-                    VideoTheme.dimens.genericXXs,
-                    VideoTheme.colors.brandPrimary,
+                    StreamTokens.size2,
+                    VideoTheme.colors.accentPrimary,
                 )
             } else {
                 BorderStroke(
-                    VideoTheme.dimens.genericXXs,
-                    VideoTheme.colors.brandPrimary,
+                    StreamTokens.size2,
+                    VideoTheme.colors.indicatorSoundIndicatorSpeaking,
                 )
             },
             shape = containerShape,
@@ -177,7 +181,7 @@ public fun ParticipantVideo(
     Box(
         modifier = containerModifier
             .clip(containerShape)
-            .background(VideoTheme.colors.baseSheetTertiary),
+            .background(VideoTheme.colors.backgroundCoreSurfaceDefault),
     ) {
         ParticipantVideoRenderer(
             call = call,
@@ -190,7 +194,16 @@ public fun ParticipantVideo(
         actionsContent.invoke(this, participantActions, call, participant)
 
         if (style.isShowingParticipantLabel) {
-            labelContent.invoke(this, participant)
+            // The default label keeps this width free at its end so it never runs under the
+            // connection quality indicator; custom label content may ignore it.
+            val endReserve = if (style.isShowingConnectionQualityIndicator) {
+                StreamTokens.size32
+            } else {
+                StreamTokens.spacingNone
+            }
+            CompositionLocalProvider(LocalParticipantLabelEndReserve provides endReserve) {
+                labelContent.invoke(this, participant)
+            }
         }
 
         if (style.isShowingConnectionQualityIndicator) {
@@ -201,54 +214,6 @@ public fun ParticipantVideo(
             reactionContent.invoke(this, participant)
         }
     }
-}
-
-@Deprecated(
-    "Use ParticipantVideo which accepts mirrorMode instead.",
-    ReplaceWith(
-        "ParticipantVideo(call, participant, modifier, style, labelContent, connectionIndicatorContent, scalingType, videoFallbackContent, reactionContent, actionsContent, mirrorMode)",
-    ),
-)
-@Composable
-public fun ParticipantVideo(
-    call: Call,
-    participant: ParticipantState,
-    modifier: Modifier = Modifier,
-    style: VideoRendererStyle = RegularVideoRendererStyle(),
-    labelContent: @Composable BoxScope.(ParticipantState) -> Unit = {
-        DefaultLabelSlot(call, participant, style)
-    },
-    connectionIndicatorContent: @Composable BoxScope.(NetworkQuality) -> Unit = {
-        DefaultConnectionIndicatorSlot(it)
-    },
-    scalingType: VideoScalingType = VideoScalingType.SCALE_ASPECT_FILL,
-    videoFallbackContent: @Composable (Call) -> Unit = {
-        DefaultVideoFallbackSlot(call, participant)
-    },
-    reactionContent: @Composable BoxScope.(ParticipantState) -> Unit = {
-        DefaultReactionSlot(participant, style)
-    },
-    actionsContent: @Composable BoxScope.(
-        actions: List<ParticipantAction>,
-        call: Call,
-        participant: ParticipantState,
-    ) -> Unit = { actions, call, participant ->
-        DefaultActionsSlot(actions, call, participant)
-    },
-) {
-    ParticipantVideo(
-        call,
-        participant,
-        modifier,
-        style,
-        labelContent,
-        connectionIndicatorContent,
-        scalingType,
-        videoFallbackContent,
-        reactionContent,
-        MirrorMode.AUTO,
-        actionsContent,
-    )
 }
 
 /**
@@ -333,8 +298,8 @@ public fun BoxScope.ParticipantLabel(
                     modifier = Modifier
                         .align(CenterVertically)
                         .padding(
-                            vertical = VideoTheme.dimens.spacingXs,
-                            horizontal = VideoTheme.dimens.spacingS,
+                            vertical = StreamTokens.spacing2xs,
+                            horizontal = StreamTokens.spacingXs,
                         )
                         .testTag("Stream_ParticipantMicrophone_Enabled_$audioEnabled"),
                 ),
@@ -386,77 +351,80 @@ public fun BoxScope.ParticipantLabel(
                     audioLevel = audioLevel,
                     modifier = Modifier
                         .align(CenterVertically)
-                        .padding(horizontal = VideoTheme.dimens.spacingS),
+                        .padding(horizontal = StreamTokens.spacingXs),
                 ),
             )
         }
     },
 ) {
-    var componentWidth by remember { mutableStateOf(0.dp) }
-    componentWidth = VideoTheme.dimens.genericMax
-    // get local density from composable
-    val density = LocalDensity.current
-    Box(
-        modifier = Modifier
-            .align(labelPosition)
-            .height(VideoTheme.dimens.componentHeightM)
-            .wrapContentWidth()
-            .background(
-                VideoTheme.colors.baseSheetQuarternary,
-                shape = RoundedCornerShape(topEnd = VideoTheme.dimens.roundnessM),
-            )
-            .onGloballyPositioned {
-                componentWidth = with(density) {
-                    it.size.width.toDp()
-                }
-            },
-    ) {
-        Row(
-            modifier = Modifier.align(Center),
-            verticalAlignment = CenterVertically,
+    val endReserve = LocalParticipantLabelEndReserve.current
+    BoxWithConstraints(modifier = Modifier.align(labelPosition)) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = (maxWidth - endReserve).coerceAtLeast(StreamTokens.spacingNone))
+                .height(StreamTokens.size32)
+                .wrapContentWidth()
+                .background(
+                    VideoTheme.colors.backgroundCoreOverlayDarkStrong,
+                    shape = RoundedCornerShape(
+                        topStart = StreamTokens.radiusNone,
+                        topEnd = StreamTokens.radiusXl,
+                        bottomEnd = StreamTokens.radiusNone,
+                        bottomStart = StreamTokens.radiusNone,
+                    ),
+                ),
         ) {
-            Text(
-                modifier = Modifier
-                    .widthIn(max = componentWidth)
-                    .padding(start = VideoTheme.dimens.spacingM)
-                    .align(CenterVertically)
-                    .testTag("Stream_ParticipantName"),
-                text = nameLabel,
-                style = VideoTheme.typography.bodyS,
-                color = VideoTheme.colors.basePrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                modifier = Modifier.align(Center),
+                verticalAlignment = CenterVertically,
+            ) {
+                Text(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(start = StreamTokens.spacingMd)
+                        .align(CenterVertically)
+                        .testTag("Stream_ParticipantName"),
+                    text = nameLabel,
+                    style = VideoTheme.typography.captionDefault,
+                    color = VideoTheme.colors.textOnAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
 
-            if (isPinned) {
-                Spacer(modifier = Modifier.size(VideoTheme.dimens.spacingM))
-                GenericIndicator {
-                    Icon(
+                if (isPinned) {
+                    Spacer(modifier = Modifier.size(StreamTokens.spacingMd))
+                    GenericIndicator {
+                        Icon(
 
-                        modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .size(VideoTheme.dimens.genericM),
-                        imageVector = Icons.Filled.PushPin,
-                        contentDescription = "Pin",
-                        tint = Color.White,
-                    )
+                            modifier = Modifier
+                                .padding(horizontal = StreamTokens.spacing2xs)
+                                .size(StreamTokens.size16),
+                            painter = painterResource(
+                                io.getstream.video.android.compose.R.drawable.stream_design_ic_pin_fill,
+                            ),
+                            contentDescription = "Pin",
+                            tint = VideoTheme.colors.textOnAccent,
+                        )
+                    }
                 }
-            }
 
-            if (isPaused) {
-                Spacer(modifier = Modifier.size(VideoTheme.dimens.spacingM))
-                GenericIndicator {
-                    Icon(
-                        modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .size(VideoTheme.dimens.genericM),
-                        imageVector = Icons.Filled.SignalWifiBad,
-                        contentDescription = "Pause",
-                        tint = Color.White,
-                    )
+                if (isPaused) {
+                    Spacer(modifier = Modifier.size(StreamTokens.spacingMd))
+                    GenericIndicator {
+                        Icon(
+                            modifier = Modifier
+                                .padding(horizontal = StreamTokens.spacing2xs)
+                                .size(StreamTokens.size16),
+                            painter = painterResource(
+                                io.getstream.video.android.compose.R.drawable.stream_design_ic_exclamation_triangle_fill,
+                            ),
+                            contentDescription = "Pause",
+                            tint = VideoTheme.colors.textOnAccent,
+                        )
+                    }
                 }
+                soundIndicatorContent.invoke(this)
             }
-            soundIndicatorContent.invoke(this)
         }
     }
 }
@@ -561,12 +529,8 @@ internal fun BoxScope.DefaultReaction(
         }
     }
 
-    val size: Dp by animateDpAsState(
-        targetValue = if (currentReaction != null) {
-            VideoTheme.dimens.componentHeightL
-        } else {
-            0.dp
-        },
+    val fontSize by animateFloatAsState(
+        targetValue = if (currentReaction != null) StreamTokens.emojiXl.value else 0f,
         animationSpec = repeatable(
             iterations = 2,
             animation = tween(
@@ -580,12 +544,12 @@ internal fun BoxScope.DefaultReaction(
 
     val emojiCode = currentReaction?.response?.emojiCode
     if (currentReaction != null && emojiCode != null) {
-        val emojiMapper = VideoTheme.reactionMapper
+        val emojiMapper = VideoTheme.config.reactionMapper
         val emojiText = emojiMapper.map(emojiCode)
         Text(
             text = emojiText,
             modifier = Modifier.align(style.reactionPosition),
-            fontSize = size.value.sp,
+            fontSize = fontSize.sp,
         )
     }
 }
@@ -600,3 +564,9 @@ private fun updateParticipantVisibility(
         visibilityOnScreenState,
     )
 }
+
+/**
+ * The width [ParticipantLabel] keeps free at the end of its parent so it does not run under the
+ * connection quality indicator. [ParticipantVideo] provides it while the indicator is shown.
+ */
+internal val LocalParticipantLabelEndReserve = compositionLocalOf { StreamTokens.spacingNone }

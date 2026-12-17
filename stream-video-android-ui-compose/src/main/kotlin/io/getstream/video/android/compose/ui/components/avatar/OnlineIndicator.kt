@@ -23,22 +23,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import io.getstream.android.core.annotations.StreamInternalApi
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
 
 /**
- * Component that represents an online indicator to be used with
- * [UserAvatar].
+ * A small dot that marks a user as online, drawn over an avatar.
  *
- * @param modifier Modifier for styling.
+ * @param modifier The modifier applied to the indicator.
  */
 @Composable
+@OptIn(StreamInternalApi::class)
 public fun OnlineIndicator(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
-            .size(12.dp)
-            .background(VideoTheme.colors.baseSheetPrimary, CircleShape)
-            .padding(2.dp)
-            .background(VideoTheme.colors.alertSuccess, CircleShape),
+            .size(StreamTokens.size12)
+            .background(VideoTheme.colors.avatarPresenceBorder, CircleShape)
+            .padding(StreamTokens.strokeW200)
+            .background(VideoTheme.colors.avatarPresenceBgOnline, CircleShape),
     )
 }

@@ -16,10 +16,10 @@
 
 package io.getstream.video.android.core.notifications.internal.service.managers
 
-import io.getstream.android.video.generated.models.CallResponse
-import io.getstream.android.video.generated.models.CallSessionResponse
-import io.getstream.android.video.generated.models.GetCallResponse
-import io.getstream.android.video.generated.models.UserResponse
+import io.getstream.android.video.api.generated.models.CallResponse
+import io.getstream.android.video.api.generated.models.CallSessionResponse
+import io.getstream.android.video.api.generated.models.GetCallResponse
+import io.getstream.android.video.api.generated.models.UserResponse
 import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.video.android.core.Call
@@ -49,9 +49,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
-import org.threeten.bp.OffsetDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Instant
 
 class CallServiceLifecycleManagerTest {
 
@@ -222,7 +222,7 @@ class CallServiceLifecycleManagerTest {
     }
 
     private fun getCallSuccess(
-        endedAt: OffsetDateTime? = null,
+        endedAt: Instant? = null,
         session: CallSessionResponse? = null,
         createdById: String = "caller",
     ): Result.Success<GetCallResponse> {
@@ -247,7 +247,7 @@ class CallServiceLifecycleManagerTest {
         every { streamVideo.state } returns clientState
         every { callState.acceptedOnThisDevice } returns false
         coEvery { call.get() } returns getCallSuccess(
-            endedAt = OffsetDateTime.parse("2026-01-01T00:00:00Z"),
+            endedAt = Instant.parse("2026-01-01T00:00:00Z"),
         )
         val handled = mutableListOf<HandledRingReason>()
 
@@ -321,7 +321,7 @@ class CallServiceLifecycleManagerTest {
             session = CallSessionResponse(
                 anonymousParticipantCount = 0,
                 id = "session-1",
-                rejectedBy = mapOf("caller" to OffsetDateTime.parse("2026-01-01T00:00:00Z")),
+                rejectedBy = mapOf("caller" to Instant.parse("2026-01-01T00:00:00Z")),
             ),
         )
         val handled = mutableListOf<HandledRingReason>()
@@ -351,7 +351,7 @@ class CallServiceLifecycleManagerTest {
             session = CallSessionResponse(
                 anonymousParticipantCount = 0,
                 id = "session-1",
-                missedBy = mapOf("me" to OffsetDateTime.parse("2026-01-01T00:00:00Z")),
+                missedBy = mapOf("me" to Instant.parse("2026-01-01T00:00:00Z")),
             ),
         )
         val handled = mutableListOf<HandledRingReason>()

@@ -18,14 +18,16 @@ package io.getstream.video.android.core.call.components
 
 import android.content.Intent
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.CallSettingsResponse
-import io.getstream.android.video.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.CallSettingsResponse
+import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.DeviceStatus
 import io.getstream.video.android.core.MediaManagerImpl
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.audio.StreamAudioDevice
 import io.getstream.video.android.core.call.connection.StreamPeerConnectionFactory
+import io.getstream.webrtc.ManagedAudioProcessingFactory
+import io.getstream.webrtc.audio.JavaAudioDeviceModule.AudioSamples
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -36,8 +38,6 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
-import org.webrtc.ManagedAudioProcessingFactory
-import org.webrtc.audio.JavaAudioDeviceModule.AudioSamples
 import stream.video.sfu.models.AudioBitrateProfile
 
 /**
@@ -74,7 +74,7 @@ class CallMediaManagerTest {
         state = state,
         sessionManager = sessionManager,
         eglBase = { mockk(relaxed = true) },
-        mediaManagerFactory = MediaManagerFactory { _, _ -> mediaManager },
+        mediaManagerFactory = MediaManagerFactory { _ -> mediaManager },
     )
 
     @Test

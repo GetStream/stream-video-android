@@ -16,7 +16,6 @@
 
 package io.getstream.video.android.core.call.state
 
-import com.twilio.audioswitch.AudioDevice
 import io.getstream.video.android.core.ParticipantState
 
 /**
@@ -29,13 +28,6 @@ public sealed interface CallAction
  */
 public data class ToggleSpeakerphone(
     val isEnabled: Boolean,
-) : CallAction
-
-/**
- * Action to select an audio device for playback.
- */
-public data class SelectAudioDevice(
-    val audioDevice: AudioDevice,
 ) : CallAction
 
 /**
@@ -57,6 +49,16 @@ public data class ToggleMicrophone(
  */
 public data class ToggleHifiAudio(
     val isHifiAudioEnabled: Boolean,
+) : CallAction
+
+/**
+ * Action to start or stop sharing the screen.
+ *
+ * Starting a share needs the app's MediaProjection consent intent, so this action is not handled
+ * by the default handler and must be handled by the app.
+ */
+public data class ToggleScreenShare(
+    val isEnabled: Boolean,
 ) : CallAction
 
 /**

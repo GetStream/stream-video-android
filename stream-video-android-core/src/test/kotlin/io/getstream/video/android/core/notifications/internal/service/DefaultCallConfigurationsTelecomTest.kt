@@ -47,8 +47,6 @@ class DefaultCallConfigurationsTelecomTest {
 
         assertTrue(DefaultCallConfigurations.default.enableTelecom)
         assertTrue(DefaultCallConfigurations.audioCall.enableTelecom)
-        assertTrue(callServiceConfig().enableTelecom)
-        assertTrue(audioCallServiceConfig().enableTelecom)
 
         val registry = CallServiceConfigRegistry()
         assertTrue(registry.get(CallType.Default.name).enableTelecom)
@@ -64,8 +62,6 @@ class DefaultCallConfigurationsTelecomTest {
 
         assertFalse(DefaultCallConfigurations.default.enableTelecom)
         assertFalse(DefaultCallConfigurations.audioCall.enableTelecom)
-        assertFalse(callServiceConfig().enableTelecom)
-        assertFalse(audioCallServiceConfig().enableTelecom)
 
         val registry = CallServiceConfigRegistry()
         assertFalse(registry.get(CallType.Default.name).enableTelecom)
@@ -80,9 +76,6 @@ class DefaultCallConfigurationsTelecomTest {
         assertFalse(DefaultCallConfigurations.livestreamAudioCall.enableTelecom)
         assertFalse(DefaultCallConfigurations.livestreamGuestCall.enableTelecom)
         assertFalse(DefaultCallConfigurations.audioRoom.enableTelecom)
-        assertFalse(livestreamCallServiceConfig().enableTelecom)
-        assertFalse(livestreamAudioCallServiceConfig().enableTelecom)
-        assertFalse(livestreamGuestCallServiceConfig().enableTelecom)
 
         assertEquals(
             LivestreamCallService::class.java,

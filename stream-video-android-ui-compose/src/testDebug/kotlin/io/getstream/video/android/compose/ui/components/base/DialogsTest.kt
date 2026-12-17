@@ -17,18 +17,19 @@
 package io.getstream.video.android.compose.ui.components.base
 
 import app.cash.paparazzi.Paparazzi
-import io.getstream.video.android.compose.ui.MAX_PERCENT_DIFFERENCE
 import io.getstream.video.android.compose.ui.PIXEL_4A_HDPI
 import io.getstream.video.android.compose.ui.PaparazziComposeTest
 import org.junit.Rule
 import org.junit.Test
 
+/**
+ * Dialogs and sheets open their own window, so each palette gets its own full screen snapshot.
+ */
 internal class DialogsTest : PaparazziComposeTest {
 
     @get:Rule
     override val paparazzi = Paparazzi(
         deviceConfig = PIXEL_4A_HDPI,
-        maxPercentDifference = MAX_PERCENT_DIFFERENCE,
     )
 
     @Test
@@ -56,6 +57,20 @@ internal class DialogsTest : PaparazziComposeTest {
     fun `stream dialog with input in dark mode`() {
         snapshot(isInDarkMode = true) {
             StreamDialogWithInputPreview()
+        }
+    }
+
+    @Test
+    fun `stream bottom sheet`() {
+        snapshot {
+            StreamBottomSheetPreview()
+        }
+    }
+
+    @Test
+    fun `stream bottom sheet in dark mode`() {
+        snapshot(isInDarkMode = true) {
+            StreamBottomSheetPreview()
         }
     }
 }

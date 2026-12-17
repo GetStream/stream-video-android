@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.indicator.SoundIndicator
 import io.getstream.video.android.mock.StreamPreviewDataUtils
@@ -34,29 +35,11 @@ import io.getstream.video.android.mock.previewParticipantsList
 
 @Preview
 @Composable
-private fun CallParticipantLocalRootPreview() {
-    StreamPreviewDataUtils.initializeStreamVideo(LocalContext.current)
-    VideoTheme {
-        CallParticipantLocalPreview()
-    }
-}
-
-@Preview
-@Composable
 private fun CallParticipantRemoteRootPreview() {
     StreamPreviewDataUtils.initializeStreamVideo(LocalContext.current)
     VideoTheme {
         CallParticipantRemotePreview()
     }
-}
-
-@Composable
-internal fun CallParticipantLocalPreview() {
-    ParticipantVideo(
-        call = previewCall,
-        participant = previewParticipantsList[0],
-        style = RegularVideoRendererStyle(isFocused = true),
-    )
 }
 
 @Composable
@@ -109,7 +92,7 @@ private fun ParticipantLabelPausedPreview() {
                         audioLevel = 0.8f,
                         modifier = Modifier
                             .align(CenterVertically)
-                            .padding(horizontal = VideoTheme.dimens.spacingS),
+                            .padding(horizontal = StreamTokens.spacingXs),
                     )
                 },
             )

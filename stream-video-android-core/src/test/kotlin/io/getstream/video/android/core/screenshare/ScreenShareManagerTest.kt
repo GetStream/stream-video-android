@@ -26,6 +26,10 @@ import com.google.common.truth.Truth.assertThat
 import io.getstream.video.android.core.DeviceStatus
 import io.getstream.video.android.core.MediaManagerImpl
 import io.getstream.video.android.core.ScreenShareManager
+import io.getstream.webrtc.ScreenCapturerAndroid
+import io.getstream.webrtc.SurfaceTextureHelper
+import io.getstream.webrtc.VideoSource
+import io.getstream.webrtc.VideoTrack
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -37,10 +41,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.webrtc.ScreenCapturerAndroid
-import org.webrtc.SurfaceTextureHelper
-import org.webrtc.VideoSource
-import org.webrtc.VideoTrack
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

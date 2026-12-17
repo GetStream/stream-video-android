@@ -17,10 +17,10 @@
 package io.getstream.video.android.core.call.hls
 
 import android.os.Build
-import io.getstream.android.video.generated.models.HLSPlaybackStats
-import io.getstream.android.video.generated.models.HLSPlayerEvent
-import io.getstream.android.video.generated.models.JoinCallResponse
-import io.getstream.android.video.generated.models.ReportHLSStatsRequest
+import io.getstream.android.video.api.generated.models.HLSPlaybackStats
+import io.getstream.android.video.api.generated.models.HLSPlayerEvent
+import io.getstream.android.video.api.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.ReportHLSStatsRequest
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.BuildConfig
 import kotlinx.coroutines.CoroutineDispatcher

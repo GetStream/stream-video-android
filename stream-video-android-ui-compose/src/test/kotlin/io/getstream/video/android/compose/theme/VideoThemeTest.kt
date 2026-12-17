@@ -20,6 +20,7 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import com.google.common.truth.Truth.assertThat
+import io.getstream.android.core.ui.design.StreamDesign
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -31,33 +32,24 @@ internal class VideoThemeTest {
 
     @Test
     fun `theme accessors fall back to defaults outside a VideoTheme`() {
-        var colors: StreamColors? = null
-        var dimens: StreamDimens? = null
-        var typography: StreamTypography? = null
-        var shapes: StreamShapes? = null
+        var colors: StreamDesign.Colors? = null
+        var typography: StreamDesign.Typography? = null
+        var config: VideoUiConfig? = null
         var factory: VideoComponentFactory? = null
-        var styleProviderRead = false
-        var reactionMapperRead = false
 
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         activity.setContent {
             colors = VideoTheme.colors
-            dimens = VideoTheme.dimens
             typography = VideoTheme.typography
-            shapes = VideoTheme.shapes
+            config = VideoTheme.config
             factory = VideoTheme.componentFactory
-            styleProviderRead = VideoTheme.styles != null
-            reactionMapperRead = VideoTheme.reactionMapper != null
         }
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertThat(colors).isNotNull()
-        assertThat(dimens).isNotNull()
+        assertThat(colors).isEqualTo(StreamDesign.Colors.default())
         assertThat(typography).isNotNull()
-        assertThat(shapes).isNotNull()
+        assertThat(config).isNotNull()
         assertThat(factory).isSameInstanceAs(DefaultVideoComponentFactory)
-        assertThat(styleProviderRead).isTrue()
-        assertThat(reactionMapperRead).isTrue()
     }
 
     @Test

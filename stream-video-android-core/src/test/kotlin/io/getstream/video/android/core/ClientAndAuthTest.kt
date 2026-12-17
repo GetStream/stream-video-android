@@ -17,8 +17,8 @@
 package io.getstream.video.android.core
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.ConnectedEvent
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.core.api.model.connection.StreamConnectionState
+import io.getstream.android.core.api.model.value.StreamToken
 import io.getstream.log.taggedLogger
 import io.getstream.result.Error
 import io.getstream.video.android.core.base.TestBase
@@ -52,7 +52,6 @@ class ClientAndAuthTest : TestBase() {
         val builder = StreamVideoBuilder(
             context = context,
             apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
             user = testData.users["thierry"]!!,
             token = testData.tokens["thierry"]!!,
             ensureSingleInstance = false,
@@ -67,7 +66,6 @@ class ClientAndAuthTest : TestBase() {
         val builder = StreamVideoBuilder(
             context = context,
             apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
             user = User(
                 type = UserType.Anonymous,
             ),
@@ -84,7 +82,6 @@ class ClientAndAuthTest : TestBase() {
         val client = StreamVideoBuilder(
             context = context,
             apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
             user = User(
                 id = "guest-${System.currentTimeMillis()}",
                 type = UserType.Guest,
@@ -108,7 +105,6 @@ class ClientAndAuthTest : TestBase() {
         val client = StreamVideoBuilder(
             context = context,
             apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
             user = User(
                 id = "guest-${System.currentTimeMillis()}",
                 type = UserType.Guest,
@@ -147,7 +143,6 @@ class ClientAndAuthTest : TestBase() {
         val authClient = StreamVideoBuilder(
             context = context,
             apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
             user = testData.users["thierry"]!!,
             token = authData!!.token,
             ensureSingleInstance = false,
@@ -165,7 +160,6 @@ class ClientAndAuthTest : TestBase() {
         val guestClient = StreamVideoBuilder(
             context = context,
             apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
             user = User(
                 id = "guest-${System.currentTimeMillis()}",
                 type = UserType.Guest,
@@ -195,59 +189,23 @@ class ClientAndAuthTest : TestBase() {
 
     @Test
     @Ignore
-    fun subscribeToAllEvents() = runTest {
-        val client = StreamVideoBuilder(
-            context = context,
-            apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
-            user = User(
-                id = "guest",
-                type = UserType.Guest,
-            ),
-        ).build()
-        val sub = client.subscribe { event: VideoEvent ->
-            logger.d { event.toString() }
-        }
-        sub.dispose()
-    }
-
-    @Test
-    @Ignore
-    fun subscribeToSpecificEvents() = runTest {
-        val client = StreamVideoBuilder(
-            context = context,
-            apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
-            user = User(
-                id = "guest",
-                type = UserType.Guest,
-            ),
-        ).build()
-        // Subscribe for new message events
-        val sub = client.subscribeFor<ConnectedEvent> { newMessageEvent ->
-            logger.d { newMessageEvent.toString() }
-        }
-        sub.dispose()
-    }
-
-    @Test
-    @Ignore
     fun waitForWSConnection() = runTest {
         val client = StreamVideoBuilder(
             context = context,
             apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
             user = testData.users["thierry"]!!,
             token = authData!!.token,
         ).build()
-        assertThat(client.state.connection.value).isEqualTo(ConnectionState.PreConnect)
+        assertThat(client.state.connection.value).isEqualTo(StreamConnectionState.Idle)
         val clientImpl = client as StreamVideoClient
 
         val connectResultDeferred = clientImpl.connectAsync()
 
         val connectResult = connectResultDeferred.await()
         delay(100L)
-        assertThat(client.state.connection.value).isEqualTo(ConnectionState.Connected)
+        assertThat(
+            client.state.connection.value,
+        ).isInstanceOf(StreamConnectionState.Connected::class.java)
     }
 
     @Test
@@ -256,7 +214,6 @@ class ClientAndAuthTest : TestBase() {
         StreamVideoBuilder(
             context = context,
             apiKey = "notvalid",
-            geo = GEO.GlobalEdgeNetwork,
             user = testData.users["thierry"]!!,
             token = authData!!.token,
         ).build()
@@ -268,7 +225,6 @@ class ClientAndAuthTest : TestBase() {
         val client = StreamVideoBuilder(
             context = context,
             apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
             user = testData.users["thierry"]!!,
             token = authData!!.token,
         ).build()
@@ -289,11 +245,10 @@ class ClientAndAuthTest : TestBase() {
         val client = StreamVideoBuilder(
             context = context,
             apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
             user = testData.users["thierry"]!!,
             token = testData.expiredToken,
-            legacyTokenProvider = { error ->
-                testData.tokens["thierry"]!!
+            tokenProvider = { _ ->
+                StreamToken.fromString(testData.tokens["thierry"]!!)
             },
         ).build()
 
@@ -309,7 +264,6 @@ class ClientAndAuthTest : TestBase() {
 //            StreamVideoBuilder(
 //                context = context,
 //                apiKey = "",
-//                geo = GEO.GlobalEdgeNetwork,
 //                testData.users["thierry"]!!,
 //                testData.tokens["thierry"]!!,
 //            ).build()
@@ -321,7 +275,6 @@ class ClientAndAuthTest : TestBase() {
         val builder = StreamVideoBuilder(
             context = context,
             apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
             user = testData.users["thierry"]!!,
             token = authData!!.token,
         )
@@ -336,13 +289,10 @@ class ClientAndAuthTest : TestBase() {
         val client = StreamVideoBuilder(
             context = context,
             apiKey = authData!!.apiKey,
-            geo = GEO.GlobalEdgeNetwork,
             user = testData.users["thierry"]!!,
             token = authData!!.token,
         ).build()
         val clientImpl = client as StreamVideoClient
-        client.subscribe {
-        }
         val deferred = clientImpl.connectAsync()
         deferred.join()
     }

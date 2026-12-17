@@ -17,7 +17,7 @@
 package io.getstream.video.android.core.call.components
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.JoinCallResponse
 import io.getstream.result.Error
 import io.getstream.result.Result.Failure
 import io.getstream.result.Result.Success

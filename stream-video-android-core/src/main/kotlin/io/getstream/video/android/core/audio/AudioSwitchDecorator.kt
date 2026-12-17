@@ -16,7 +16,6 @@
 
 package io.getstream.video.android.core.audio
 
-import com.twilio.audioswitch.AudioDevice
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoClient
@@ -140,22 +139,22 @@ internal class AudioSwitchDecorator(private val controller: AudioSwitchControlle
         }
     }
 
-    fun selectDevice(device: AudioDevice?) {
+    override fun selectDevice(audioDevice: StreamAudioDevice?) {
         val scope = ensureScope() ?: return
         try {
             scope.launch(exceptionHandler) {
                 try {
-                    controller.selectDevice(device)
+                    controller.selectDevice(audioDevice)
                 } catch (t: CancellationException) {
                     throw t
                 } catch (t: Throwable) {
-                    logger.e(t) { "[selectDevice] Failed to select audio device: $device" }
+                    logger.e(t) { "[selectDevice] Failed to select audio device: $audioDevice" }
                 }
             }
         } catch (t: CancellationException) {
             throw t
         } catch (t: Throwable) {
-            logger.e(t) { "[selectDevice] Failed to launch audio device selection: $device" }
+            logger.e(t) { "[selectDevice] Failed to launch audio device selection: $audioDevice" }
         }
     }
 

@@ -40,15 +40,12 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.telecom.CallEndpointCompat
-import com.twilio.audioswitch.AudioDevice
-import io.getstream.android.video.generated.models.VideoSettingsResponse
+import io.getstream.android.video.api.generated.models.VideoSettingsResponse
 import io.getstream.log.taggedLogger
 import io.getstream.result.extractCause
 import io.getstream.video.android.core.audio.AudioSwitchController
 import io.getstream.video.android.core.audio.AudioSwitchDecorator
 import io.getstream.video.android.core.audio.StreamAudioDevice
-import io.getstream.video.android.core.audio.StreamAudioDevice.Companion.fromAudio
-import io.getstream.video.android.core.audio.StreamAudioDevice.Companion.toAudioDevice
 import io.getstream.video.android.core.audio.TelecomAudioEndpointMapper
 import io.getstream.video.android.core.audio.UsbAudioInputDevice
 import io.getstream.video.android.core.audio.UsbAudioInputDevice.Companion.isUsbInputDevice
@@ -68,6 +65,18 @@ import io.getstream.video.android.core.utils.mapState
 import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.safeCallWithDefault
 import io.getstream.video.android.core.utils.targetAudioMaxBitrateBps
+import io.getstream.webrtc.AudioSource
+import io.getstream.webrtc.AudioTrack
+import io.getstream.webrtc.Camera2Capturer
+import io.getstream.webrtc.Camera2Enumerator
+import io.getstream.webrtc.CameraEnumerationAndroid
+import io.getstream.webrtc.CameraVideoCapturer
+import io.getstream.webrtc.EglBase
+import io.getstream.webrtc.MediaStreamTrack
+import io.getstream.webrtc.ScreenCapturerAndroid
+import io.getstream.webrtc.SurfaceTextureHelper
+import io.getstream.webrtc.VideoSource
+import io.getstream.webrtc.VideoTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -81,18 +90,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.webrtc.AudioSource
-import org.webrtc.AudioTrack
-import org.webrtc.Camera2Capturer
-import org.webrtc.Camera2Enumerator
-import org.webrtc.CameraEnumerationAndroid
-import org.webrtc.CameraVideoCapturer
-import org.webrtc.EglBase
-import org.webrtc.MediaStreamTrack
-import org.webrtc.ScreenCapturerAndroid
-import org.webrtc.SurfaceTextureHelper
-import org.webrtc.VideoSource
-import org.webrtc.VideoTrack
 import stream.video.sfu.models.AudioBitrateProfile
 import stream.video.sfu.models.VideoDimension
 import java.nio.ByteBuffer
@@ -794,8 +791,6 @@ class ScreenShareManager internal constructor(
  */
 class MicrophoneManager(
     val mediaManager: MediaManagerImpl,
-    @Deprecated("Use audioUsageProvider instead", replaceWith = ReplaceWith("audioUsageProvider"))
-    val audioUsage: Int,
     val audioUsageProvider: (() -> Int),
 ) {
     private companion object {
@@ -978,7 +973,7 @@ class MicrophoneManager(
         logger.i { "[select] selecting device $device" }
         val telecomOwned = synchronized(this) { isTelecomOwnedRoutingLocked() }
         if (!telecomOwned) {
-            ifAudioHandlerInitialized { it.selectDevice(device?.toAudioDevice()) }
+            ifAudioHandlerInitialized { it.selectDevice(device) }
         }
 
         // For Telecom-managed calls, the Telecom framework is the sole owner of audio routing.
@@ -1904,24 +1899,27 @@ class MicrophoneManager(
                         pendingTelecomSetupCallback = capturedOnAudioDevicesUpdate
                         immediateCallback = applyTelecomEndpointsLocked(registeredTelecomCall)
                     } else {
+                        // Use default priority (Bluetooth -> Wired -> Earpiece -> Speakerphone)
+                        // unless preferSpeaker is true, then prioritize speakerphone over earpiece
+                        val preferredDeviceList = listOf(
+                            StreamAudioDevice.BluetoothHeadset::class.java,
+                            StreamAudioDevice.WiredHeadset::class.java,
+                        ) + if (preferSpeaker) {
+                            listOf(
+                                StreamAudioDevice.Speakerphone::class.java,
+                                StreamAudioDevice.Earpiece::class.java,
+                            )
+                        } else {
+                            listOf(
+                                StreamAudioDevice.Earpiece::class.java,
+                                StreamAudioDevice.Speakerphone::class.java,
+                            )
+                        }
                         lateinit var createdHandler: AudioSwitchDecorator
                         createdHandler = AudioSwitchDecorator(
                             AudioSwitchController(
                                 context = mediaManager.context,
-                                preferredDeviceList = listOf(
-                                    AudioDevice.BluetoothHeadset::class.java,
-                                    AudioDevice.WiredHeadset::class.java,
-                                ) + if (preferSpeaker) {
-                                    listOf(
-                                        AudioDevice.Speakerphone::class.java,
-                                        AudioDevice.Earpiece::class.java,
-                                    )
-                                } else {
-                                    listOf(
-                                        AudioDevice.Earpiece::class.java,
-                                        AudioDevice.Speakerphone::class.java,
-                                    )
-                                },
+                                preferredDeviceList = preferredDeviceList,
                                 audioDeviceChangeListener = { devices, selected ->
                                     var pendingCallback: (() -> Unit)? = null
                                     val shouldInvoke = synchronized(this@MicrophoneManager) {
@@ -1935,8 +1933,8 @@ class MicrophoneManager(
                                                 "[audioSwitch] audio devices. selected $selected, available devices are $devices"
                                             }
 
-                                            _devices.value = devices.map { it.fromAudio() }
-                                            _selectedDevice.value = selected?.fromAudio()
+                                            _devices.value = devices
+                                            _selectedDevice.value = selected
 
                                             setupCompleted.set(true)
                                             pendingCallback = capturedOnAudioDevicesUpdate
@@ -1947,6 +1945,16 @@ class MicrophoneManager(
                                     if (shouldInvoke) {
                                         pendingCallback?.invoke()
                                     }
+                                },
+                                onDeviceSelected = { device ->
+                                    mediaManager.call.session.value?.sfuTracer?.trace(
+                                        "audio-device-selected",
+                                        mapOf(
+                                            "device" to device.name,
+                                            "type" to device::class.simpleName,
+                                            "id" to device.audioDeviceInfo?.id,
+                                        ),
+                                    )
                                 },
                             ),
                         )
@@ -2451,13 +2459,11 @@ class MediaManagerImpl(
     val call: Call,
     val scope: CoroutineScope,
     val eglBaseContext: EglBase.Context,
-    @Deprecated("Use audioUsageProvider instead", replaceWith = ReplaceWith("audioUsageProvider"))
-    val audioUsage: Int = defaultAudioUsage,
-    val audioUsageProvider: (() -> Int) = { audioUsage },
+    val audioUsageProvider: (() -> Int) = { defaultAudioUsage },
 ) {
     internal val camera =
         CameraManager(this, eglBaseContext, DefaultCameraCharacteristicsValidator())
-    internal val microphone = MicrophoneManager(this, audioUsage, audioUsageProvider)
+    internal val microphone = MicrophoneManager(this, audioUsageProvider)
     internal val speaker = SpeakerManager(this, microphone, audioUsageProvider = audioUsageProvider)
     internal val screenShare = ScreenShareManager(this, eglBaseContext)
 

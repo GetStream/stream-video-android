@@ -16,7 +16,7 @@
 
 package io.getstream.video.android.core.analytics.reporting
 
-import io.getstream.android.video.generated.models.ClientEvent
+import io.getstream.android.video.api.generated.models.ClientEvent
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.analytics.call.observer.VideoAnalyticsIceState
 import io.getstream.video.android.core.analytics.call.observer.model.JoinReason
@@ -26,9 +26,8 @@ import io.getstream.video.android.core.analytics.reporting.model.EventStage
 import io.getstream.video.android.core.analytics.reporting.model.EventType
 import io.getstream.video.android.core.analytics.reporting.model.PeerConnectionRole
 import io.getstream.video.android.core.ringing.RingJoinSource
-import org.threeten.bp.OffsetDateTime
-import org.threeten.bp.ZoneOffset
-import org.webrtc.PeerConnection
+import io.getstream.webrtc.PeerConnection
+import kotlin.time.Clock
 
 internal class ClientEventFactory(
     val sdkVersion: String,
@@ -56,7 +55,6 @@ internal class ClientEventFactory(
         wasPreviouslyConnected: Boolean? = null,
         iceState: VideoAnalyticsIceState? = null,
         peerConnectionState: PeerConnection.PeerConnectionState? = null,
-        userSessionId: String? = null,
         screenShareAllowed: Boolean? = null,
         microphoneAllowed: Boolean? = null,
         cameraAllowed: Boolean? = null,
@@ -68,7 +66,7 @@ internal class ClientEventFactory(
         id = callId,
         sdkVersion = sdkVersion,
         stage = stage.value,
-        timestamp = OffsetDateTime.now(ZoneOffset.UTC),
+        timestamp = Clock.System.now(),
         type = callType,
         userAgent = userAgent.invoke().take(512),
         userId = StreamVideo.Companion.instanceOrNull()?.userId,
@@ -82,7 +80,6 @@ internal class ClientEventFactory(
         retryFailureCode = retryFailureCode,
         retryFailureReason = retryFailureReason,
         sfuId = sfuId,
-        userSessionId = userSessionId,
         wasPreviouslyConnected = wasPreviouslyConnected,
         screenShareStatus = getPermissionStatusText(screenShareAllowed),
         microphonePermissionStatus = getPermissionStatusText(microphoneAllowed),

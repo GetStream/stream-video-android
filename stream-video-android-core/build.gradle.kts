@@ -22,8 +22,8 @@ plugins {
     id("io.getstream.video.generateServices")
     id(libs.plugins.kotlin.serialization.get().pluginId)
     id(libs.plugins.kotlin.parcelize.get().pluginId)
-    id(libs.plugins.wire.get().pluginId)
     id(libs.plugins.ksp.get().pluginId)
+    id(libs.plugins.wire.get().pluginId)
 }
 
 wire {
@@ -94,7 +94,6 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
-
             all {
                 // Robolectric builds a full Android sandbox per SDK level named in @Config, and
                 // this module's suite spans six of them in one JVM — nothing sets forkEvery here,
@@ -157,16 +156,15 @@ baselineProfile {
         include("io.getstream.video.android.core.**")
         include("io.getstream.video.android.datastore.**")
         include("io.getstream.video.android.model.**")
-        include("io.getstream.android.video.generated.**")
-        include("org.webrtc.**")
+        include("io.getstream.android.video.api.generated.**")
+        include("io.getstream.android.video.internal.generated.**")
+        include("io.getstream.webrtc.**")
     }
 }
 
 dependencies {
     // webrtc
     api(libs.stream.webrtc)
-
-    implementation(libs.audioswitch)
 
     // video filter dependencies
     implementation(libs.libyuv)
@@ -196,15 +194,14 @@ dependencies {
     implementation(libs.ituDate)
 
     implementation(libs.moshi)
-    implementation(libs.moshi.adapters)
     ksp(libs.moshi.kotlin.codegen)
-
-    api(libs.threentenabp2)
+    implementation(libs.moshi.adapters)
 
     // stable marker annotations
     compileOnly(libs.compose.stable.marker)
 
     // Stream
+    api(libs.stream.android.core)
     api(libs.stream.result)
     api(libs.stream.result.call)
     api(libs.stream.log)

@@ -57,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -68,7 +69,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.getstream.video.android.R
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.avatar.UserAvatar
-import io.getstream.video.android.compose.ui.components.base.StreamButton
+import io.getstream.video.android.compose.ui.components.base.StreamButtonStyleDefaults
+import io.getstream.video.android.compose.ui.components.base.StreamTextButton
 import io.getstream.video.android.mock.previewUsers
 import io.getstream.video.android.model.StreamCallId
 import io.getstream.video.android.model.User
@@ -105,12 +107,12 @@ fun DirectCallJoinScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(VideoTheme.colors.baseSheetPrimary),
+                .background(VideoTheme.colors.backgroundCoreApp),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(VideoTheme.colors.baseSheetPrimary),
+                    .background(VideoTheme.colors.backgroundCoreApp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Header(
@@ -139,7 +141,7 @@ private fun AddUserPopup(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        backgroundColor = VideoTheme.colors.baseSheetPrimary,
+        backgroundColor = VideoTheme.colors.backgroundCoreApp,
         title = {
             Text(
                 text = stringResource(id = R.string.add_user),
@@ -161,10 +163,10 @@ private fun AddUserPopup(
                     singleLine = true,
                     colors = TextFieldDefaults.outlinedTextFieldColors(
                         textColor = Color.White,
-                        focusedBorderColor = VideoTheme.colors.brandPrimary,
+                        focusedBorderColor = VideoTheme.colors.accentPrimary,
                         unfocusedBorderColor = Color(0xFF979797),
-                        cursorColor = VideoTheme.colors.brandPrimary,
-                        focusedLabelColor = VideoTheme.colors.brandPrimary,
+                        cursorColor = VideoTheme.colors.accentPrimary,
+                        focusedLabelColor = VideoTheme.colors.accentPrimary,
                     ),
                 )
                 OutlinedTextField(
@@ -179,10 +181,10 @@ private fun AddUserPopup(
                     singleLine = true,
                     colors = TextFieldDefaults.outlinedTextFieldColors(
                         textColor = Color.White,
-                        focusedBorderColor = VideoTheme.colors.brandPrimary,
+                        focusedBorderColor = VideoTheme.colors.accentPrimary,
                         unfocusedBorderColor = Color(0xFF979797),
-                        cursorColor = VideoTheme.colors.brandPrimary,
-                        focusedLabelColor = VideoTheme.colors.brandPrimary,
+                        cursorColor = VideoTheme.colors.accentPrimary,
+                        focusedLabelColor = VideoTheme.colors.accentPrimary,
                     ),
                 )
             }
@@ -195,7 +197,7 @@ private fun AddUserPopup(
                     }
                 },
             ) {
-                Text("Add", color = VideoTheme.colors.brandPrimary)
+                Text("Add", color = VideoTheme.colors.accentPrimary)
             }
         },
         dismissButton = {
@@ -287,7 +289,7 @@ private fun Body(
                 modifier = Modifier
                     .size(50.dp)
                     .align(Alignment.Center),
-                color = VideoTheme.colors.brandPrimary,
+                color = VideoTheme.colors.accentPrimary,
             )
         } else {
             uiState.otherUsers?.let { users ->
@@ -311,7 +313,7 @@ private fun Body(
                             colors = CheckboxDefaults.colors(
                                 uncheckedColor = Color.White, // Border color when unchecked
                                 checkedColor = Color.White, // Fill color when checked
-                                checkmarkColor = VideoTheme.colors.buttonBrandDefault, // Tick color
+                                checkmarkColor = VideoTheme.colors.accentPrimary, // Tick color
                             ),
                             onCheckedChange = {
                                 callerJoinsFirst = !callerJoinsFirst
@@ -332,7 +334,7 @@ private fun Body(
                             colors = CheckboxDefaults.colors(
                                 uncheckedColor = Color.White, // Border color when unchecked
                                 checkedColor = Color.White, // Fill color when checked
-                                checkmarkColor = VideoTheme.colors.buttonBrandDefault, // Tick color
+                                checkmarkColor = VideoTheme.colors.accentPrimary, // Tick color
                             ),
                             onCheckedChange = {
                                 useCallJoinInterceptor = !useCallJoinInterceptor
@@ -351,16 +353,16 @@ private fun Body(
                         .padding(bottom = 10.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
-                    StreamButton(
+                    StreamTextButton(
                         // Floating button
                         modifier = Modifier
                             .align(Alignment.CenterVertically)
                             .padding(bottom = 10.dp)
                             .testTag("Stream_AudioCallButton"),
                         enabled = users.any { it.isSelected },
-                        icon = Icons.Default.Call,
+                        leadingIcon = rememberVectorPainter(Icons.Default.Call),
                         text = "Audio call",
-                        style = VideoTheme.styles.buttonStyles.secondaryButtonStyle(),
+                        style = StreamButtonStyleDefaults.primarySolid,
                         onClick = {
                             onStartCallClick(
                                 StreamCallId("audio_call", UUID.randomUUID().toString()),
@@ -373,16 +375,16 @@ private fun Body(
                         },
                     )
 
-                    StreamButton(
+                    StreamTextButton(
                         // Floating button
                         modifier = Modifier
                             .align(Alignment.CenterVertically)
                             .padding(bottom = 10.dp)
                             .testTag("Stream_VideoCallButton"),
                         enabled = users.any { it.isSelected },
-                        icon = Icons.Default.VideoCall,
+                        leadingIcon = rememberVectorPainter(Icons.Default.VideoCall),
                         text = "Video call",
-                        style = VideoTheme.styles.buttonStyles.secondaryButtonStyle(),
+                        style = StreamButtonStyleDefaults.primarySolid,
                         onClick = {
                             onStartCallClick(
                                 StreamCallId("default", UUID.randomUUID().toString()),
@@ -461,7 +463,7 @@ private fun UserRow(
             modifier = Modifier.size(20.dp),
             onClick = null,
             colors = RadioButtonDefaults.colors(
-                selectedColor = VideoTheme.colors.basePrimary,
+                selectedColor = VideoTheme.colors.textPrimary,
                 unselectedColor = Color.LightGray,
             ),
         )

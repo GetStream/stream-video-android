@@ -33,8 +33,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.ui.common.R
@@ -46,34 +46,43 @@ internal fun ScreenShareTooltip(
 ) {
     val userNameOrId by sharingParticipant.userNameOrId.collectAsStateWithLifecycle()
 
+    val shape = RoundedCornerShape(
+        topStart = StreamTokens.radiusNone,
+        topEnd = StreamTokens.radiusNone,
+        bottomEnd = StreamTokens.radiusMd,
+        bottomStart = StreamTokens.radiusNone,
+    )
+
     Row(
         modifier = modifier
-            .height(VideoTheme.dimens.componentHeightM)
+            .height(StreamTokens.size32)
             .wrapContentWidth()
-            .clip(RoundedCornerShape(bottomEnd = 8.dp))
+            .clip(shape)
             .background(
-                color = VideoTheme.colors.baseSheetQuarternary,
-                shape = RoundedCornerShape(bottomEnd = 8.dp),
+                color = VideoTheme.colors.backgroundCoreOverlayDarkStrong,
+                shape = shape,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             modifier = Modifier.padding(
-                start = VideoTheme.dimens.spacingXs,
-                end = VideoTheme.dimens.spacingXs,
+                start = StreamTokens.spacing2xs,
+                end = StreamTokens.spacing2xs,
             ),
-            painter = painterResource(id = R.drawable.stream_video_ic_screensharing),
-            tint = VideoTheme.colors.basePrimary,
+            painter = painterResource(
+                id = io.getstream.video.android.compose.R.drawable.stream_design_ic_present_mobile_fill,
+            ),
+            tint = VideoTheme.colors.textOnAccent,
             contentDescription = "Presenting",
         )
 
         Text(
             modifier = Modifier.padding(
-                end = VideoTheme.dimens.spacingXs,
+                end = StreamTokens.spacing2xs,
             ).testTag("Stream_ParticipantScreenSharingLabel"),
             text = stringResource(id = R.string.stream_video_screen_sharing_title, userNameOrId),
-            color = VideoTheme.colors.basePrimary,
-            style = VideoTheme.typography.titleXs,
+            color = VideoTheme.colors.textOnAccent,
+            style = VideoTheme.typography.headingExtraSmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

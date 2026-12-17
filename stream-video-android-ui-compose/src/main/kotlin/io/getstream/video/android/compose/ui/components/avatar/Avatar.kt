@@ -18,6 +18,7 @@ package io.getstream.video.android.compose.ui.components.avatar
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,59 +30,45 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
-import com.skydoves.landscapist.ImageOptions
-import com.skydoves.landscapist.animation.crossfade.CrossfadePlugin
-import com.skydoves.landscapist.coil.CoilImage
-import com.skydoves.landscapist.components.rememberImageComponent
-import com.skydoves.landscapist.placeholder.placeholder.PlaceholderPlugin
+import coil3.compose.SubcomposeAsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import io.getstream.android.core.ui.design.StreamTokens
+import io.getstream.video.android.compose.pip.rememberIsInPipMode
 import io.getstream.video.android.compose.theme.VideoTheme
 
 /**
- * An avatar that renders an image or a fallback text. In case the image URL
- * is empty or there was an error loading the image, it falls back to showing initials.
- * If needed, the initials font size is gradually decreased automatically until the text fits within the avatar boundaries.
+ * Loads the [imageUrl] into a clipped image with a subtle border, and falls back to an
+ * [InitialsAvatar] built from [fallbackText] when there is no image or loading fails.
  *
- * @param modifier Modifier used for styling.
- * @param imageUrl The URL of the image to be displayed.
- * @param fallbackText The fallback text to be used for the initials avatar.
- * @param shape The shape of the avatar.
- * @param imageScale The scale rule used for the image.
- * @param imageDescription Accessibility description for the image.
- * @param imageRequestSize The image size to be requested.
- * @param loadingPlaceholder Placeholder image to be displayed while loading the remote image.
- * @param previewModePlaceholder Placeholder image to be displayed in Compose previews (IDE).
- * @param textStyle The text style of the [fallbackText] text. The `fontSize`, `fontFamily` and `fontWeight` properties are used.
- * If the font size is too large, it will be gradually decreased automatically.
- * @param textOffset Offset to be applied to the initials text.
- * @param onClick Handler to be called when the user clicks on the avatar.
+ * In inspection mode the image is replaced with [previewModePlaceholder].
  */
 @Composable
 internal fun Avatar(
     modifier: Modifier = Modifier,
     imageUrl: String? = null,
     fallbackText: String? = null,
-    shape: Shape = VideoTheme.shapes.circle,
+    shape: Shape = CircleShape,
     imageScale: ContentScale = ContentScale.Crop,
     imageDescription: String? = null,
     imageRequestSize: IntSize = IntSize(DEFAULT_IMAGE_SIZE, DEFAULT_IMAGE_SIZE),
     @DrawableRes loadingPlaceholder: Int? = LocalAvatarPreviewProvider.getLocalAvatarLoadingPlaceholder(),
     @DrawableRes previewModePlaceholder: Int = LocalAvatarPreviewProvider.getLocalAvatarPreviewPlaceholder(),
-    textStyle: TextStyle = VideoTheme.typography.titleM,
-    textOffset: DpOffset = DpOffset(0.dp, 0.dp),
+    textStyle: TextStyle? = null,
     onClick: (() -> Unit)? = null,
 ) {
     if (LocalInspectionMode.current && !imageUrl.isNullOrEmpty()) {
         Image(
             modifier = modifier
                 .fillMaxSize()
-                .clip(CircleShape)
+                .avatarBorder(shape)
+                .clip(shape)
                 .testTag("avatar"),
             painter = painterResource(id = previewModePlaceholder),
             contentScale = ContentScale.Crop,
@@ -95,7 +82,6 @@ internal fun Avatar(
             modifier = modifier,
             text = fallbackText,
             textStyle = textStyle,
-            textOffset = textOffset,
             shape = shape,
         )
         return
@@ -111,31 +97,62 @@ internal fun Avatar(
         modifier
     }
 
-    CoilImage(
-        modifier = clickableModifier.clip(shape),
-        imageModel = { imageUrl },
-        imageOptions = ImageOptions(
-            contentDescription = imageDescription,
+    val imageModifier = clickableModifier.avatarBorder(shape).clip(shape)
+    if (LocalInspectionMode.current) {
+        Image(
+            modifier = imageModifier,
+            painter = painterResource(id = previewModePlaceholder),
             contentScale = imageScale,
-            requestSize = imageRequestSize,
-        ),
-        previewPlaceholder = painterResource(id = previewModePlaceholder),
-        component = rememberImageComponent {
-            +CrossfadePlugin()
-            loadingPlaceholder?.let {
-                +PlaceholderPlugin.Loading(painterResource(id = it))
+            contentDescription = imageDescription,
+        )
+        return
+    }
+
+    // The fade-in never finishes drawing in a Picture-in-Picture window and leaves the avatar empty.
+    val isInPictureInPicture = rememberIsInPipMode()
+    val context = LocalContext.current
+    val request = remember(context, imageUrl, imageRequestSize, isInPictureInPicture) {
+        ImageRequest.Builder(context)
+            .data(imageUrl)
+            .apply {
+                // Without an explicit size, Coil sizes the request from the layout.
+                if (imageRequestSize.width > 0 && imageRequestSize.height > 0) {
+                    size(imageRequestSize.width, imageRequestSize.height)
+                }
             }
+            .crossfade(!isInPictureInPicture)
+            .build()
+    }
+    SubcomposeAsyncImage(
+        model = request,
+        contentDescription = imageDescription,
+        modifier = imageModifier,
+        contentScale = imageScale,
+        loading = if (loadingPlaceholder != null) {
+            {
+                Image(
+                    modifier = Modifier.fillMaxSize(),
+                    painter = painterResource(id = loadingPlaceholder),
+                    contentDescription = null,
+                    contentScale = imageScale,
+                )
+            }
+        } else {
+            null
         },
-        failure = {
+        error = {
             InitialsAvatar(
                 modifier = modifier,
                 text = fallbackText.orEmpty(),
                 textStyle = textStyle,
-                textOffset = textOffset,
                 shape = shape,
             )
         },
     )
 }
+
+@Composable
+private fun Modifier.avatarBorder(shape: Shape): Modifier =
+    border(StreamTokens.strokeW100, VideoTheme.colors.borderCoreOpacitySubtle, shape)
 
 internal const val DEFAULT_IMAGE_SIZE = -1

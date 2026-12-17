@@ -16,34 +16,34 @@
 
 package io.getstream.video.android.core.notifications.internal.service
 
-import io.getstream.android.video.generated.models.CallResponse
-import io.getstream.android.video.generated.models.CallSessionResponse
-import io.getstream.android.video.generated.models.GetCallResponse
-import io.getstream.android.video.generated.models.UserResponse
+import io.getstream.android.video.api.generated.models.CallResponse
+import io.getstream.android.video.api.generated.models.CallSessionResponse
+import io.getstream.android.video.api.generated.models.GetCallResponse
+import io.getstream.android.video.api.generated.models.UserResponse
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.model.User
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.threeten.bp.OffsetDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 class HandledRingCallResolverTest {
 
-    private val timestamp = OffsetDateTime.parse("2026-01-01T00:00:00Z")
+    private val timestamp = Instant.parse("2026-01-01T00:00:00Z")
 
     private fun stubCall(
-        endedAt: OffsetDateTime? = null,
-        sessionEndedAt: OffsetDateTime? = null,
+        endedAt: Instant? = null,
+        sessionEndedAt: Instant? = null,
         createdById: String? = "caller",
         acceptedBy: Set<String> = emptySet(),
         rejectedBy: Set<String> = emptySet(),
-        missedBy: Map<String, OffsetDateTime> = emptyMap(),
+        missedBy: Map<String, Instant> = emptyMap(),
         acceptedOnThisDevice: Boolean = false,
     ): Call {
         val session = if (sessionEndedAt != null || missedBy.isNotEmpty()) {

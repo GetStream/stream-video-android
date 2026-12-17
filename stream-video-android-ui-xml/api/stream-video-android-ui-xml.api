@@ -62,10 +62,10 @@ public final class io/getstream/video/android/xml/databinding/StreamVideoActivit
 }
 
 public final class io/getstream/video/android/xml/databinding/StreamVideoItemParticipantBinding : androidx/viewbinding/ViewBinding {
-	public final field participantView Lorg/webrtc/SurfaceViewRenderer;
+	public final field participantView Lio/getstream/webrtc/SurfaceViewRenderer;
 	public static fun bind (Landroid/view/View;)Lio/getstream/video/android/xml/databinding/StreamVideoItemParticipantBinding;
 	public synthetic fun getRoot ()Landroid/view/View;
-	public fun getRoot ()Lorg/webrtc/SurfaceViewRenderer;
+	public fun getRoot ()Lio/getstream/webrtc/SurfaceViewRenderer;
 	public static fun inflate (Landroid/view/LayoutInflater;)Lio/getstream/video/android/xml/databinding/StreamVideoItemParticipantBinding;
 	public static fun inflate (Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Z)Lio/getstream/video/android/xml/databinding/StreamVideoItemParticipantBinding;
 }
@@ -211,7 +211,7 @@ public final class io/getstream/video/android/xml/font/VideoStyle {
 }
 
 public final class io/getstream/video/android/xml/imageloading/CoilDisposable : io/getstream/video/android/xml/utils/Disposable {
-	public fun <init> (Lcoil/request/Disposable;)V
+	public fun <init> (Lcoil3/request/Disposable;)V
 	public fun dispose ()V
 	public fun isDisposed ()Z
 }
@@ -222,17 +222,18 @@ public abstract interface class io/getstream/video/android/xml/imageloading/Imag
 
 public abstract interface class io/getstream/video/android/xml/imageloading/StreamCoilImageLoaderFactory {
 	public static final field Companion Lio/getstream/video/android/xml/imageloading/StreamCoilImageLoaderFactory$Companion;
-	public abstract fun imageLoader (Landroid/content/Context;)Lcoil/ImageLoader;
+	public abstract fun imageLoader (Landroid/content/Context;)Lcoil3/ImageLoader;
 }
 
 public final class io/getstream/video/android/xml/imageloading/StreamCoilImageLoaderFactory$Companion {
 	public final fun defaultFactory ()Lio/getstream/video/android/xml/imageloading/StreamCoilImageLoaderFactory;
 }
 
-public final class io/getstream/video/android/xml/imageloading/StreamImageLoaderFactory : coil/ImageLoaderFactory {
-	public fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun newImageLoader ()Lcoil/ImageLoader;
+public final class io/getstream/video/android/xml/imageloading/StreamImageLoaderFactory : coil3/SingletonImageLoader$Factory {
+	public fun <init> ()V
+	public fun <init> (Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun newImageLoader (Landroid/content/Context;)Lcoil3/ImageLoader;
 }
 
 public final class io/getstream/video/android/xml/initializer/VideoUIInitializer : androidx/startup/Initializer {
@@ -285,7 +286,7 @@ public abstract interface class io/getstream/video/android/xml/viewmodel/CallVie
 }
 
 public abstract interface class io/getstream/video/android/xml/widget/appbar/CallAppBarContent {
-	public abstract fun renderState (Lio/getstream/video/android/core/ConnectionState;)V
+	public abstract fun renderState (Lio/getstream/android/core/api/model/connection/StreamConnectionState;)V
 }
 
 public final class io/getstream/video/android/xml/widget/appbar/CallAppBarStyle {
@@ -338,7 +339,7 @@ public final class io/getstream/video/android/xml/widget/appbar/CallAppBarView :
 	public final fun getOnBackPressed ()Lkotlin/jvm/functions/Function0;
 	public final fun getOnParticipantsPressed ()Lkotlin/jvm/functions/Function0;
 	public fun onOrientationChanged (Z)V
-	public final fun renderState (Lio/getstream/video/android/core/ConnectionState;)V
+	public final fun renderState (Lio/getstream/android/core/api/model/connection/StreamConnectionState;)V
 	public final fun setCenterContent (Landroid/view/View;Landroid/widget/FrameLayout$LayoutParams;)V
 	public static synthetic fun setCenterContent$default (Lio/getstream/video/android/xml/widget/appbar/CallAppBarView;Landroid/view/View;Landroid/widget/FrameLayout$LayoutParams;ILjava/lang/Object;)V
 	public final fun setLeadingContent (Landroid/view/View;Landroid/widget/FrameLayout$LayoutParams;)V

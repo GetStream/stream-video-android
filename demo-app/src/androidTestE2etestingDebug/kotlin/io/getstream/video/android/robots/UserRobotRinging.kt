@@ -17,9 +17,9 @@
 package io.getstream.video.android.robots
 
 import android.content.Intent
+import io.getstream.android.core.api.model.connection.StreamConnectionState
 import io.getstream.video.android.CallActivity
 import io.getstream.video.android.core.Call
-import io.getstream.video.android.core.ConnectionState
 import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.RingingState
 import io.getstream.video.android.core.StreamVideo
@@ -98,7 +98,7 @@ public fun UserRobot.waitForLoggedInUser(): String {
         timeOutMillis = 30.seconds,
         state = { StreamVideo.instanceOrNull()?.state?.connection?.value },
     ) {
-        StreamVideo.instanceOrNull()?.state?.connection?.value == ConnectionState.Connected
+        StreamVideo.instanceOrNull()?.state?.connection?.value is StreamConnectionState.Connected
     }
     return StreamVideo.instance().userId
 }

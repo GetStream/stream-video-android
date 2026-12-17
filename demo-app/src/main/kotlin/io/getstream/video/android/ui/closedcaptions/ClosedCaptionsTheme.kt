@@ -22,7 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.getstream.video.android.compose.theme.StreamColors
+import io.getstream.video.android.compose.theme.VideoTheme
 
 /**
  * Provides default configurations for the Closed Captions UI.
@@ -58,11 +58,11 @@ public object ClosedCaptionsDefaults {
 
     @Composable
     public fun streamThemeConfig(): ClosedCaptionsThemeConfig {
-        val colors = StreamColors.defaultColors()
+        val colors = VideoTheme.colors
         return config.copy(
-            backgroundColor = colors.baseSheetPrimary,
-            speakerColor = colors.baseQuaternary,
-            textColor = colors.basePrimary,
+            backgroundColor = colors.backgroundCoreApp,
+            speakerColor = colors.textTertiary,
+            textColor = colors.textPrimary,
         )
     }
 }
@@ -82,7 +82,7 @@ public object ClosedCaptionsDefaults {
  * @param speakerColor Color used for rendering the speaker's name text.
  * @param textColor Color used for rendering the caption text.
  * @param maxVisibleCaptions The maximum number of captions visible at one time in the closed captions container.
- *                           Must be less than or equal to [ClosedCaptionsConfig.maxCaptions] to ensure consistency.
+ *                           Must be less than or equal to [ClosedCaptionsSettings.maxVisibleCaptions] to ensure consistency.
  * @param roundedCornerShape A shape used for the  caption container.
  *
  * Example Usage:

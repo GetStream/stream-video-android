@@ -18,7 +18,7 @@ package io.getstream.video.android.core.notifications.internal.service.observers
 
 import android.content.Context
 import android.media.AudioManager
-import io.getstream.android.video.generated.models.CallSessionResponse
+import io.getstream.android.video.api.generated.models.CallSessionResponse
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.IncomingRingtoneOwner
@@ -29,7 +29,6 @@ import io.getstream.video.android.core.sounds.CallSoundAndVibrationPlayer
 import io.getstream.video.android.core.sounds.MutedRingingConfig
 import io.getstream.video.android.core.sounds.RingingCallVibrationConfig
 import io.getstream.video.android.core.sounds.RingingConfig
-import io.getstream.video.android.core.sounds.Sounds
 import io.getstream.video.android.model.User
 import io.mockk.clearMocks
 import io.mockk.coEvery
@@ -49,9 +48,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
-import org.threeten.bp.OffsetDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallServiceRingingStateObserverTest {
@@ -70,7 +69,7 @@ class CallServiceRingingStateObserverTest {
     private val incomingRingtoneOwnerFlow =
         MutableStateFlow<IncomingRingtoneOwner>(IncomingRingtoneOwner.Legacy)
 
-    private val endedAtFlow = MutableStateFlow<OffsetDateTime?>(null)
+    private val endedAtFlow = MutableStateFlow<Instant?>(null)
     private val sessionFlow = MutableStateFlow<CallSessionResponse?>(null)
     private val acceptedByFlow = MutableStateFlow<Set<String>>(emptySet())
     private val rejectedByFlow = MutableStateFlow<Set<String>>(emptySet())
@@ -122,16 +121,12 @@ class CallServiceRingingStateObserverTest {
             every { this@mockk.playOutgoingSoundIfMuted } returns true
         }
 
-        val sounds = mockk<Sounds> {
-            every { this@mockk.ringingConfig } returns ringingConfig
-            every { mutedRingingConfig } returns mutedConfig
-        }
-
         streamVideo = mockk {
             every { this@mockk.context } returns testContext
             every { this@mockk.userId } returns "me"
             every { this@mockk.vibrationConfig } returns vibrationConfig
-            every { this@mockk.sounds } returns sounds
+            every { this@mockk.ringingConfig } returns ringingConfig
+            every { this@mockk.mutedRingingConfig } returns mutedConfig
         }
 
         observer = CallServiceRingingStateObserver(
@@ -275,7 +270,7 @@ class CallServiceRingingStateObserverTest {
     @Test
     fun `rejected by all of an ended incoming call stops service without rejecting`() = runTest {
         every { streamVideo.scope } returns testScope
-        endedAtFlow.value = OffsetDateTime.parse("2026-01-01T00:00:00Z")
+        endedAtFlow.value = Instant.parse("2026-01-01T00:00:00Z")
         observer.observe { onStopServiceInvoked.add(Unit) }
         advanceUntilIdle()
 
@@ -322,7 +317,7 @@ class CallServiceRingingStateObserverTest {
         sessionFlow.value = CallSessionResponse(
             anonymousParticipantCount = 0,
             id = "session-1",
-            missedBy = mapOf("me" to OffsetDateTime.parse("2026-01-01T00:00:00Z")),
+            missedBy = mapOf("me" to Instant.parse("2026-01-01T00:00:00Z")),
         )
         observer.observe { onStopServiceInvoked.add(Unit) }
         advanceUntilIdle()
@@ -338,7 +333,7 @@ class CallServiceRingingStateObserverTest {
     fun `rejected by all of an ended outgoing call still rejects`() = runTest {
         every { streamVideo.scope } returns testScope
         createdByFlow.value = User(id = "me")
-        endedAtFlow.value = OffsetDateTime.parse("2026-01-01T00:00:00Z")
+        endedAtFlow.value = Instant.parse("2026-01-01T00:00:00Z")
         observer.observe { onStopServiceInvoked.add(Unit) }
         advanceUntilIdle()
 

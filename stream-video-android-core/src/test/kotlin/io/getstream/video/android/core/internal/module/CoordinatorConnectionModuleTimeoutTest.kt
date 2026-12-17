@@ -20,7 +20,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import io.getstream.video.android.core.DEFAULT_CONNECTION_TIMEOUT_MS
-import io.getstream.video.android.core.socket.common.token.TokenProvider
 import io.getstream.video.android.core.socket.common.token.TokenRepository
 import io.getstream.video.android.core.user.StreamUserRepositoryImpl
 import io.getstream.video.android.model.User
@@ -72,7 +71,6 @@ class CoordinatorConnectionModuleTimeoutTest {
         moduleTokenRepository: TokenRepository = TokenRepository("token"),
     ) = CoordinatorConnectionModule(
         context = ApplicationProvider.getApplicationContext(),
-        tokenProvider = mockk<TokenProvider>(relaxed = true),
         userRepository = StreamUserRepositoryImpl(User.anonymous()),
         tokenRepository = moduleTokenRepository,
         scope = scope,

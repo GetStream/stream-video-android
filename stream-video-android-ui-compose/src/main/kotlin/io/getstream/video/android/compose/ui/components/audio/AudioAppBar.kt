@@ -24,9 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
 
 /**
@@ -40,21 +38,20 @@ public fun AudioAppBar(
     modifier: Modifier = Modifier,
     title: String,
 ) {
-    Column(modifier.background(VideoTheme.colors.baseSheetSecondary)) {
+    Column(modifier.background(VideoTheme.colors.backgroundCoreElevation1)) {
         Text(
             text = title,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = VideoTheme.colors.basePrimary,
+            style = VideoTheme.typography.headingLarge,
+            color = VideoTheme.colors.textPrimary,
         )
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(StreamTokens.spacingLg))
 
         Spacer(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(1.dp)
-                .background(VideoTheme.colors.basePrimary),
+                .height(StreamTokens.strokeW100)
+                .background(VideoTheme.colors.textPrimary),
         )
     }
 }

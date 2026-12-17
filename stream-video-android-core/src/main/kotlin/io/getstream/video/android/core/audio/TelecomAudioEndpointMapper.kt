@@ -19,7 +19,6 @@ package io.getstream.video.android.core.audio
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.core.telecom.CallEndpointCompat
-import com.twilio.audioswitch.AudioDevice
 
 /**
  * Maps Android Telecom [CallEndpointCompat] endpoints to [StreamAudioDevice] entries and matches
@@ -35,7 +34,6 @@ internal object TelecomAudioEndpointMapper {
                 val displayName = rawName.ifBlank { "Bluetooth" }
                 StreamAudioDevice.BluetoothHeadset(
                     name = displayName,
-                    audio = AudioDevice.BluetoothHeadset(name = displayName),
                 )
             }
 
@@ -43,7 +41,6 @@ internal object TelecomAudioEndpointMapper {
                 val displayName = rawName.ifBlank { "Wired Headset" }
                 StreamAudioDevice.WiredHeadset(
                     name = displayName,
-                    audio = AudioDevice.WiredHeadset(name = displayName),
                 )
             }
 
@@ -51,7 +48,6 @@ internal object TelecomAudioEndpointMapper {
                 val displayName = rawName.ifBlank { "Earpiece" }
                 StreamAudioDevice.Earpiece(
                     name = displayName,
-                    audio = AudioDevice.Earpiece(name = displayName),
                 )
             }
 
@@ -59,7 +55,6 @@ internal object TelecomAudioEndpointMapper {
                 val displayName = rawName.ifBlank { "Speakerphone" }
                 StreamAudioDevice.Speakerphone(
                     name = displayName,
-                    audio = AudioDevice.Speakerphone(name = displayName),
                 )
             }
 

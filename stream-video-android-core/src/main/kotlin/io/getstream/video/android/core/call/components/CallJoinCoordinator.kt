@@ -16,10 +16,10 @@
 
 package io.getstream.video.android.core.call.components
 
-import io.getstream.android.video.generated.models.JoinCallResponse
-import io.getstream.android.video.generated.models.OwnCapability
-import io.getstream.android.video.generated.models.PlaybackResponse
-import io.getstream.android.video.generated.models.RingCallRequest
+import io.getstream.android.video.api.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.PlaybackResponse
+import io.getstream.android.video.api.generated.models.RingCallRequest
 import io.getstream.log.taggedLogger
 import io.getstream.result.Error
 import io.getstream.result.Result
@@ -330,7 +330,7 @@ internal class CallJoinCoordinator(
         if (!hasRequiredPermissions()) {
             logger.w {
                 "\n[Call.join()] called without having the required permissions.\n" +
-                    "This will work only if you have [runForegroundServiceForCalls = false] in the StreamVideoBuilder.\n" +
+                    "This will work only if the call type's CallServiceConfig has [runCallServiceInForeground = false].\n" +
                     "The reason is that [Call.join()] will by default start an ongoing call foreground service,\n" +
                     "To start this service and send the appropriate audio/video tracks the permissions are required,\n" +
                     "otherwise the service will fail to start, resulting in a crash.\n" +

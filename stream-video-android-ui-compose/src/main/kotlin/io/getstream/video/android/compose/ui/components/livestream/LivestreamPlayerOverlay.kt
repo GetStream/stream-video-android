@@ -16,7 +16,6 @@
 
 package io.getstream.video.android.compose.ui.components.livestream
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -27,19 +26,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.call.controls.actions.ToggleSpeakerphoneAction
 import io.getstream.video.android.core.Call
@@ -54,7 +52,7 @@ public fun BoxScope.LivestreamPlayerOverlay(
         modifier = Modifier
             .fillMaxWidth()
             .align(Alignment.BottomCenter)
-            .padding(6.dp),
+            .padding(StreamTokens.spacingXs),
     ) {
         LiveBadge(call = call)
 
@@ -77,35 +75,42 @@ private fun BoxScope.LiveBadge(call: Call) {
         Text(
             modifier = Modifier
                 .background(
-                    color = VideoTheme.colors.brandPrimary,
-                    shape = VideoTheme.shapes.container,
+                    color = VideoTheme.colors.accentPrimary,
+                    shape = RoundedCornerShape(StreamTokens.radius4xl),
                 )
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = StreamTokens.spacingMd, vertical = StreamTokens.spacing2xs),
             text = stringResource(
                 id = io.getstream.video.android.ui.common.R.string.stream_video_live,
             ),
-            color = Color.White,
+            color = VideoTheme.colors.textOnAccent,
         )
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(StreamTokens.spacingSm))
 
-        Image(
-            modifier = Modifier.size(22.dp),
-            painter = painterResource(
-                id = io.getstream.video.android.ui.common.R.drawable.stream_video_ic_live,
-            ),
-            contentDescription = stringResource(
-                id = io.getstream.video.android.ui.common.R.string.stream_video_live,
-            ),
-        )
+        Row(
+            modifier = Modifier
+                .overlayPill()
+                .padding(horizontal = StreamTokens.spacingXs, vertical = StreamTokens.spacing2xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                modifier = Modifier.size(StreamTokens.iconSizeMd),
+                painter = painterResource(
+                    id = io.getstream.video.android.compose.R.drawable.stream_design_ic_livestream_fill,
+                ),
+                contentDescription = stringResource(
+                    id = io.getstream.video.android.ui.common.R.string.stream_video_live,
+                ),
+                tint = VideoTheme.colors.textOnAccent,
+            )
 
-        Text(
-            modifier = Modifier.padding(horizontal = 8.dp),
-            text = totalParticipants.toString(),
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-        )
+            Text(
+                modifier = Modifier.padding(start = StreamTokens.spacing2xs),
+                text = totalParticipants.toString(),
+                color = VideoTheme.colors.textOnAccent,
+                style = VideoTheme.typography.captionEmphasis,
+            )
+        }
     }
 }
 
@@ -114,22 +119,24 @@ private fun BoxScope.LiveDuration(call: Call) {
     val duration by call.state.duration.collectAsStateWithLifecycle()
 
     Row(
-        modifier = Modifier.align(Alignment.Center),
+        modifier = Modifier
+            .align(Alignment.Center)
+            .overlayPill()
+            .padding(horizontal = StreamTokens.spacingXs, vertical = StreamTokens.spacing2xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(StreamTokens.size8)
                 .clip(CircleShape)
-                .background(VideoTheme.colors.alertWarning),
+                .background(VideoTheme.colors.accentError),
         )
 
         Text(
-            modifier = Modifier.padding(horizontal = 6.dp),
+            modifier = Modifier.padding(start = StreamTokens.spacing2xs),
             text = (duration ?: 0).toString(),
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
+            color = VideoTheme.colors.textOnAccent,
+            style = VideoTheme.typography.captionEmphasis,
         )
     }
 }
@@ -141,12 +148,17 @@ private fun BoxScope.LiveControls(
     onAudioToggle: (Boolean) -> Unit = {},
 ) {
     ToggleSpeakerphoneAction(
-        modifier = Modifier
-            .align(Alignment.CenterEnd)
-            .size(45.dp),
+        modifier = Modifier.align(Alignment.CenterEnd),
         isSpeakerphoneEnabled = isAudioEnabled,
         onCallAction = { callAction ->
             onAudioToggle(callAction.isEnabled)
         },
     )
 }
+
+/** The dark translucent background that keeps the overlay readable over any video or fallback screen. */
+@Composable
+private fun Modifier.overlayPill(): Modifier = background(
+    color = VideoTheme.colors.backgroundCoreOverlayDarkStrong,
+    shape = RoundedCornerShape(StreamTokens.radius4xl),
+)

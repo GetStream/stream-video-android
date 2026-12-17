@@ -75,7 +75,7 @@ class MainActivity3 : ComponentActivity() {
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(VideoTheme.colors.baseSheetPrimary)
+                        .background(VideoTheme.colors.backgroundCoreApp)
                         .safeDrawingPadding(),
                 ) {
                     val error = joinError
@@ -83,7 +83,7 @@ class MainActivity3 : ComponentActivity() {
                         Text(
                             modifier = Modifier.padding(30.dp),
                             text = "Couldn't join the call: $error",
-                            color = VideoTheme.colors.basePrimary,
+                            color = VideoTheme.colors.textPrimary,
                             textAlign = TextAlign.Center,
                         )
                     } else {

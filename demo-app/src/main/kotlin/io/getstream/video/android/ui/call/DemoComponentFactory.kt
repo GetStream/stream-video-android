@@ -18,14 +18,12 @@ package io.getstream.video.android.ui.call
 
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GroupRemove
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
-import io.getstream.android.video.generated.models.OwnCapability
+import io.getstream.android.core.ui.design.StreamTokens
+import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.video.android.compose.theme.ParticipantVideoActionsContentParams
 import io.getstream.video.android.compose.theme.ParticipantVideoReactionContentParams
 import io.getstream.video.android.compose.theme.VideoComponentFactory
@@ -62,11 +60,11 @@ object DemoComponentFactory : VideoComponentFactory {
         ParticipantActions(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(8.dp)
+                .padding(StreamTokens.spacingXs)
                 .testTag("Stream_ParticipantActionsIcon"),
             actions = params.actions + listOf(
                 ParticipantAction(
-                    icon = Icons.Filled.GroupRemove,
+                    icon = io.getstream.video.android.compose.R.drawable.stream_design_ic_user_remove_fill,
                     label = "Kick",
                     condition = { call, participantState ->
                         call.hasCapability(OwnCapability.KickUser) && !participantState.isLocal

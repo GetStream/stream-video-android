@@ -18,19 +18,15 @@ package io.getstream.video.android.compose
 
 import app.cash.paparazzi.Paparazzi
 import com.android.ide.common.rendering.api.SessionParams
-import io.getstream.video.android.compose.ui.MAX_PERCENT_DIFFERENCE
 import io.getstream.video.android.compose.ui.PIXEL_4A_HDPI
 import io.getstream.video.android.compose.ui.PaparazziComposeTest
-import io.getstream.video.android.compose.ui.components.call.renderer.CallParticipantLocalPreview
 import io.getstream.video.android.compose.ui.components.call.renderer.CallParticipantRemotePreview
 import io.getstream.video.android.compose.ui.components.call.renderer.LocalVideoContentPreview
 import io.getstream.video.android.compose.ui.components.call.renderer.ParticipantVideoPreview
 import io.getstream.video.android.compose.ui.components.call.renderer.internal.ParticipantsColumnPreview
+import io.getstream.video.android.compose.ui.components.participants.ParticipantAvatarsOneMemberPreview
 import io.getstream.video.android.compose.ui.components.participants.ParticipantAvatarsPreview
-import io.getstream.video.android.compose.ui.components.participants.internal.CallParticipantListAppBarPreview
-import io.getstream.video.android.compose.ui.components.participants.internal.CallParticipantsInfoActionsPreview
-import io.getstream.video.android.compose.ui.components.participants.internal.CallParticipantsListPreview
-import io.getstream.video.android.compose.ui.components.participants.internal.InviteUserListPreview
+import io.getstream.video.android.compose.ui.components.participants.ParticipantAvatarsTwoMembersPreview
 import io.getstream.video.android.compose.ui.components.participants.internal.ParticipantInformationPreview
 import org.junit.Rule
 import org.junit.Test
@@ -41,7 +37,6 @@ internal class ParticipantsPortraitTest : PaparazziComposeTest {
     override val paparazzi = Paparazzi(
         deviceConfig = PIXEL_4A_HDPI,
         renderingMode = SessionParams.RenderingMode.SHRINK,
-        maxPercentDifference = MAX_PERCENT_DIFFERENCE,
     )
 
     @Test
@@ -52,44 +47,23 @@ internal class ParticipantsPortraitTest : PaparazziComposeTest {
     }
 
     @Test
+    fun `participant avatars with one member`() {
+        snapshotWithDarkMode {
+            ParticipantAvatarsOneMemberPreview()
+        }
+    }
+
+    @Test
+    fun `participant avatars with two members`() {
+        snapshotWithDarkMode {
+            ParticipantAvatarsTwoMembersPreview()
+        }
+    }
+
+    @Test
     fun `participant information`() {
         snapshotWithDarkMode {
             ParticipantInformationPreview()
-        }
-    }
-
-    @Test
-    fun `invite user list`() {
-        snapshotWithDarkMode {
-            InviteUserListPreview()
-        }
-    }
-
-    @Test
-    fun `call participants info options`() {
-        snapshotWithDarkMode {
-            CallParticipantsInfoActionsPreview()
-        }
-    }
-
-    @Test
-    fun `call participants info app bar`() {
-        snapshotWithDarkMode {
-            CallParticipantListAppBarPreview()
-        }
-    }
-
-    @Test
-    fun `call participant local`() {
-        snapshot {
-            CallParticipantLocalPreview()
-        }
-    }
-
-    @Test
-    fun `call participant local in dark mode`() {
-        snapshot(isInDarkMode = true) {
-            CallParticipantLocalPreview()
         }
     }
 
@@ -132,13 +106,6 @@ internal class ParticipantsPortraitTest : PaparazziComposeTest {
     fun `local video content in dark mode`() {
         snapshot(isInDarkMode = true) {
             LocalVideoContentPreview()
-        }
-    }
-
-    @Test
-    fun `call participants list`() {
-        snapshotWithDarkMode {
-            CallParticipantsListPreview()
         }
     }
 

@@ -43,7 +43,9 @@ internal class SfuDecodeFailureTest {
         assertThat(
             error.serverErrorCode,
         ).isEqualTo(VideoErrorCode.UNABLE_TO_PARSE_SOCKET_EVENT.code)
-        assertThat(error.cause).isInstanceOf(StackOverflowError::class.java)
+        // Wire stops at its own recursion limit before the stack overflows; the StackOverflowError
+        // guard in the parser stays as a backstop.
+        assertThat(error.cause).isInstanceOf(IOException::class.java)
     }
 
     @Test
@@ -64,7 +66,7 @@ internal class SfuDecodeFailureTest {
 
         val thrown = result.exceptionOrNull()
         assertThat(thrown).isInstanceOf(IOException::class.java)
-        assertThat(thrown?.cause).isInstanceOf(StackOverflowError::class.java)
+        assertThat(thrown).hasMessageThat().contains("recursion limit")
     }
 
     /** Groups of an unknown field, each opened inside the previous one and never closed. */

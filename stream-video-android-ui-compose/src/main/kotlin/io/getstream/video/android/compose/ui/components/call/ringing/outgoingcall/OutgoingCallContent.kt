@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.OutgoingCallControlsContentParams
 import io.getstream.video.android.compose.theme.OutgoingCallDetailsContentParams
 import io.getstream.video.android.compose.theme.OutgoingCallHeaderContentParams
@@ -147,9 +148,9 @@ public fun OutgoingCallContent(
             }
 
             val topPadding = if (participants.size == 1 || isVideoType) {
-                VideoTheme.dimens.spacingL
+                StreamTokens.spacingXl
             } else {
-                VideoTheme.dimens.spacingM
+                StreamTokens.spacingMd
             }
 
             detailsContent?.invoke(this, participants, topPadding)

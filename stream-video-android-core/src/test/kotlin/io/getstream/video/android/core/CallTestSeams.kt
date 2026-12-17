@@ -16,9 +16,9 @@
 
 package io.getstream.video.android.core
 
-import io.getstream.android.video.generated.models.CallSettingsResponse
-import io.getstream.android.video.generated.models.NoiseCancellationSettings
-import io.getstream.android.video.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.CallSettingsResponse
+import io.getstream.android.video.api.generated.models.NoiseCancellationSettings
+import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.components.CallMediaManager
 import io.getstream.video.android.core.call.components.CallSessionManager
@@ -157,6 +157,16 @@ internal fun CallState.injectServerState(
     capabilities?.let { mutableStateField<List<OwnCapability>>("_ownCapabilities").value = it }
     settings?.let { mutableStateField<CallSettingsResponse?>("_settings").value = it }
     publishServerSnapshot()
+}
+
+/**
+ * Whether a noise-cancellation signal found no joined session and is waiting for one, so a test
+ * can tell that signal has already run before it installs a session.
+ */
+internal fun Call.isNoiseCancellationSignalPending(): Boolean {
+    val field = Call::class.java.getDeclaredField("noiseCancellationSignalPending")
+    field.isAccessible = true
+    return field.get(this) as Boolean
 }
 
 /** Builds the minimum settings object the noise-cancellation policy reads. */

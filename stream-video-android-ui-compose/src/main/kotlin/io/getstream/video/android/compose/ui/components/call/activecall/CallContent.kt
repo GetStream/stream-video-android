@@ -49,8 +49,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.getstream.android.video.generated.models.CallModerationBlurEvent
-import io.getstream.android.video.generated.models.CallModerationWarningEvent
+import io.getstream.android.core.ui.design.StreamTokens
+import io.getstream.android.video.api.generated.models.CallModerationBlurEvent
+import io.getstream.android.video.api.generated.models.CallModerationWarningEvent
 import io.getstream.video.android.compose.lifecycle.MediaPiPLifecycle
 import io.getstream.video.android.compose.permission.VideoPermissionsState
 import io.getstream.video.android.compose.permission.rememberCallPermissionsState
@@ -179,8 +180,8 @@ public fun CallContent(
         pictureInPictureContent(call)
     } else {
         Scaffold(
-            backgroundColor = VideoTheme.colors.baseSheetPrimary,
-            contentColor = VideoTheme.colors.baseSheetPrimary,
+            backgroundColor = VideoTheme.colors.backgroundCoreApp,
+            contentColor = VideoTheme.colors.textPrimary,
             topBar = {
                 if (orientation == ORIENTATION_PORTRAIT) {
                     appBarContent.invoke(call)
@@ -193,7 +194,7 @@ public fun CallContent(
             },
             content = {
                 val paddings = PaddingValues(
-                    top = (it.calculateTopPadding() - VideoTheme.dimens.spacingS)
+                    top = (it.calculateTopPadding() - StreamTokens.spacingXs)
                         .coerceAtLeast(0.dp),
                     start = it.calculateStartPadding(
                         layoutDirection = LocalLayoutDirection.current,
@@ -201,13 +202,13 @@ public fun CallContent(
                     end = it.calculateEndPadding(
                         layoutDirection = LocalLayoutDirection.current,
                     ),
-                    bottom = (it.calculateBottomPadding() - VideoTheme.dimens.spacingS)
+                    bottom = (it.calculateBottomPadding() - StreamTokens.spacingXs)
                         .coerceAtLeast(0.dp),
                 )
                 var showDiagnostics by remember { mutableStateOf(false) }
                 Row(
                     modifier = modifier
-                        .background(color = VideoTheme.colors.baseSheetPrimary)
+                        .background(color = VideoTheme.colors.backgroundCoreApp)
                         .padding(paddings)
                         .pointerInput(Unit) {
                             detectTapGestures(
@@ -377,54 +378,6 @@ private fun ModerationWarningRootUi(
             moderationWarningUi(call, event.message)
         }
     }
-}
-
-@Deprecated("Use CallContent  with pictureInPictureConfiguration argument")
-@Composable
-public fun CallContent(
-    call: Call,
-    modifier: Modifier = Modifier,
-    layout: LayoutType = LayoutType.DYNAMIC,
-    permissions: VideoPermissionsState = rememberCallPermissionsState(call = call),
-    onBackPressed: () -> Unit = {},
-    onCallAction: (CallAction) -> Unit = { DefaultOnCallActionHandler.onCallAction(call, it) },
-    appBarContent: @Composable (call: Call) -> Unit = {
-        DefaultAppBarSlot(call, onBackPressed, onCallAction)
-    },
-    style: VideoRendererStyle = RegularVideoRendererStyle(),
-    videoRenderer: @Composable (
-        modifier: Modifier,
-        call: Call,
-        participant: ParticipantState,
-        style: VideoRendererStyle,
-    ) -> Unit = { videoModifier, videoCall, videoParticipant, videoStyle ->
-        DefaultVideoRendererSlot(videoModifier, videoCall, videoParticipant, videoStyle)
-    },
-    floatingVideoRenderer: @Composable (BoxScope.(call: Call, IntSize) -> Unit)? = null,
-    videoContent: @Composable RowScope.(call: Call) -> Unit = {
-        DefaultVideoContentSlot(call, layout, style, videoRenderer, floatingVideoRenderer)
-    },
-    videoOverlayContent: @Composable (call: Call) -> Unit = {
-        DefaultVideoOverlaySlot(call)
-    },
-    controlsContent: @Composable (call: Call) -> Unit = {
-        DefaultControlsSlot(call, onCallAction)
-    },
-    enableInPictureInPicture: Boolean,
-    pictureInPictureContent: @Composable (Call) -> Unit = {
-        DefaultPictureInPictureSlot(it)
-    },
-    enableDiagnostics: Boolean = false,
-    closedCaptionUi: @Composable (Call) -> Unit = {
-        DefaultClosedCaptionsSlot(call)
-    },
-) {
-    CallContent(
-        call, modifier, layout, permissions, onBackPressed, onCallAction, appBarContent, style,
-        videoRenderer, floatingVideoRenderer, videoContent, videoOverlayContent, controlsContent,
-        PictureInPictureConfiguration(enableInPictureInPicture),
-        pictureInPictureContent, enableDiagnostics, closedCaptionUi,
-    )
 }
 
 /**

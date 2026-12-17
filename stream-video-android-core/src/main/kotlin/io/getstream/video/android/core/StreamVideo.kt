@@ -19,10 +19,9 @@ package io.getstream.video.android.core
 import android.content.Context
 import androidx.compose.runtime.Stable
 import io.getstream.android.push.PushDevice
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.log.StreamLog
 import io.getstream.result.Result
-import io.getstream.video.android.core.events.VideoEventListener
 import io.getstream.video.android.core.model.EdgeData
 import io.getstream.video.android.core.model.QueriedCalls
 import io.getstream.video.android.core.model.QueriedMembers
@@ -34,6 +33,7 @@ import io.getstream.video.android.model.User
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.IOException
 
@@ -51,6 +51,29 @@ public interface StreamVideo : NotificationHandler {
     public val userId: String
 
     val state: ClientState
+
+    /**
+     * Hot stream of every [VideoEvent] the client dispatches, in dispatch order.
+     *
+     * This covers coordinator (WebSocket) events, SFU events of active calls and the SDK-local
+     * events routed through the client. Incoming ring events dropped by the busy-call handling
+     * (see `rejectCallWhenBusy`) are not emitted. Each event is emitted after the client [state]
+     * has been updated for it and before it is dispatched to the matching [Call]; collectors run
+     * asynchronously, so call state may already reflect the event when a collector receives it.
+     * Use [Call.events] to observe the events of a single call.
+     *
+     * The flow does not replay: collectors receive only events emitted after they start
+     * collecting. Emission never suspends event dispatch: while any collector is more than 150
+     * events behind, new events are dropped for all collectors.
+     *
+     * Collect it in a scope tied to the observer's lifecycle, for example:
+     * ```kotlin
+     * lifecycleScope.launch {
+     *     client.events.filterIsInstance<CallRingEvent>().collect { event -> ... }
+     * }
+     * ```
+     */
+    public val events: SharedFlow<VideoEvent>
 
     /**
      * Create a call with the given type and id.
@@ -99,17 +122,6 @@ public interface StreamVideo : NotificationHandler {
         limit: Int = 25,
     ): Result<QueriedMembers>
 
-    /** Subscribe for a specific list of events */
-    public fun subscribeFor(
-        vararg eventTypes: Class<out VideoEvent>,
-        listener: VideoEventListener<VideoEvent>,
-    ): EventSubscription
-
-    /** Subscribe to all events */
-    public fun subscribe(
-        listener: VideoEventListener<VideoEvent>,
-    ): EventSubscription
-
     /**
      * Get a cached device used to receive push notifications.
      *
@@ -157,30 +169,6 @@ public interface StreamVideo : NotificationHandler {
      * Connects the user
      */
     public suspend fun connect(): Result<Long>
-
-    /**
-     * Clears the locally stored push device token only. Does not call the
-     * server `DELETE /devices` endpoint, disconnect the coordinator socket, or
-     * clear any in-memory user / call state. The name and historical KDoc
-     * misrepresented this behavior; the method is kept for source compatibility
-     * but should not be used.
-     *
-     * For a full teardown, call [deleteDevice] (if a server-side device row
-     * should be removed) and then [StreamVideo.removeClient], which triggers
-     * [cleanup] and uninstalls the singleton.
-     */
-    @Deprecated(
-        message = "logOut() only clears the local push device cache; it does not log the user " +
-            "out, remove the server-side device row, or disconnect the socket. Use " +
-            "StreamVideo.removeClient() for a full teardown (combine with deleteDevice() " +
-            "first if the server-side device row must be removed).",
-        replaceWith = ReplaceWith(
-            expression = "StreamVideo.removeClient()",
-            imports = ["io.getstream.video.android.core.StreamVideo"],
-        ),
-        level = DeprecationLevel.WARNING,
-    )
-    public fun logOut()
 
     public companion object {
 

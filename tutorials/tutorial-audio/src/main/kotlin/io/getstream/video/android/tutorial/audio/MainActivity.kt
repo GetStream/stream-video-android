@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(VideoTheme.colors.baseSheetPrimary)
+                        .background(VideoTheme.colors.backgroundCoreApp)
                         .safeDrawingPadding(),
                 ) {
                     val error = joinError
@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
                                 .align(Alignment.Center)
                                 .padding(30.dp),
                             text = "Couldn't join the audio room: $error",
-                            color = VideoTheme.colors.basePrimary,
+                            color = VideoTheme.colors.textPrimary,
                             textAlign = TextAlign.Center,
                         )
                     } else if (connect == RealtimeConnection.Connected) {
@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         CircularProgressIndicator(
                             modifier = Modifier.align(Alignment.Center),
-                            color = VideoTheme.colors.brandPrimary,
+                            color = VideoTheme.colors.accentPrimary,
                         )
                     }
                 }

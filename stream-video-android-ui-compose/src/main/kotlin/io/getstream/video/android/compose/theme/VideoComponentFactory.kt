@@ -28,8 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
+import io.getstream.video.android.compose.ui.components.avatar.UserAvatar
 import io.getstream.video.android.compose.ui.components.avatar.UserAvatarBackground
 import io.getstream.video.android.compose.ui.components.call.DefaultCallAppBarCenterContent
 import io.getstream.video.android.compose.ui.components.call.DefaultCallAppBarLeadingContent
@@ -162,7 +163,7 @@ public interface VideoComponentFactory {
             modifier = Modifier
                 .fillMaxSize()
                 .weight(1f)
-                .padding(bottom = VideoTheme.dimens.spacingXXs),
+                .padding(bottom = StreamTokens.spacing3xs),
             style = params.style,
             videoRenderer = params.videoRenderer,
             floatingVideoRenderer = params.floatingVideoRenderer,
@@ -319,8 +320,23 @@ public interface VideoComponentFactory {
             networkQuality = params.networkQuality,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .height(VideoTheme.dimens.componentHeightM)
+                .height(StreamTokens.size32)
                 .testTag("Stream_ParticipantNetworkQualityIndicator"),
+        )
+    }
+
+    /**
+     * The avatar of a user, shown in participant lists, ringing screens and video fallbacks.
+     *
+     * @param params Parameters for this component.
+     */
+    @Composable
+    public fun UserAvatar(params: UserAvatarParams) {
+        UserAvatar(
+            modifier = params.modifier,
+            userImage = params.userImage,
+            userName = params.userName,
+            isShowingOnlineIndicator = params.isShowingOnlineIndicator,
         )
     }
 
@@ -364,7 +380,7 @@ public interface VideoComponentFactory {
         ParticipantActions(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(8.dp)
+                .padding(StreamTokens.spacingXs)
                 .testTag("Stream_ParticipantActionsIcon"),
             actions = params.actions,
             call = params.call,
@@ -512,7 +528,7 @@ public interface VideoComponentFactory {
         IncomingCallControls(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = VideoTheme.dimens.genericXxl),
+                .padding(bottom = StreamTokens.size48),
             isVideoCall = params.isVideoCall,
             isMicrophoneEnabled = params.isMicrophoneEnabled,
             isCameraEnabled = params.isCameraEnabled,
@@ -579,7 +595,7 @@ public interface VideoComponentFactory {
         OutgoingCallControls(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = VideoTheme.dimens.genericXxl),
+                .padding(bottom = StreamTokens.size48),
             isVideoCall = params.isVideoCall,
             isCameraEnabled = params.isCameraEnabled,
             isMicrophoneEnabled = params.isMicrophoneEnabled,
@@ -627,7 +643,7 @@ public interface VideoComponentFactory {
         AudioOnlyCallControls(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = VideoTheme.dimens.genericXxl),
+                .padding(bottom = StreamTokens.size48),
             isMicrophoneEnabled = params.isMicrophoneEnabled,
             onCallAction = params.onCallAction,
         )

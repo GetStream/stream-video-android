@@ -16,10 +16,10 @@
 
 package io.getstream.video.android.core
 
-import io.getstream.android.video.generated.models.CallEndedEvent
-import io.getstream.android.video.generated.models.CallRejectedEvent
-import io.getstream.android.video.generated.models.RejectCallResponse
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.CallEndedEvent
+import io.getstream.android.video.api.generated.models.CallRejectedEvent
+import io.getstream.android.video.api.generated.models.RejectCallResponse
+import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.log.Priority
 import io.getstream.result.Result
 import io.getstream.video.android.core.base.TestBase

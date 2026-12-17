@@ -17,9 +17,9 @@
 package io.getstream.video.android.core.call.hls
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.JoinCallResponse
-import io.getstream.android.video.generated.models.PlaybackResponse
-import io.getstream.android.video.generated.models.StatsOptions
+import io.getstream.android.video.api.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.PlaybackResponse
+import io.getstream.android.video.api.generated.models.StatsOptions
 import io.getstream.result.Error
 import io.mockk.every
 import io.mockk.mockk

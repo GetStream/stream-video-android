@@ -19,7 +19,7 @@ package io.getstream.video.android.core.rtc
 import android.os.PowerManager
 import androidx.lifecycle.Lifecycle
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.MediaManagerImpl
@@ -36,6 +36,7 @@ import io.getstream.video.android.core.call.connection.Publisher
 import io.getstream.video.android.core.call.connection.Subscriber
 import io.getstream.video.android.core.internal.module.SfuConnectionModule
 import io.getstream.video.android.core.model.IceServer
+import io.getstream.webrtc.SessionDescription
 import io.mockk.MockKAnnotations
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -53,7 +54,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
-import org.webrtc.SessionDescription
 import stream.video.sfu.models.WebsocketReconnectStrategy
 
 /**

@@ -17,12 +17,12 @@
 package io.getstream.video.android.core
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.CallAcceptedEvent
-import io.getstream.android.video.generated.models.CallCreatedEvent
-import io.getstream.android.video.generated.models.CallRejectedEvent
-import io.getstream.android.video.generated.models.CallRingEvent
-import io.getstream.android.video.generated.models.CallSessionResponse
-import io.getstream.android.video.generated.models.GetCallRingStateResponse
+import io.getstream.android.video.api.generated.models.CallAcceptedEvent
+import io.getstream.android.video.api.generated.models.CallCreatedEvent
+import io.getstream.android.video.api.generated.models.CallRejectedEvent
+import io.getstream.android.video.api.generated.models.CallRingEvent
+import io.getstream.android.video.api.generated.models.CallSessionResponse
+import io.getstream.android.video.api.generated.models.GetCallRingStateResponse
 import io.getstream.video.android.core.base.IntegrationTestBase
 import io.getstream.video.android.core.base.toResponse
 import io.getstream.video.android.core.utils.toResponse
@@ -30,8 +30,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.threeten.bp.OffsetDateTime
-import org.threeten.bp.ZoneOffset
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /**
  * Covers how polled ring states and full call-state refreshes are folded into [CallState]
@@ -42,15 +42,15 @@ class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false)
 
     // A fixed instant on a plain UTC offset: ThreeTenBP has no time-zone data registered in
     // unit tests, so anything resolving a zone id throws.
-    private val now: OffsetDateTime =
-        OffsetDateTime.of(2026, 9, 15, 12, 0, 0, 0, ZoneOffset.UTC)
+    private val now: Instant =
+        Instant.parse("2026-09-15T12:00:00Z")
 
     private fun session(
         id: String = "session-1",
-        acceptedBy: Map<String, OffsetDateTime> = emptyMap(),
-        rejectedBy: Map<String, OffsetDateTime> = emptyMap(),
-        missedBy: Map<String, OffsetDateTime> = emptyMap(),
-        endedAt: OffsetDateTime? = null,
+        acceptedBy: Map<String, Instant> = emptyMap(),
+        rejectedBy: Map<String, Instant> = emptyMap(),
+        missedBy: Map<String, Instant> = emptyMap(),
+        endedAt: Instant? = null,
     ) = CallSessionResponse(
         anonymousParticipantCount = 0,
         id = id,
@@ -74,11 +74,11 @@ class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false)
 
     private fun ringState(
         sessionId: String = "session-1",
-        acceptedBy: Map<String, OffsetDateTime> = emptyMap(),
-        rejectedBy: Map<String, OffsetDateTime> = emptyMap(),
-        missedBy: Map<String, OffsetDateTime> = emptyMap(),
-        sessionEndedAt: OffsetDateTime? = null,
-        callEndedAt: OffsetDateTime? = null,
+        acceptedBy: Map<String, Instant> = emptyMap(),
+        rejectedBy: Map<String, Instant> = emptyMap(),
+        missedBy: Map<String, Instant> = emptyMap(),
+        sessionEndedAt: Instant? = null,
+        callEndedAt: Instant? = null,
     ) = GetCallRingStateResponse(
         callCid = "default:ring-state",
         createdByUserId = "caller",
@@ -150,7 +150,7 @@ class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false)
 
     @Test
     fun `polling preserves existing websocket timestamps when both sides know a user`() = runTest {
-        val wsTime = now.minusSeconds(10)
+        val wsTime = now - 10.seconds
         val pollTime = now
         val call = callWithSession(
             session(
@@ -255,7 +255,7 @@ class CallStateRingStateTest : IntegrationTestBase(connectCoordinatorWS = false)
     @Test
     fun `an already known end is not overwritten by a later read`() = runTest {
         val call = callWithSession()
-        val earlier = now.minusSeconds(30)
+        val earlier = now - 30.seconds
 
         call.state.updateFromRingState(ringState(callEndedAt = earlier))
         call.state.updateFromRingState(ringState(callEndedAt = now))

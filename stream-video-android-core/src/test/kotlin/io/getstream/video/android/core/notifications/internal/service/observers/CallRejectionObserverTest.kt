@@ -16,7 +16,7 @@
 
 package io.getstream.video.android.core.notifications.internal.service.observers
 
-import io.getstream.android.video.generated.models.CallSessionResponse
+import io.getstream.android.video.api.generated.models.CallSessionResponse
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.RingingState
@@ -32,8 +32,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import org.threeten.bp.OffsetDateTime
 import kotlin.test.Test
+import kotlin.time.Instant
 
 class CallRejectionObserverTest {
 
@@ -45,7 +45,7 @@ class CallRejectionObserverTest {
         val ringingState = MutableStateFlow<RingingState>(RingingState.Incoming())
         val callState = mockk<CallState> {
             every { this@mockk.ringingState } returns ringingState
-            every { this@mockk.endedAt } returns MutableStateFlow<OffsetDateTime?>(null)
+            every { this@mockk.endedAt } returns MutableStateFlow<Instant?>(null)
             every { this@mockk.session } returns MutableStateFlow<CallSessionResponse?>(null)
             every { this@mockk.acceptedBy } returns MutableStateFlow(emptySet<String>())
             every { this@mockk.rejectedBy } returns MutableStateFlow(emptySet<String>())

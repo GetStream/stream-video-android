@@ -28,8 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.call.renderer.DefaultParticipantVideoRenderer
 import io.getstream.video.android.compose.ui.components.call.renderer.DefaultScreenSharingFallbackContent
@@ -79,11 +79,11 @@ internal fun LandscapeScreenSharingVideoRenderer(
     ) {
         Box(
             modifier = Modifier
-                .padding(VideoTheme.dimens.spacingXs)
-                .clip(RoundedCornerShape(16.dp))
+                .padding(StreamTokens.spacing2xs)
+                .clip(RoundedCornerShape(StreamTokens.radiusXl))
                 .fillMaxWidth()
                 .weight(0.65f)
-                .background(VideoTheme.colors.baseSheetSecondary),
+                .background(VideoTheme.colors.backgroundCoreElevation1),
         ) {
             ScreenShareVideoRenderer(
                 modifier = Modifier.fillMaxSize(),

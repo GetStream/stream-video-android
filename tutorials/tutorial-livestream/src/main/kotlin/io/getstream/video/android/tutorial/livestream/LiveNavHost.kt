@@ -43,7 +43,7 @@ fun LiveNavHost(
     NavHost(
         modifier = modifier
             .fillMaxSize()
-            .background(VideoTheme.colors.baseSheetPrimary)
+            .background(VideoTheme.colors.backgroundCoreApp)
             // keeps the content clear of the system bars, display cutouts and the keyboard
             .safeDrawingPadding(),
         navController = navController,

@@ -17,17 +17,17 @@
 package io.getstream.video.android.core.utils
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.MemberResponse
-import io.getstream.android.video.generated.models.UserResponse
+import io.getstream.android.video.api.generated.models.MemberResponse
+import io.getstream.android.video.api.generated.models.UserResponse
 import org.junit.Test
-import org.threeten.bp.OffsetDateTime
+import kotlin.time.Instant
 
 class MemberResponseToCallUserTest {
 
     @Test
     fun `toCallUser keeps the member dates`() {
-        val createdAt = OffsetDateTime.parse("2026-10-22T08:15:30.123Z")
-        val updatedAt = OffsetDateTime.parse("2026-10-22T09:00:00.456+02:00")
+        val createdAt = Instant.parse("2026-10-22T08:15:30.123Z")
+        val updatedAt = Instant.parse("2026-10-22T09:00:00.456+02:00")
         val member = MemberResponse(
             createdAt = createdAt,
             updatedAt = updatedAt,
@@ -43,7 +43,7 @@ class MemberResponseToCallUserTest {
 
         val callUser = member.toCallUser()
 
-        assertThat(callUser.createdAt!!.time).isEqualTo(createdAt.toInstant().toEpochMilli())
-        assertThat(callUser.updatedAt!!.time).isEqualTo(updatedAt.toInstant().toEpochMilli())
+        assertThat(callUser.createdAt!!.time).isEqualTo(createdAt.toEpochMilliseconds())
+        assertThat(callUser.updatedAt!!.time).isEqualTo(updatedAt.toEpochMilliseconds())
     }
 }

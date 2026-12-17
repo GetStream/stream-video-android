@@ -17,7 +17,6 @@
 package io.getstream.video.android.compose.ui.components.call.renderer.internal
 
 import app.cash.paparazzi.Paparazzi
-import io.getstream.video.android.compose.ui.MAX_PERCENT_DIFFERENCE
 import io.getstream.video.android.compose.ui.PIXEL_2_LANDSCAPE_HDPI
 import io.getstream.video.android.compose.ui.PaparazziComposeTest
 import org.junit.Rule
@@ -28,7 +27,6 @@ internal class LandscapeVideoRendererTest : PaparazziComposeTest {
     @get:Rule
     override val paparazzi = Paparazzi(
         deviceConfig = PIXEL_2_LANDSCAPE_HDPI,
-        maxPercentDifference = MAX_PERCENT_DIFFERENCE,
     )
 
     @Test
@@ -116,20 +114,6 @@ internal class LandscapeVideoRendererTest : PaparazziComposeTest {
     }
 
     @Test
-    fun `landscape participants 7`() {
-        snapshot {
-            LandscapeParticipantsPreview7()
-        }
-    }
-
-    @Test
-    fun `landscape participants 7 in dark mode`() {
-        snapshot(isInDarkMode = true) {
-            LandscapeParticipantsPreview7()
-        }
-    }
-
-    @Test
     fun `landscape screen sharing content for other participant`() {
         snapshot {
             LandscapeScreenSharingContentPreview()
@@ -140,6 +124,20 @@ internal class LandscapeVideoRendererTest : PaparazziComposeTest {
     fun `landscape screen sharing content for other participant in dark mode`() {
         snapshot(isInDarkMode = true) {
             LandscapeScreenSharingContentPreview()
+        }
+    }
+
+    @Test
+    fun `landscape participants 7`() {
+        snapshot {
+            LandscapeParticipantsPreview7()
+        }
+    }
+
+    @Test
+    fun `landscape participants 7 in dark mode`() {
+        snapshot(isInDarkMode = true) {
+            LandscapeParticipantsPreview7()
         }
     }
 

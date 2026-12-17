@@ -17,7 +17,7 @@
 package io.getstream.video.android.core.call
 
 import androidx.lifecycle.Lifecycle
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.log.taggedLogger
 import io.getstream.result.Error
 import io.getstream.result.Result
@@ -78,15 +78,15 @@ internal class EmptyRtcSession(
         logIgnored("reconnect")
     }
 
-    @Deprecated(
-        message = "Use connectInternal() which returns SfuConnectionResult instead of throwing.",
-        replaceWith = ReplaceWith("connectInternal(reconnectDetails, options)"),
-    )
-    override suspend fun connect(
+    override suspend fun connectInternal(
         reconnectDetails: ReconnectDetails?,
         options: List<PublishOption>?,
-    ) {
-        logIgnored("connect")
+    ): SfuConnectionResult {
+        logIgnored("connectInternal")
+        return SfuConnectionResult.Failure(
+            error = IllegalStateException("EmptyRtcSession has no SFU connection"),
+            cause = SfuConnectFailureCause.TerminalSocketFailure,
+        )
     }
 
     override fun setScreenShareTrack() {

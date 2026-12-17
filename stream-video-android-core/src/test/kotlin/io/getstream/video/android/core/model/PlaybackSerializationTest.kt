@@ -17,14 +17,14 @@
 package io.getstream.video.android.core.model
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.infrastructure.Serializer
-import io.getstream.android.video.generated.models.HLSPlaybackStats
-import io.getstream.android.video.generated.models.HLSPlayerEvent
-import io.getstream.android.video.generated.models.JoinCallRequest
-import io.getstream.android.video.generated.models.JoinCallResponse
-import io.getstream.android.video.generated.models.PlaybackResponse
-import io.getstream.android.video.generated.models.ReportHLSStatsRequest
-import io.getstream.android.video.generated.models.StatsOptions
+import io.getstream.android.video.api.generated.models.HLSPlaybackStats
+import io.getstream.android.video.api.generated.models.HLSPlayerEvent
+import io.getstream.android.video.api.generated.models.JoinCallRequest
+import io.getstream.android.video.api.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.PlaybackResponse
+import io.getstream.android.video.api.generated.models.ReportHLSStatsRequest
+import io.getstream.android.video.api.generated.models.StatsOptions
+import io.getstream.android.video.internal.generated.infrastructure.Serializer
 import org.junit.Test
 
 class PlaybackSerializationTest {
@@ -174,9 +174,11 @@ class PlaybackSerializationTest {
                     "hls": { "auto_on": false, "enabled": true, "quality_tracks": ["720p"] },
                     "rtmp": { "enabled": false, "quality": "720p" }
                   },
+                  "encryption": { "mode": "disabled" },
                   "frame_recording": { "capture_interval_in_seconds": 0, "mode": "available" },
                   "geofencing": { "names": [] },
                   "individual_recording": { "mode": "available" },
+                  "lifecycle": { "mode": "reusable" },
                   "limits": {},
                   "raw_recording": { "mode": "available" },
                   "recording": { "audio_only": false, "mode": "available", "quality": "720p" },

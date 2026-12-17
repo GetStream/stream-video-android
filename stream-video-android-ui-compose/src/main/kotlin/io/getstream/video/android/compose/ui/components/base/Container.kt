@@ -20,18 +20,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.Dp
+import io.getstream.android.core.annotations.StreamInternalApi
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
 
 @Composable
+@OptIn(StreamInternalApi::class)
 public fun GenericContainer(
     modifier: Modifier = Modifier,
-    background: Color = VideoTheme.colors.buttonPrimaryDefault,
-    roundness: Dp = VideoTheme.dimens.roundnessL,
+    background: Color = VideoTheme.colors.buttonSecondaryBg,
+    roundness: CornerSize = CornerSize(StreamTokens.radius3xl),
     content: @Composable BoxScope.() -> Unit,
 ): Unit = Box(
     modifier = modifier
@@ -39,6 +42,6 @@ public fun GenericContainer(
             color = background,
             shape = RoundedCornerShape(roundness),
         )
-        .padding(VideoTheme.dimens.spacingXs),
+        .padding(StreamTokens.spacing2xs),
     content = content,
 )

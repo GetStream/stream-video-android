@@ -17,13 +17,13 @@
 package io.getstream.video.android.core.call.components
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.CallSessionResponse
-import io.getstream.android.video.generated.models.CallSettingsResponse
-import io.getstream.android.video.generated.models.JoinCallResponse
-import io.getstream.android.video.generated.models.OwnCapability
-import io.getstream.android.video.generated.models.PlaybackResponse
-import io.getstream.android.video.generated.models.RingCallRequest
-import io.getstream.android.video.generated.models.RingCallResponse
+import io.getstream.android.video.api.generated.models.CallSessionResponse
+import io.getstream.android.video.api.generated.models.CallSettingsResponse
+import io.getstream.android.video.api.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.PlaybackResponse
+import io.getstream.android.video.api.generated.models.RingCallRequest
+import io.getstream.android.video.api.generated.models.RingCallResponse
 import io.getstream.result.Error
 import io.getstream.result.Result.Failure
 import io.getstream.result.Result.Success
@@ -85,14 +85,13 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import org.threeten.bp.OffsetDateTime
-import org.threeten.bp.ZoneOffset
 import retrofit2.HttpException
 import retrofit2.Response
 import stream.video.sfu.models.PublishOption
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
 import kotlin.test.assertFailsWith
+import kotlin.time.Instant
 import okhttp3.Response as OkHttpResponse
 
 /**
@@ -2197,7 +2196,7 @@ class CallJoinCoordinatorTest {
         advanceUntilIdle()
         verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
 
-        callSessionFlow.value = callSession(endedAt = OffsetDateTime.of(2026, 1, 2, 0, 0, 0, 0, ZoneOffset.UTC))
+        callSessionFlow.value = callSession(endedAt = Instant.parse("2026-01-02T00:00:00Z"))
         advanceUntilIdle()
 
         verify(exactly = 1) {
@@ -2214,7 +2213,7 @@ class CallJoinCoordinatorTest {
     fun `an end time already set at HLS join does not leave the call`() = runTest(
         testDispatcher,
     ) {
-        val previousEnd = OffsetDateTime.of(2026, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC)
+        val previousEnd = Instant.parse("2026-01-01T00:00:00Z")
         callSessionFlow.value = callSession(endedAt = previousEnd)
         stubHlsPlayback()
 
@@ -2238,7 +2237,7 @@ class CallJoinCoordinatorTest {
         coordinator().join(enableHlsPlayback = true)
         advanceUntilIdle()
         callSessionFlow.value = callSession(
-            liveEndedAt = OffsetDateTime.of(2026, 1, 2, 0, 0, 0, 0, ZoneOffset.UTC),
+            liveEndedAt = Instant.parse("2026-01-02T00:00:00Z"),
         )
         advanceUntilIdle()
 
@@ -2368,8 +2367,8 @@ class CallJoinCoordinatorTest {
     }
 
     private fun callSession(
-        endedAt: OffsetDateTime? = null,
-        liveEndedAt: OffsetDateTime? = null,
+        endedAt: Instant? = null,
+        liveEndedAt: Instant? = null,
     ): CallSessionResponse = mockk(relaxed = true) {
         every { this@mockk.endedAt } returns endedAt
         every { this@mockk.liveEndedAt } returns liveEndedAt

@@ -37,8 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.call.renderer.DefaultParticipantVideoRenderer
 import io.getstream.video.android.compose.ui.components.call.renderer.DefaultScreenSharingFallbackContent
@@ -89,7 +89,7 @@ internal fun PortraitScreenSharingVideoRenderer(
         ?.collectAsStateWithLifecycle(initialValue = false)
         ?: remember { mutableStateOf(false) }
 
-    val paddedModifier = modifier.padding(VideoTheme.dimens.spacingXXs)
+    val paddedModifier = modifier.padding(StreamTokens.spacing3xs)
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         LazyVerticalGrid(
             modifier = Modifier.fillMaxSize(),
@@ -143,12 +143,12 @@ private fun BoxWithConstraintsScope.ScreenSharingContent(
     }
     Column(
         modifier = modifier
-            .padding(VideoTheme.dimens.spacingXXs),
+            .padding(StreamTokens.spacing3xs),
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(VideoTheme.colors.baseSheetSecondary)
+                .clip(RoundedCornerShape(StreamTokens.radiusXl))
+                .background(VideoTheme.colors.backgroundCoreElevation1)
                 .fillMaxWidth()
                 .height(itemHeight),
         ) {

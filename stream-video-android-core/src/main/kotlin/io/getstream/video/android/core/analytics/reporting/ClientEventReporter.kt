@@ -17,8 +17,8 @@
 package io.getstream.video.android.core.analytics.reporting
 
 import android.util.Log
-import io.getstream.android.video.generated.apis.ProductvideoApi
-import io.getstream.android.video.generated.models.ClientEvent
+import io.getstream.android.video.api.generated.models.ClientEvent
+import io.getstream.android.video.internal.generated.apis.ProductvideoApi
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.BuildConfig
 import io.getstream.video.android.core.analytics.call.observer.VideoAnalyticsIceState
@@ -37,12 +37,12 @@ import io.getstream.video.android.core.analytics.reporting.model.StageId
 import io.getstream.video.android.core.header.HeadersUtil
 import io.getstream.video.android.core.ringing.RingJoinSource
 import io.getstream.video.android.core.socket.common.scope.UserScope
+import io.getstream.webrtc.PeerConnection
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import org.webrtc.PeerConnection
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -617,7 +617,6 @@ internal class ClientEventReporter(
                 peerConnection = session.peerConnectionRole,
                 iceState = iceState,
                 wasPreviouslyConnected = session.wasPreviouslyConnected,
-                userSessionId = session.userSessionId,
                 joinStageAttemptId = session.joinStageAttemptIdSnapshot,
                 joinReason = session.joinReason,
             )

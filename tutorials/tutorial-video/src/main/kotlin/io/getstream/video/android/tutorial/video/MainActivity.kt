@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(VideoTheme.colors.baseSenary)
+                        .background(VideoTheme.colors.borderCoreDefault)
                         // keeps the content clear of the system bars and display cutouts
                         .safeDrawingPadding()
                         .onSizeChanged { parentSize = it },
@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.padding(30.dp),
                             text = "Couldn't join the call: $error",
                             fontSize = 20.sp,
-                            color = VideoTheme.colors.basePrimary,
+                            color = VideoTheme.colors.textPrimary,
                             textAlign = TextAlign.Center,
                         )
                     } else if (remoteParticipant != null) {
@@ -115,14 +115,14 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 text = "waiting for a remote participant...",
                                 fontSize = 30.sp,
-                                color = VideoTheme.colors.basePrimary,
+                                color = VideoTheme.colors.textPrimary,
                             )
                         } else {
                             Text(
                                 modifier = Modifier.padding(30.dp),
                                 text = "Join call ${call.id} in your browser to see the video here",
                                 fontSize = 30.sp,
-                                color = VideoTheme.colors.basePrimary,
+                                color = VideoTheme.colors.textPrimary,
                                 textAlign = TextAlign.Center,
                             )
                         }

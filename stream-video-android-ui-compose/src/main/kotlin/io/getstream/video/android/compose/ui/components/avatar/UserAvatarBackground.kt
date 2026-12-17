@@ -18,8 +18,10 @@ package io.getstream.video.android.compose.ui.components.avatar
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,10 +29,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.model.User
 
 /**
@@ -40,15 +40,14 @@ import io.getstream.video.android.model.User
  * @param userImage The URL of the image to be displayed. Usually [User.image].
  * @param userName The name to be used for the initials fallback. Usually [User.name].
  * @param shape The shape of the avatar. `CircleShape` by default.
- * @param avatarSize The size of the avatar.
+ * @param avatarSize The size of the avatar. In a container smaller than twice this size, the avatar
+ * shrinks to half of the container's shorter side.
  * @param imageScale The scale rule used for the image. `Crop` by default.
  * @param imageDescription The image content description for accessibility. `Null` by default.
  * @param imageRequestSize The image size to be requested. Original size by default.
  * @param loadingPlaceholder Placeholder image to be displayed while loading the remote image.
  * @param previewModePlaceholder Placeholder image to be displayed in Compose previews (IDE).
- * @param textStyle The [TextStyle] to be used for the initials text fallback. The `fontSize`, `fontFamily` and `fontWeight` properties are used.
- * If the font size is too large, it will be gradually decreased automatically.
- * @param textOffset Offset to be applied to the initials text.
+ * @param textStyle The typography of the initials fallback, or null to pick one from the avatar size.
  *
  * @see [UserAvatar]
  */
@@ -57,20 +56,19 @@ public fun UserAvatarBackground(
     modifier: Modifier = Modifier,
     userImage: String?,
     userName: String?,
-    shape: Shape = VideoTheme.shapes.circle,
-    avatarSize: Dp = VideoTheme.dimens.genericMax,
+    shape: Shape = CircleShape,
+    avatarSize: Dp = 100.dp,
     imageScale: ContentScale = ContentScale.Crop,
     imageDescription: String? = null,
     imageRequestSize: IntSize = IntSize(DEFAULT_IMAGE_SIZE, DEFAULT_IMAGE_SIZE),
     @DrawableRes loadingPlaceholder: Int? = LocalAvatarPreviewProvider.getLocalAvatarLoadingPlaceholder(),
     @DrawableRes previewModePlaceholder: Int = LocalAvatarPreviewProvider.getLocalAvatarPreviewPlaceholder(),
-    textStyle: TextStyle = VideoTheme.typography.titleM,
-    textOffset: DpOffset = DpOffset(0.dp, 0.dp),
+    textStyle: TextStyle? = null,
 ) {
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
-                .size(avatarSize)
+                .size(minOf(avatarSize, minOf(maxWidth, maxHeight) / 2))
                 .align(Alignment.Center),
         ) {
             UserAvatar(
@@ -83,7 +81,6 @@ public fun UserAvatarBackground(
                 loadingPlaceholder = loadingPlaceholder,
                 previewModePlaceholder = previewModePlaceholder,
                 textStyle = textStyle,
-                textOffset = textOffset,
             )
         }
     }

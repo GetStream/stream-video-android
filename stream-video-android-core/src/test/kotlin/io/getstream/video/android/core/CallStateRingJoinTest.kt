@@ -17,9 +17,9 @@
 package io.getstream.video.android.core
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.CallSessionResponse
-import io.getstream.android.video.generated.models.GetCallRingStateResponse
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.CallSessionResponse
+import io.getstream.android.video.api.generated.models.GetCallRingStateResponse
+import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.result.Result
 import io.getstream.video.android.core.base.TestBase
 import io.getstream.video.android.core.base.toResponse
@@ -42,10 +42,9 @@ import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.threeten.bp.OffsetDateTime
-import org.threeten.bp.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 /**
  * What an outgoing ring does with an accept it learned by polling.
@@ -97,10 +96,10 @@ internal class CallStateRingJoinTest : TestBase() {
         )
     }
 
-    private val at: OffsetDateTime = OffsetDateTime.of(2026, 9, 16, 12, 0, 0, 0, ZoneOffset.UTC)
+    private val at: Instant = Instant.parse("2026-09-16T12:00:00Z")
 
     private fun ringState(
-        acceptedBy: Map<String, OffsetDateTime>,
+        acceptedBy: Map<String, Instant>,
         sessionId: String = "session-1",
     ) = GetCallRingStateResponse(
         callCid = "default:ring-join-test",

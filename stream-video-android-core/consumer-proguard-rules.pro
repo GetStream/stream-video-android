@@ -5,8 +5,8 @@
 
 -keep class com.squareup.moshi.JsonReader
 -keep class com.squareup.moshi.JsonAdapter
-# Video parses JSON through Moshi codegen adapters. It does not ship kotlin-reflect.
 
+# Video parses JSON through Moshi codegen adapters. It does not ship kotlin-reflect.
 ## Moshi model classes
 # Generated models use @JsonClass(generateAdapter = true). Moshi loads
 # ClassNameJsonAdapter by name, and its own rules keep those adapters.
@@ -74,3 +74,6 @@
 -keep class io.getstream.android.push.delegate.PushDelegate { *; }
 -keep class io.getstream.android.push.delegate.AndroidPushDelegateProvider { *; }
 -keep class io.getstream.android.push.permissions.PushPermissionsInitializer { *; }
+
+# Repackaged WebRTC 156.0.7 ships its own consumer rules for io.getstream.webrtc
+# and org.jni_zero. Do not keep those packages here.

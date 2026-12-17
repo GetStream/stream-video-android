@@ -18,69 +18,77 @@ package io.getstream.video.android.core
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.os.Looper
 import androidx.collection.LruCache
 import androidx.lifecycle.Lifecycle
+import io.getstream.android.core.api.StreamClient
+import io.getstream.android.core.api.authentication.StreamTokenProvider
+import io.getstream.android.core.api.model.connection.StreamConnectionState
+import io.getstream.android.core.api.model.value.StreamToken
+import io.getstream.android.core.api.model.value.StreamUserId
+import io.getstream.android.core.api.socket.listeners.StreamClientListener
+import io.getstream.android.core.api.subscribe.StreamSubscription
 import io.getstream.android.push.PushDevice
-import io.getstream.android.video.generated.models.AcceptCallResponse
-import io.getstream.android.video.generated.models.BlockUserRequest
-import io.getstream.android.video.generated.models.BlockUserResponse
-import io.getstream.android.video.generated.models.CallAcceptedEvent
-import io.getstream.android.video.generated.models.CallRequest
-import io.getstream.android.video.generated.models.CallRingEvent
-import io.getstream.android.video.generated.models.CallSettingsRequest
-import io.getstream.android.video.generated.models.CollectUserFeedbackRequest
-import io.getstream.android.video.generated.models.CreateGuestRequest
-import io.getstream.android.video.generated.models.CreateGuestResponse
-import io.getstream.android.video.generated.models.GetCallResponse
-import io.getstream.android.video.generated.models.GetCallRingStateResponse
-import io.getstream.android.video.generated.models.GetOrCreateCallRequest
-import io.getstream.android.video.generated.models.GetOrCreateCallResponse
-import io.getstream.android.video.generated.models.GoLiveRequest
-import io.getstream.android.video.generated.models.GoLiveResponse
-import io.getstream.android.video.generated.models.JoinCallRequest
-import io.getstream.android.video.generated.models.JoinCallResponse
-import io.getstream.android.video.generated.models.KickUserRequest
-import io.getstream.android.video.generated.models.ListRecordingsResponse
-import io.getstream.android.video.generated.models.ListTranscriptionsResponse
-import io.getstream.android.video.generated.models.MemberRequest
-import io.getstream.android.video.generated.models.MuteUsersResponse
-import io.getstream.android.video.generated.models.PinRequest
-import io.getstream.android.video.generated.models.QueryCallMembersRequest
-import io.getstream.android.video.generated.models.QueryCallMembersResponse
-import io.getstream.android.video.generated.models.QueryCallsRequest
-import io.getstream.android.video.generated.models.RejectCallRequest
-import io.getstream.android.video.generated.models.RejectCallResponse
-import io.getstream.android.video.generated.models.ReportHLSStatsRequest
-import io.getstream.android.video.generated.models.ReportHLSStatsResponse
-import io.getstream.android.video.generated.models.RequestPermissionRequest
-import io.getstream.android.video.generated.models.RingCallRequest
-import io.getstream.android.video.generated.models.RingCallResponse
-import io.getstream.android.video.generated.models.SendCallEventRequest
-import io.getstream.android.video.generated.models.SendCallEventResponse
-import io.getstream.android.video.generated.models.SendReactionRequest
-import io.getstream.android.video.generated.models.SendReactionResponse
-import io.getstream.android.video.generated.models.StartClosedCaptionsRequest
-import io.getstream.android.video.generated.models.StartClosedCaptionsResponse
-import io.getstream.android.video.generated.models.StartHLSBroadcastingResponse
-import io.getstream.android.video.generated.models.StartRecordingRequest
-import io.getstream.android.video.generated.models.StartTranscriptionRequest
-import io.getstream.android.video.generated.models.StartTranscriptionResponse
-import io.getstream.android.video.generated.models.StopClosedCaptionsRequest
-import io.getstream.android.video.generated.models.StopClosedCaptionsResponse
-import io.getstream.android.video.generated.models.StopLiveRequest
-import io.getstream.android.video.generated.models.StopLiveResponse
-import io.getstream.android.video.generated.models.StopTranscriptionRequest
-import io.getstream.android.video.generated.models.StopTranscriptionResponse
-import io.getstream.android.video.generated.models.UnblockUserRequest
-import io.getstream.android.video.generated.models.UnpinRequest
-import io.getstream.android.video.generated.models.UpdateCallMembersRequest
-import io.getstream.android.video.generated.models.UpdateCallMembersResponse
-import io.getstream.android.video.generated.models.UpdateCallRequest
-import io.getstream.android.video.generated.models.UpdateCallResponse
-import io.getstream.android.video.generated.models.UpdateUserPermissionsResponse
-import io.getstream.android.video.generated.models.UserRequest
-import io.getstream.android.video.generated.models.VideoEvent
-import io.getstream.android.video.generated.models.WSCallEvent
+import io.getstream.android.video.api.generated.models.AcceptCallResponse
+import io.getstream.android.video.api.generated.models.BlockUserRequest
+import io.getstream.android.video.api.generated.models.BlockUserResponse
+import io.getstream.android.video.api.generated.models.CallAcceptedEvent
+import io.getstream.android.video.api.generated.models.CallRequest
+import io.getstream.android.video.api.generated.models.CallRingEvent
+import io.getstream.android.video.api.generated.models.CallSettingsRequest
+import io.getstream.android.video.api.generated.models.CollectUserFeedbackRequest
+import io.getstream.android.video.api.generated.models.CreateGuestRequest
+import io.getstream.android.video.api.generated.models.CreateGuestResponse
+import io.getstream.android.video.api.generated.models.GetCallResponse
+import io.getstream.android.video.api.generated.models.GetCallRingStateResponse
+import io.getstream.android.video.api.generated.models.GetOrCreateCallRequest
+import io.getstream.android.video.api.generated.models.GetOrCreateCallResponse
+import io.getstream.android.video.api.generated.models.GoLiveRequest
+import io.getstream.android.video.api.generated.models.GoLiveResponse
+import io.getstream.android.video.api.generated.models.JoinCallRequest
+import io.getstream.android.video.api.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.KickUserRequest
+import io.getstream.android.video.api.generated.models.ListRecordingsResponse
+import io.getstream.android.video.api.generated.models.ListTranscriptionsResponse
+import io.getstream.android.video.api.generated.models.MemberRequest
+import io.getstream.android.video.api.generated.models.MuteUsersResponse
+import io.getstream.android.video.api.generated.models.PinRequest
+import io.getstream.android.video.api.generated.models.QueryCallMembersRequest
+import io.getstream.android.video.api.generated.models.QueryCallMembersResponse
+import io.getstream.android.video.api.generated.models.QueryCallsRequest
+import io.getstream.android.video.api.generated.models.RejectCallRequest
+import io.getstream.android.video.api.generated.models.RejectCallResponse
+import io.getstream.android.video.api.generated.models.ReportHLSStatsRequest
+import io.getstream.android.video.api.generated.models.ReportHLSStatsResponse
+import io.getstream.android.video.api.generated.models.RequestPermissionRequest
+import io.getstream.android.video.api.generated.models.RingCallRequest
+import io.getstream.android.video.api.generated.models.RingCallResponse
+import io.getstream.android.video.api.generated.models.SendCallEventRequest
+import io.getstream.android.video.api.generated.models.SendCallEventResponse
+import io.getstream.android.video.api.generated.models.SendVideoReactionRequest
+import io.getstream.android.video.api.generated.models.SendVideoReactionResponse
+import io.getstream.android.video.api.generated.models.StartClosedCaptionsRequest
+import io.getstream.android.video.api.generated.models.StartClosedCaptionsResponse
+import io.getstream.android.video.api.generated.models.StartHLSBroadcastingResponse
+import io.getstream.android.video.api.generated.models.StartRecordingRequest
+import io.getstream.android.video.api.generated.models.StartTranscriptionRequest
+import io.getstream.android.video.api.generated.models.StartTranscriptionResponse
+import io.getstream.android.video.api.generated.models.StopClosedCaptionsRequest
+import io.getstream.android.video.api.generated.models.StopClosedCaptionsResponse
+import io.getstream.android.video.api.generated.models.StopLiveRequest
+import io.getstream.android.video.api.generated.models.StopLiveResponse
+import io.getstream.android.video.api.generated.models.StopTranscriptionRequest
+import io.getstream.android.video.api.generated.models.StopTranscriptionResponse
+import io.getstream.android.video.api.generated.models.UnblockUserRequest
+import io.getstream.android.video.api.generated.models.UnpinRequest
+import io.getstream.android.video.api.generated.models.UpdateCallMembersRequest
+import io.getstream.android.video.api.generated.models.UpdateCallMembersResponse
+import io.getstream.android.video.api.generated.models.UpdateCallRequest
+import io.getstream.android.video.api.generated.models.UpdateCallResponse
+import io.getstream.android.video.api.generated.models.UpdateUserPermissionsResponse
+import io.getstream.android.video.api.generated.models.UserRequest
+import io.getstream.android.video.api.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.WSCallEvent
 import io.getstream.log.taggedLogger
 import io.getstream.result.Error
 import io.getstream.result.Result
@@ -90,8 +98,8 @@ import io.getstream.video.android.core.analytics.AnalyticsModule
 import io.getstream.video.android.core.audio.AudioExecutionContext
 import io.getstream.video.android.core.call.CallBusyHandler
 import io.getstream.video.android.core.call.hls.HlsPlayerFactory
+import io.getstream.video.android.core.dispatchers.DispatcherProvider
 import io.getstream.video.android.core.errors.VideoErrorCode
-import io.getstream.video.android.core.events.VideoEventListener
 import io.getstream.video.android.core.filter.Filters
 import io.getstream.video.android.core.filter.toMap
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
@@ -117,15 +125,12 @@ import io.getstream.video.android.core.permission.android.DefaultStreamPermissio
 import io.getstream.video.android.core.permission.android.StreamPermissionCheck
 import io.getstream.video.android.core.recording.RecordingType
 import io.getstream.video.android.core.ringing.RingStatePollingConfig
-import io.getstream.video.android.core.socket.ErrorResponse
 import io.getstream.video.android.core.socket.common.scope.ClientScope
-import io.getstream.video.android.core.socket.common.token.RepositoryTokenProvider
-import io.getstream.video.android.core.socket.common.token.TokenProvider
 import io.getstream.video.android.core.socket.common.token.TokenRepository
-import io.getstream.video.android.core.socket.coordinator.state.VideoSocketState
 import io.getstream.video.android.core.sounds.CallSoundAndVibrationPlayer
+import io.getstream.video.android.core.sounds.MutedRingingConfig
 import io.getstream.video.android.core.sounds.RingingCallVibrationConfig
-import io.getstream.video.android.core.sounds.Sounds
+import io.getstream.video.android.core.sounds.RingingConfig
 import io.getstream.video.android.core.user.StreamUserRepositoryImpl
 import io.getstream.video.android.core.user.WritableUserRepository
 import io.getstream.video.android.core.utils.LatencyResult
@@ -141,23 +146,29 @@ import io.getstream.video.android.model.ApiKey
 import io.getstream.video.android.model.Device
 import io.getstream.video.android.model.User
 import io.getstream.video.android.model.UserType
+import io.getstream.webrtc.ManagedAudioProcessingFactory
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -168,7 +179,6 @@ import kotlinx.serialization.json.intOrNull
 import okhttp3.Callback
 import okhttp3.Request
 import okhttp3.Response
-import org.webrtc.ManagedAudioProcessingFactory
 import retrofit2.HttpException
 import java.io.IOException
 import java.util.*
@@ -183,6 +193,10 @@ internal const val defaultAudioUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION
 /**
  * @param lifecycle The lifecycle used to observe changes in the process
  */
+// Upper bound for the StreamClient disconnect during cleanup(), so a disconnect that never
+// completes cannot keep the detached teardown coroutine, and with it this client, alive forever.
+private const val CLEANUP_DISCONNECT_TIMEOUT_MS = 10_000L
+
 internal class StreamVideoClient internal constructor(
     override val context: Context,
     internal val scope: CoroutineScope = ClientScope(),
@@ -191,13 +205,17 @@ internal class StreamVideoClient internal constructor(
     internal var token: String,
     private val lifecycle: Lifecycle,
     internal val coordinatorConnectionModule: CoordinatorConnectionModule,
+    internal val streamClient: StreamClient,
     internal val tokenRepository: TokenRepository,
-    internal val tokenProvider: TokenProvider = RepositoryTokenProvider(tokenRepository),
+    internal val tokenProvider: StreamTokenProvider = StreamTokenProvider {
+        StreamToken.fromString(tokenRepository.getToken().ifBlank { token })
+    },
     internal val streamNotificationManager: StreamNotificationManager,
     internal val userRepository: WritableUserRepository = StreamUserRepositoryImpl(initialUser),
     internal val enableCallNotificationUpdates: Boolean,
     internal val callServiceConfigRegistry: CallServiceConfigRegistry = CallServiceConfigRegistry(),
-    internal val sounds: Sounds,
+    internal val ringingConfig: RingingConfig,
+    internal val mutedRingingConfig: MutedRingingConfig? = null,
     internal val vibrationConfig: RingingCallVibrationConfig,
     internal val permissionCheck: StreamPermissionCheck = DefaultStreamPermissionCheck(),
     internal val crashOnMissingPermission: Boolean = false,
@@ -223,6 +241,7 @@ internal class StreamVideoClient internal constructor(
      * [Call.updatePreferredPublishOptions].
      */
     internal val preferredVideoPublishOptions: PreferredVideoPublishOptions? = null,
+    internal val cleanupDisconnectTimeoutMs: Long = CLEANUP_DISCONNECT_TIMEOUT_MS,
 ) : StreamVideo, NotificationHandler by streamNotificationManager {
 
     private var locationJob: Deferred<Result<String>>? = null
@@ -250,7 +269,10 @@ internal class StreamVideoClient internal constructor(
         get() = userRepository.user.id
 
     private val logger by taggedLogger("Call:StreamVideo")
-    private var subscriptions = mutableSetOf<EventSubscription>()
+
+    private val _events = MutableSharedFlow<VideoEvent>(extraBufferCapacity = 150)
+    public override val events: SharedFlow<VideoEvent> = _events.asSharedFlow()
+
     private var calls = mutableMapOf<String, Call>()
     private val destroyedCalls = LruCache<Int, Call>(100)
     internal val callSoundAndVibrationPlayer = CallSoundAndVibrationPlayer(context)
@@ -259,7 +281,26 @@ internal class StreamVideoClient internal constructor(
 
     internal fun getAudioContext(): AudioExecutionContext = audioExecutionContext
 
-    val socketImpl = coordinatorConnectionModule.socketConnection
+    private var streamClientSubscription: StreamSubscription? = null
+
+    private val streamClientListener = object : StreamClientListener {
+        override fun onEvent(event: Any) {
+            if (event is VideoEvent) {
+                fireEvent(event)
+            } else {
+                logger.e { "[onEvent] non-VideoEvent received: ${event::class.simpleName}" }
+            }
+        }
+
+        override fun onState(state: StreamConnectionState) {
+            this@StreamVideoClient.state.handleStreamState(state)
+        }
+
+        override fun onError(err: Throwable) {
+            logger.e(err) { "[StreamClient] error" }
+        }
+    }
+
     fun onCallCleanUp(call: Call) {
         if (enableCallUpdatesAfterLeave) {
             logger.d { "[cleanup] Call updates are required, preserve the instance: ${call.cid}" }
@@ -273,8 +314,34 @@ internal class StreamVideoClient internal constructor(
         // remove all cached calls
         calls.clear()
         destroyedCalls.evictAll()
-        // stop all running coroutines
-        scope.cancel()
+        // cancel the StreamClient subscription before tearing down the socket
+        streamClientSubscription?.cancel()
+        streamClientSubscription = null
+        // Disconnect the StreamClient socket, then cancel the scope. The StreamClient runs its
+        // internals (the disconnect included) on this same `scope`, so the scope must stay alive
+        // until the disconnect has finished. On the main thread the disconnect runs on a detached
+        // IO coroutine, so the socket teardown never blocks the UI. The suspend call is bridged
+        // because cleanup() is non-suspending public API.
+        val disconnectStreamClientThenCancelScope: suspend () -> Unit = {
+            runCatching {
+                withTimeoutOrNull(cleanupDisconnectTimeoutMs) {
+                    streamClient.disconnect().getOrThrow()
+                } ?: logger.e {
+                    "[cleanup] StreamClient.disconnect timed out " +
+                        "after ${cleanupDisconnectTimeoutMs}ms"
+                }
+            }.onFailure { logger.e(it) { "[cleanup] StreamClient.disconnect failed" } }
+            scope.cancel()
+        }
+        val mainLooper = Looper.getMainLooper()
+        if (mainLooper != null && Looper.myLooper() === mainLooper) {
+            CoroutineScope(SupervisorJob() + DispatcherProvider.IO)
+                .launch(CoroutineName("cleanup#streamClient.disconnect")) {
+                    disconnectStreamClientThenCancelScope()
+                }
+        } else {
+            runBlocking { disconnectStreamClientThenCancelScope() }
+        }
         // call cleanup on the active call
         val activeCall = state.activeCall.value
         // Stop the call service if it was running
@@ -342,12 +409,16 @@ internal class StreamVideoClient internal constructor(
                 apiCall()
             } catch (e: HttpException) {
                 val parsedError = parseError(e)
-                // Retry once with a new token if the token is expired
-                if (parsedError.isAuthError()) {
-                    val newToken = tokenProvider.loadToken()
+                // Retry once with a new token if the token is expired. Anonymous users have no
+                // provider to refresh from (AnonymousStreamTokenProvider always throws), so the
+                // original auth error is the result instead of a confusing IllegalStateException.
+                // REST-side: tokenRepository update stays for CoordinatorAuthInterceptor until
+                // HTTP is unified through core. WS-side: handled by core's StreamTokenManager
+                // via the StreamTokenProvider wired at builder time.
+                if (parsedError.isAuthError() && user.type != UserType.Anonymous) {
+                    val newToken = tokenProvider.loadToken(StreamUserId.fromString(userId)).rawValue
                     tokenRepository.updateToken(newToken)
                     token = newToken
-                    coordinatorConnectionModule.updateToken(newToken)
                     apiCall()
                 } else {
                     logger.e(e) { "[apiCall] HTTP error: ${parsedError.message}" }
@@ -447,61 +518,30 @@ internal class StreamVideoClient internal constructor(
         )
     }
 
-    public override fun subscribeFor(
-        vararg eventTypes: Class<out VideoEvent>,
-        listener: VideoEventListener<VideoEvent>,
-    ): EventSubscription {
-        val filter = { event: VideoEvent ->
-            eventTypes.any { type -> type.isInstance(event) }
-        }
-        val sub = EventSubscription(listener, filter)
-        subscriptions.add(sub)
-        return sub
-    }
-
-    public override fun subscribe(
-        listener: VideoEventListener<VideoEvent>,
-    ): EventSubscription {
-        val sub = EventSubscription(listener)
-        subscriptions.add(sub)
-        return sub
-    }
-
     override suspend fun connectIfNotAlreadyConnected() = safeSuspendingCall {
-        coordinatorConnectionModule.socketConnection.connect(user)
+        // Anonymous users never open a coordinator socket (iOS parity).
+        if (user.type == UserType.Anonymous) return@safeSuspendingCall
+        if (streamClient.connectionState.value !is StreamConnectionState.Connected) {
+            streamClient.connect()
+        }
     }
 
     init {
-        // listen to socket events and errors
-        scope.launch(CoroutineName("init#coordinatorSocket.events.collect")) {
-            coordinatorConnectionModule.socketConnection.events().collect {
-                fireEvent(it)
-            }
-        }
+        // Subscribe once to the StreamClient's listener stream. Events cast to VideoEvent
+        // are forwarded to the existing fireEvent(...) dispatch pipeline; connection state
+        // routes through ClientState.handleStreamState (see streamClientListener.onState).
+        streamClientSubscription = streamClient.subscribe(streamClientListener).getOrThrow()
+
+        // Coordinator WS analytics now observe core's StreamClient connection state
+        // (legacy VideoSocketState flow was removed with CoordinatorSocketConnection).
         scope.launch {
-            coordinatorConnectionModule.socketConnection.state().collect {
-                state.handleState(it)
-            }
+            analytics.coordinatorAnalytics.startObserver(streamClient.connectionState)
         }
-
-        scope.launch {
-            analytics.coordinatorAnalytics
-                .startObserver(coordinatorConnectionModule.socketConnection.state())
-        }
-
-        scope.launch(CoroutineName("init#coordinatorSocket.errors.collect")) {
-            coordinatorConnectionModule.socketConnection.errors().collect { error ->
-                state.handleError(error.streamError)
-            }
-        }
-
-        scope.launch(CoroutineName("init#coordinatorSocket.connectionState.collect")) {
-            coordinatorConnectionModule.socketConnection.state().collect { it ->
-                // If the socket is reconnected then we have a new connection ID.
-                // We need to re-watch every watched call with the new connection ID
-                // (otherwise the WS events will stop)
+        // Re-watch active calls whenever the coordinator socket (re)connects.
+        scope.launch(CoroutineName("init#streamClient.connectionState.collect")) {
+            streamClient.connectionState.collect { coreState ->
                 val watchedCalls = calls
-                if (it is VideoSocketState.Connected && watchedCalls.isNotEmpty()) {
+                if (coreState is StreamConnectionState.Connected && watchedCalls.isNotEmpty()) {
                     val filter = Filters.`in`("cid", watchedCalls.values.map { it.cid }).toMap()
                     queryCalls(filters = filter, watch = true).also {
                         if (it is Failure) {
@@ -565,39 +605,25 @@ internal class StreamVideoClient internal constructor(
 
     override suspend fun connectAsync(): Deferred<Result<Long>> {
         return scope.async {
-            // wait for the guest user setup if we're using guest users
-            guestUserJob?.await()
-            try {
-                val startTime = System.currentTimeMillis()
-                socketImpl.connect(user)
-                val duration = System.currentTimeMillis() - startTime
-                Success(duration)
-            } catch (e: ErrorResponse) {
-                if (e.code == VideoErrorCode.TOKEN_EXPIRED.code) {
-                    refreshToken(e)
-                    Failure(Error.GenericError("Initialize error. Token expired."))
-                } else {
-                    Failure(Error.ThrowableError("Error to connect user", e))
-                }
-            } catch (e: Throwable) {
-                Failure(Error.ThrowableError("Error to connect user", e))
+            // Anonymous users never open a coordinator socket. Fail fast without
+            // touching the network — iOS parity with `connectUser` throwing MissingPermissions.
+            if (user.type == UserType.Anonymous) {
+                return@async Failure(
+                    Error.GenericError("Anonymous users cannot connect to the coordinator WS."),
+                )
             }
+            val startTime = System.currentTimeMillis()
+            val result = streamClient.connect()
+            val duration = System.currentTimeMillis() - startTime
+            result.fold(
+                onSuccess = { Success(duration) },
+                onFailure = { Failure(Error.ThrowableError("Error to connect user", it)) },
+            )
         }
     }
 
     override suspend fun connect(): Result<Long> {
         return connectAsync().await()
-    }
-
-    private suspend fun refreshToken(error: Throwable) {
-        tokenProvider?.let {
-            val newToken = tokenProvider.loadToken()
-            coordinatorConnectionModule.updateToken(newToken)
-
-            logger.d { "[refreshToken] Token has been refreshed" }
-
-            socketImpl.reconnect(user, true)
-        }
     }
 
     /**
@@ -607,6 +633,7 @@ internal class StreamVideoClient internal constructor(
         return streamNotificationManager.deleteDevice(device)
     }
 
+    // TODO : Check if we need this block in v2
     fun setupGuestUser(user: User) {
         coordinatorConnectionModule.updateToken("")
         guestUserJob = scope.async {
@@ -657,8 +684,8 @@ internal class StreamVideoClient internal constructor(
      */
 
     /**
-     * Internal function that fires the event. It starts by updating client state and call state
-     * After that it loops over the subscriptions and calls their listener
+     * Internal function that fires the event. It updates the client state, emits the event to
+     * [events], then forwards it to the matching call (call events, then call state).
      */
 
     internal fun fireEvent(event: VideoEvent, cid: String = "") {
@@ -670,7 +697,7 @@ internal class StreamVideoClient internal constructor(
 
         val selectedCid = resolveSelectedCid(event, cid)
 
-        notifyClientSubscriptions(event)
+        emitClientEvent(event)
 
         if (selectedCid.isEmpty()) return
 
@@ -701,13 +728,9 @@ internal class StreamVideoClient internal constructor(
         return callEvent?.getCallCID().orEmpty()
     }
 
-    internal fun notifyClientSubscriptions(event: VideoEvent) {
-        subscriptions.forEach { sub ->
-            if (sub.isDisposed) return@forEach
-
-            if (sub.filter == null || sub.filter.invoke(event)) {
-                sub.listener.onEvent(event)
-            }
+    internal fun emitClientEvent(event: VideoEvent) {
+        if (!_events.tryEmit(event)) {
+            logger.e { "Failed to emit event to observers: [event: $event]" }
         }
     }
 
@@ -790,7 +813,7 @@ internal class StreamVideoClient internal constructor(
         memberIds: List<String>? = null,
         custom: Map<String, Any>? = null,
         settingsOverride: CallSettingsRequest? = null,
-        startsAt: org.threeten.bp.OffsetDateTime? = null,
+        startsAt: kotlin.time.Instant? = null,
         team: String? = null,
         ring: Boolean,
         notify: Boolean,
@@ -822,7 +845,7 @@ internal class StreamVideoClient internal constructor(
         members: List<MemberRequest>? = null,
         custom: Map<String, Any>? = null,
         settingsOverride: CallSettingsRequest? = null,
-        startsAt: org.threeten.bp.OffsetDateTime? = null,
+        startsAt: kotlin.time.Instant? = null,
         team: String? = null,
         ring: Boolean,
         notify: Boolean,
@@ -857,9 +880,9 @@ internal class StreamVideoClient internal constructor(
         // We return null on timeout. The Coordinator WS will update the connectionId later
         // after it reconnects (it will call queryCalls)
         val connectionId = withTimeoutOrNull(timeMillis = WAIT_FOR_CONNECTION_ID_TIMEOUT) {
-            val value =
-                coordinatorConnectionModule.socketConnection.connectionId().first { it != null }
-            value
+            val connected = streamClient.connectionState
+                .first { it is StreamConnectionState.Connected } as StreamConnectionState.Connected
+            connected.connectionId
         }.also {
             logger.d { "[waitForConnectionId]: $it" }
         }
@@ -902,7 +925,7 @@ internal class StreamVideoClient internal constructor(
         members: List<MemberRequest>? = null,
         custom: Map<String, Any>? = null,
         settingsOverride: CallSettingsRequest? = null,
-        startsAt: org.threeten.bp.OffsetDateTime? = null,
+        startsAt: kotlin.time.Instant? = null,
         team: String? = null,
         ring: Boolean = false,
         notify: Boolean = false,
@@ -1247,8 +1270,8 @@ internal class StreamVideoClient internal constructor(
         type: String,
         emoji: String? = null,
         custom: Map<String, Any>? = null,
-    ): Result<SendReactionResponse> {
-        val request = SendReactionRequest(type, custom = custom, emojiCode = emoji)
+    ): Result<SendVideoReactionResponse> {
+        val request = SendVideoReactionRequest(type, custom = custom, emojiCode = emoji)
 
         logger.d { "[sendVideoReaction] callCid: $type:$id, sendReactionData: $request" }
 
@@ -1290,23 +1313,6 @@ internal class StreamVideoClient internal constructor(
 
             result.edges.map { it.toEdge() }
         }
-    }
-
-    /**
-     * @see StreamVideo.logOut
-     */
-    @Deprecated(
-        message = "Kept for source compatibility; see StreamVideo.logOut for migration guidance.",
-        replaceWith = ReplaceWith(
-            expression = "StreamVideo.removeClient()",
-            imports = ["io.getstream.video.android.core.StreamVideo"],
-        ),
-        level = DeprecationLevel.WARNING,
-    )
-    override fun logOut() {
-        scope.launch(
-            CoroutineName("logOut"),
-        ) { streamNotificationManager.deviceTokenStorage.clear() }
     }
 
     override fun call(type: String, id: String): Call {
@@ -1432,16 +1438,4 @@ internal class StreamVideoClient internal constructor(
             )
         }
     }
-}
-
-/** Extension function that makes it easy to use on kotlin, but keeps Java usable as well */
-public inline fun <reified T : VideoEvent> StreamVideo.subscribeFor(
-    listener: VideoEventListener<T>,
-): EventSubscription {
-    return this.subscribeFor(
-        T::class.java,
-        listener = { event ->
-            listener.onEvent(event as T)
-        },
-    )
 }

@@ -29,13 +29,22 @@ import io.mockk.junit4.MockKRule
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
-import org.threeten.bp.Clock
-import org.threeten.bp.OffsetDateTime
 import java.util.UUID
+import kotlin.time.Clock
 
 public open class TestBase {
     @get:Rule
-    val dispatcherRule = DispatcherRule()
+    val dispatcherRule = createDispatcherRule()
+
+    /**
+     * Seam so subclasses can keep virtual time on Main while running IO in real time.
+     * Integration tests that talk to the real network need this: core's StreamClient runs
+     * periodic work (health-monitor pings) on DispatcherProvider.IO via `delay`, and a
+     * virtual-time IO dispatcher lets the test scheduler fast-forward that loop without
+     * bound while the test awaits a real network round trip — flooding Robolectric's
+     * ShadowLog buffer until the executor OOMs.
+     */
+    protected open fun createDispatcherRule(): DispatcherRule = DispatcherRule()
 
     /** Convenient helper with test data */
     val testData = IntegrationTestHelper()
@@ -43,7 +52,7 @@ public open class TestBase {
     /** Android context */
     val context = testData.context
 
-    val nowUtc = OffsetDateTime.now(Clock.systemUTC())
+    val nowUtc = Clock.System.now()
 
     @get:Rule
     val mockkRule = MockKRule(this)

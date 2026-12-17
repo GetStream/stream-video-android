@@ -19,12 +19,13 @@ package io.getstream.video.android.compose.ui.components.indicator
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import io.getstream.android.core.ui.design.StreamTokens
+import io.getstream.video.android.compose.R
 import io.getstream.video.android.compose.theme.VideoTheme
 
 /**
@@ -40,21 +41,25 @@ public fun MicrophoneIndicator(
 ) {
     Box(
         modifier = modifier
-            .size(VideoTheme.dimens.genericM),
+            .size(StreamTokens.size16),
     ) {
         if (isMicrophoneEnabled) {
             Icon(
                 modifier = Modifier.align(Alignment.Center),
-                imageVector = Icons.Default.Mic,
-                tint = VideoTheme.colors.basePrimary,
-                contentDescription = Icons.Default.Mic.name,
+                painter = painterResource(R.drawable.stream_design_ic_voice_fill),
+                tint = VideoTheme.colors.textOnAccent,
+                contentDescription = stringResource(
+                    io.getstream.video.android.ui.common.R.string.stream_video_microphone_indicator_on,
+                ),
             )
         } else {
             Icon(
                 modifier = Modifier.align(Alignment.Center),
-                imageVector = Icons.Default.MicOff,
-                tint = VideoTheme.colors.basePrimary,
-                contentDescription = Icons.Default.MicOff.name,
+                painter = painterResource(R.drawable.stream_design_ic_voice_off_fill),
+                tint = VideoTheme.colors.textOnAccent,
+                contentDescription = stringResource(
+                    io.getstream.video.android.ui.common.R.string.stream_video_microphone_indicator_off,
+                ),
             )
         }
     }

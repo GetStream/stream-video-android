@@ -16,7 +16,6 @@
 
 package io.getstream.video.android.compose.ui.components.participants
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -26,8 +25,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -35,66 +32,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
+import io.getstream.android.core.ui.design.StreamTokens
+import io.getstream.video.android.compose.theme.UserAvatarParams
 import io.getstream.video.android.compose.theme.VideoTheme
-import io.getstream.video.android.compose.ui.components.avatar.UserAvatar
 import io.getstream.video.android.core.MemberState
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.model.userNameOrId
 import io.getstream.video.android.core.utils.toCallUser
-
-/**
- * Component that renders user avatars for call participants.
- *
- * @param participants The list of participants to render avatars for.
- *
- * @see [UserAvatar]
- */
-@Deprecated(
-    message = "This version of ParticipantAvatars is deprecated. Use the newer overload.",
-    replaceWith = ReplaceWith("ParticipantAvatars"),
-)
-@Composable
-public fun ParticipantAvatars(
-    participants: List<MemberState>,
-) {
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (participants.isNotEmpty()) {
-            if (participants.size == 1) {
-                val participant = participants.first()
-
-                UserAvatar(
-                    modifier = Modifier.size(VideoTheme.dimens.genericMax),
-                    userName = participant.user.userNameOrId,
-                    userImage = participant.user.image,
-                )
-            } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        items(participants.take(2)) { participant ->
-                            UserAvatar(
-                                modifier = Modifier.size(VideoTheme.dimens.genericL),
-                                userName = participant.user.userNameOrId,
-                                userImage = participant.user.image,
-                            )
-                        }
-                    }
-
-                    if (participants.size >= 3) {
-                        UserAvatar(
-                            modifier = Modifier.size(VideoTheme.dimens.genericM),
-                            userName = participants[2].user.userNameOrId,
-                            userImage = participants[2].user.image,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 /**
  * Component that renders user avatars for a call.
@@ -125,58 +69,70 @@ public fun ParticipantAvatars(
         if (callUsers.isNotEmpty()) {
             if (callUsers.size == 1) {
                 val user = callUsers.first()
-                UserAvatar(
-                    modifier = Modifier
-                        .size(VideoTheme.dimens.genericMax * 2)
-                        .testTag("Stream_ParticipantAvatar"),
-                    userName = user.name ?: user.id,
-                    userImage = user.imageUrl,
+                VideoTheme.componentFactory.UserAvatar(
+                    UserAvatarParams(
+                        userImage = user.imageUrl,
+                        userName = user.name ?: user.id,
+                        modifier = Modifier
+                            .size(StreamTokens.size208)
+                            .testTag("Stream_ParticipantAvatar"),
+                    ),
                 )
             } else if (callUsers.size == 2) {
                 val firstThree = callUsers.take(2)
                 Row {
-                    UserAvatar(
-                        modifier = Modifier
-                            .size(VideoTheme.dimens.genericMax)
-                            .testTag("Stream_ParticipantAvatar"),
-                        userName = firstThree[0].userNameOrId,
-                        userImage = firstThree[0].imageUrl,
+                    VideoTheme.componentFactory.UserAvatar(
+                        UserAvatarParams(
+                            userImage = firstThree[0].imageUrl,
+                            userName = firstThree[0].userNameOrId,
+                            modifier = Modifier
+                                .size(StreamTokens.size80)
+                                .testTag("Stream_ParticipantAvatar"),
+                        ),
                     )
-                    Spacer(modifier = Modifier.width(VideoTheme.dimens.spacingL))
-                    UserAvatar(
-                        modifier = Modifier
-                            .size(VideoTheme.dimens.genericMax)
-                            .testTag("Stream_ParticipantAvatar"),
-                        userName = firstThree[1].userNameOrId,
-                        userImage = firstThree[1].imageUrl,
+                    Spacer(modifier = Modifier.width(StreamTokens.spacingXl))
+                    VideoTheme.componentFactory.UserAvatar(
+                        UserAvatarParams(
+                            userImage = firstThree[1].imageUrl,
+                            userName = firstThree[1].userNameOrId,
+                            modifier = Modifier
+                                .size(StreamTokens.size80)
+                                .testTag("Stream_ParticipantAvatar"),
+                        ),
                     )
                 }
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     val firstThree = callUsers.take(if (callUsers.size >= 3) 3 else 2)
-                    UserAvatar(
-                        modifier = Modifier
-                            .size(160.dp)
-                            .padding(16.dp)
-                            .testTag("Stream_ParticipantAvatar"),
-                        userName = firstThree[0].userNameOrId,
-                        userImage = firstThree[0].imageUrl,
+                    VideoTheme.componentFactory.UserAvatar(
+                        UserAvatarParams(
+                            userImage = firstThree[0].imageUrl,
+                            userName = firstThree[0].userNameOrId,
+                            modifier = Modifier
+                                .size(StreamTokens.size144)
+                                .padding(StreamTokens.spacingMd)
+                                .testTag("Stream_ParticipantAvatar"),
+                        ),
                     )
                     Row {
-                        UserAvatar(
-                            modifier = Modifier
-                                .size(VideoTheme.dimens.genericMax)
-                                .testTag("Stream_ParticipantAvatar"),
-                            userName = firstThree[1].userNameOrId,
-                            userImage = firstThree[1].imageUrl,
+                        VideoTheme.componentFactory.UserAvatar(
+                            UserAvatarParams(
+                                userImage = firstThree[1].imageUrl,
+                                userName = firstThree[1].userNameOrId,
+                                modifier = Modifier
+                                    .size(StreamTokens.size80)
+                                    .testTag("Stream_ParticipantAvatar"),
+                            ),
                         )
-                        Spacer(modifier = Modifier.width(VideoTheme.dimens.spacingL))
-                        UserAvatar(
-                            modifier = Modifier
-                                .size(VideoTheme.dimens.genericMax)
-                                .testTag("Stream_ParticipantAvatar"),
-                            userName = firstThree[2].userNameOrId,
-                            userImage = firstThree[2].imageUrl,
+                        Spacer(modifier = Modifier.width(StreamTokens.spacingXl))
+                        VideoTheme.componentFactory.UserAvatar(
+                            UserAvatarParams(
+                                userImage = firstThree[2].imageUrl,
+                                userName = firstThree[2].userNameOrId,
+                                modifier = Modifier
+                                    .size(StreamTokens.size80)
+                                    .testTag("Stream_ParticipantAvatar"),
+                            ),
                         )
                     }
                 }

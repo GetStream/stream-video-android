@@ -22,14 +22,16 @@ import io.getstream.video.android.core.MemberState
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoBuilder
+import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.model.MediaTrack
 import io.getstream.video.android.model.User
+import io.getstream.webrtc.VideoTrack
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.threeten.bp.OffsetDateTime
-import org.webrtc.VideoTrack
 import java.util.UUID
+import kotlin.time.Instant
 
 /**
  * Stream Video mock utils to initialize [StreamVideo] for writing unit testings or supporting Compose previews.
@@ -38,6 +40,7 @@ public object StreamPreviewDataUtils {
     @PublishedApi
     internal lateinit var streamVideo: StreamVideo
 
+    @OptIn(InternalStreamVideoApi::class)
     public fun initializeStreamVideo(context: Context) {
         if (::streamVideo.isInitialized.not()) {
             streamVideo = StreamVideoBuilder(
@@ -45,7 +48,12 @@ public object StreamPreviewDataUtils {
                 apiKey = "stream-api-key",
                 user = previewUsers.first(),
                 token = "user-token",
-            ).build()
+            )
+                // Paparazzi/preview harnesses run under layoutlib, which lacks the Android system
+                // services (WifiManager, etc.) that core's default StreamClient factory touches
+                // during eager construction. Swap in a no-op client so build() stays test-safe.
+                .streamClientFactory { NoOpStreamClient }
+                .build()
         }
     }
 }
@@ -71,9 +79,13 @@ public val previewCall: Call = Call(
     state.upsertParticipants(participants)
     // The sorted participants state is filled asynchronously on the call scope. Wait for it so
     // composables that read call.state.participants never render the transient empty state.
+    // The duration flow emits its first value after a one second delay. Keep it subscribed and
+    // wait for that value once, so compositions never race between "no duration" and "0s".
+    state.scope.launch { state.duration.collect {} }
     runBlocking {
         withTimeout(5_000) {
             state.participants.first { it.size == participants.size }
+            state.duration.first { it != null }
         }
     }
 }
@@ -151,8 +163,8 @@ public val previewMemberListState: List<MemberState>
             participants.add(
                 MemberState(
                     user = user,
-                    createdAt = OffsetDateTime.MIN,
-                    updatedAt = OffsetDateTime.MIN,
+                    createdAt = Instant.DISTANT_PAST,
+                    updatedAt = Instant.DISTANT_PAST,
                     custom = emptyMap(),
                     role = "admin",
                 ),

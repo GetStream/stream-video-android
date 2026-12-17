@@ -34,8 +34,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.lifecycle.MediaPiPLifecycle
 import io.getstream.video.android.compose.permission.VideoPermissionsState
 import io.getstream.video.android.compose.permission.rememberMicrophonePermissionState
@@ -142,9 +142,9 @@ public fun AudioRoomContent(
     } else {
         Scaffold(
             modifier = modifier
-                .background(VideoTheme.colors.baseSheetPrimary)
-                .padding(32.dp),
-            contentColor = VideoTheme.colors.baseSheetPrimary,
+                .background(VideoTheme.colors.backgroundCoreApp)
+                .padding(StreamTokens.spacing2xl),
+            contentColor = VideoTheme.colors.textPrimary,
             topBar = {
                 if (isShowingAppBar) {
                     appBarContent.invoke(call)
@@ -154,7 +154,7 @@ public fun AudioRoomContent(
             content = { paddings ->
                 Box(
                     modifier = Modifier
-                        .background(color = VideoTheme.colors.baseSheetPrimary)
+                        .background(color = VideoTheme.colors.backgroundCoreApp)
                         .padding(paddings),
                 ) {
                     audioContent.invoke(this, call)
@@ -164,77 +164,13 @@ public fun AudioRoomContent(
     }
 }
 
-@Deprecated(
-    "Use AudioRoomContent with pictureInPictureConfiguration",
-)
-@Composable
-public fun AudioRoomContent(
-    modifier: Modifier = Modifier,
-    call: Call,
-    isShowingAppBar: Boolean = true,
-    permissions: VideoPermissionsState = rememberMicrophonePermissionState(call = call),
-    title: String =
-        stringResource(
-            id = io.getstream.video.android.ui.common.R.string.stream_video_audio_room_title,
-        ),
-    appBarContent: @Composable (call: Call) -> Unit = {
-        AudioAppBar(
-            modifier = Modifier.fillMaxWidth(),
-            title = title,
-        )
-    },
-    style: AudioRendererStyle = RegularAudioRendererStyle(),
-    audioRenderer: @Composable (
-        participant: ParticipantState,
-        style: AudioRendererStyle,
-    ) -> Unit = { audioParticipant, audioStyle ->
-        ParticipantAudio(
-            participant = audioParticipant,
-            style = audioStyle,
-        )
-    },
-    audioContent: @Composable BoxScope.(call: Call) -> Unit = {
-        val participants by call.state.participants.collectAsStateWithLifecycle()
-        AudioParticipantsGrid(
-            modifier = Modifier
-                .testTag("audio_content")
-                .fillMaxSize(),
-            participants = participants,
-            style = style,
-            audioRenderer = audioRenderer,
-        )
-    },
-    onLeaveRoom: (() -> Unit)? = null,
-    onBackPressed: () -> Unit = {},
-    enableInPictureInPicture: Boolean,
-    pictureInPictureContent: @Composable (
-        call: Call,
-        orientation: Int,
-    ) -> Unit = { call, _ -> DefaultPictureInPictureContent(call, audioContent) },
-    controlsContent: @Composable (call: Call) -> Unit = {
-        AudioControlActions(
-            modifier = Modifier
-                .testTag("audio_controls_content")
-                .fillMaxWidth(),
-            call = call,
-            onLeaveRoom = onLeaveRoom,
-        )
-    },
-) {
-    AudioRoomContent(
-        modifier, call, isShowingAppBar, permissions, title, appBarContent, style, audioRenderer, audioContent, onLeaveRoom, onBackPressed,
-        PictureInPictureConfiguration(enableInPictureInPicture),
-        pictureInPictureContent, controlsContent,
-    )
-}
-
 @Composable
 internal fun DefaultPictureInPictureContent(
     call: Call,
     audioContent: @Composable BoxScope.(call: Call) -> Unit,
 ) {
     Box(
-        modifier = Modifier.background(color = VideoTheme.colors.baseSheetPrimary),
+        modifier = Modifier.background(color = VideoTheme.colors.backgroundCoreApp),
     ) {
         audioContent.invoke(this, call)
     }

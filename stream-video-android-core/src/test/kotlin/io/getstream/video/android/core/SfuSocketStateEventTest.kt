@@ -17,17 +17,17 @@
 package io.getstream.video.android.core
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.BlockedUserEvent
-import io.getstream.android.video.generated.models.CallEndedEvent
-import io.getstream.android.video.generated.models.CallReactionEvent
-import io.getstream.android.video.generated.models.CallRecordingStartedEvent
-import io.getstream.android.video.generated.models.CallRecordingStoppedEvent
-import io.getstream.android.video.generated.models.OwnCapability
-import io.getstream.android.video.generated.models.PermissionRequestEvent
-import io.getstream.android.video.generated.models.ReactionResponse
-import io.getstream.android.video.generated.models.UnblockedUserEvent
-import io.getstream.android.video.generated.models.UpdatedCallPermissionsEvent
-import io.getstream.android.video.generated.models.UserResponse
+import io.getstream.android.video.api.generated.models.BlockedUserEvent
+import io.getstream.android.video.api.generated.models.CallEndedEvent
+import io.getstream.android.video.api.generated.models.CallReactionEvent
+import io.getstream.android.video.api.generated.models.CallRecordingStartedEvent
+import io.getstream.android.video.api.generated.models.CallRecordingStoppedEvent
+import io.getstream.android.video.api.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.PermissionRequestEvent
+import io.getstream.android.video.api.generated.models.UnblockedUserEvent
+import io.getstream.android.video.api.generated.models.UpdatedCallPermissionsEvent
+import io.getstream.android.video.api.generated.models.UserResponse
+import io.getstream.android.video.api.generated.models.VideoReactionResponse
 import io.getstream.video.android.core.base.IntegrationTestBase
 import io.getstream.video.android.core.base.toResponse
 import io.getstream.video.android.core.events.AudioLevelChangedEvent
@@ -42,11 +42,11 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.threeten.bp.OffsetDateTime
 import stream.video.sfu.event.ConnectionQualityInfo
 import stream.video.sfu.models.ConnectionQuality
 import stream.video.sfu.models.Participant
 import stream.video.sfu.models.TrackType
+import kotlin.time.Clock
 
 @RunWith(RobolectricTestRunner::class)
 class SfuSocketStateEventTest : IntegrationTestBase(connectCoordinatorWS = false) {
@@ -400,7 +400,7 @@ class SfuSocketStateEventTest : IntegrationTestBase(connectCoordinatorWS = false
             callCid = call.cid,
             createdAt = nowUtc,
             type = "call.reaction",
-            reaction = ReactionResponse(
+            reaction = VideoReactionResponse(
                 type = "like",
                 user = testData.users["thierry"]!!.toUserResponse(),
                 custom = mutableMapOf("fruit" to "apple"),
@@ -455,9 +455,9 @@ private fun io.getstream.video.android.model.User.toUserResponse(): UserResponse
         image = image,
         name = name,
         custom = custom ?: emptyMap(),
-        createdAt = OffsetDateTime.now(),
-        updatedAt = OffsetDateTime.now(),
-        deletedAt = OffsetDateTime.now(),
+        createdAt = Clock.System.now(),
+        updatedAt = Clock.System.now(),
+        deletedAt = Clock.System.now(),
         // TODO: implement these
         blockedUserIds = emptyList(),
         language = "",

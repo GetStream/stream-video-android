@@ -17,29 +17,32 @@
 package io.getstream.video.android.ui.menu
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.tooling.preview.Preview
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.R
 import io.getstream.video.android.compose.theme.VideoTheme
-import io.getstream.video.android.compose.ui.components.base.StreamDrawableToggleButton
-import io.getstream.video.android.compose.ui.components.base.StreamIconToggleButton
-import io.getstream.video.android.compose.ui.components.base.styling.ButtonStyles
+import io.getstream.video.android.compose.ui.components.base.StreamButton
+import io.getstream.video.android.compose.ui.components.base.StreamButtonStyleDefaults
+import io.getstream.video.android.compose.ui.components.base.StreamIconButton
 import io.getstream.video.android.mock.StreamPreviewDataUtils
+import io.getstream.video.android.compose.R as ComposeR
 
 @Composable
 internal fun VideoFiltersMenu(selectedFilterIndex: Int = 0, onSelectFilter: (Int) -> Unit) {
@@ -47,7 +50,7 @@ internal fun VideoFiltersMenu(selectedFilterIndex: Int = 0, onSelectFilter: (Int
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(state = rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(VideoTheme.dimens.spacingM),
+        horizontalArrangement = Arrangement.spacedBy(StreamTokens.spacingMd),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         availableVideoFilters.forEachIndexed { index, filter ->
@@ -55,12 +58,14 @@ internal fun VideoFiltersMenu(selectedFilterIndex: Int = 0, onSelectFilter: (Int
 
             when (filter) {
                 is VideoFilter.None -> BlurredBackgroundToggleItem(
-                    icon = Icons.Default.AccountCircle,
+                    icon = ComposeR.drawable.stream_design_ic_account,
+                    label = "None",
                     toggleState = toggleState,
                     onClick = { onSelectFilter(index) },
                 )
                 is VideoFilter.BlurredBackground -> BlurredBackgroundToggleItem(
-                    icon = Icons.Default.BlurOn,
+                    icon = ComposeR.drawable.stream_design_ic_blur_fill,
+                    label = "Blur",
                     toggleState = toggleState,
                     onClick = { onSelectFilter(index) },
                 )
@@ -92,17 +97,21 @@ sealed class VideoFilter {
 
 @Composable
 private fun BlurredBackgroundToggleItem(
-    icon: ImageVector,
+    @DrawableRes icon: Int,
+    label: String,
     toggleState: ToggleableState,
     onClick: () -> Unit = {},
 ) {
-    StreamIconToggleButton(
-        modifier = Modifier.testTag("Stream_Background_${icon.name}_${toggleState.name}"),
-        toggleState = rememberUpdatedState(newValue = toggleState),
-        onIcon = icon,
-        onStyle = VideoTheme.styles.buttonStyles.primaryIconButtonStyle(),
-        offStyle = VideoTheme.styles.buttonStyles.tertiaryIconButtonStyle(),
-        onClick = { onClick() },
+    StreamIconButton(
+        onClick = onClick,
+        icon = painterResource(icon),
+        contentDescription = label,
+        modifier = Modifier.testTag("Stream_Background_${label}_${toggleState.name}"),
+        style = if (toggleState == ToggleableState.On) {
+            StreamButtonStyleDefaults.primarySolid
+        } else {
+            StreamButtonStyleDefaults.secondaryOutline
+        },
     )
 }
 
@@ -112,14 +121,24 @@ private fun VirtualBackgroundToggleItem(
     toggleState: ToggleableState,
     onClick: () -> Unit = {},
 ) {
-    StreamDrawableToggleButton(
+    StreamButton(
+        onClick = onClick,
         modifier = Modifier.testTag("Stream_Background_Image_${toggleState.name}"),
-        toggleState = rememberUpdatedState(newValue = toggleState),
-        onDrawable = drawable,
-        onStyle = ButtonStyles.drawableToggleButtonStyleOn(),
-        offStyle = ButtonStyles.drawableToggleButtonStyleOff(),
-        onClick = { onClick() },
-    )
+        style = if (toggleState == ToggleableState.On) {
+            StreamButtonStyleDefaults.primaryOutline
+        } else {
+            StreamButtonStyleDefaults.secondaryGhost
+        },
+    ) {
+        Image(
+            painter = painterResource(drawable),
+            contentDescription = null,
+            modifier = Modifier
+                .size(StreamTokens.size40)
+                .clip(CircleShape),
+            contentScale = ContentScale.Crop,
+        )
+    }
 }
 
 @Preview(showBackground = true)

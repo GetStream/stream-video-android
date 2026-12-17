@@ -50,6 +50,7 @@ configurations.matching { it.name == "testImplementation" }.configureEach {
 dependencies {
     api(project(":stream-video-android-core"))
     api(project(":stream-video-android-ui-core"))
+    api(libs.stream.android.core.ui)
 
     // androidx
     implementation(libs.stream.log)
@@ -60,14 +61,13 @@ dependencies {
     implementation(libs.androidx.compose.runtime)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material)
-    implementation(libs.androidx.compose.material.iconsExtended)
+    implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.accompanist.permission)
 
     // image loading
-    implementation(libs.landscapist.coil)
-    implementation(libs.landscapist.animation)
-    implementation(libs.landscapist.placeholder)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
 
     // telephoto
     implementation(libs.telephoto)

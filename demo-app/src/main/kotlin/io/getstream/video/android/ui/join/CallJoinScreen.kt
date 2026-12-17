@@ -38,30 +38,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Login
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.VideoCall
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
@@ -72,7 +66,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -85,18 +78,20 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.R
 import io.getstream.video.android.app
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.avatar.UserAvatar
-import io.getstream.video.android.compose.ui.components.base.StreamButton
-import io.getstream.video.android.compose.ui.components.base.StreamDialogPositiveNegative
-import io.getstream.video.android.compose.ui.components.base.StreamIconToggleButton
+import io.getstream.video.android.compose.ui.components.base.StreamButtonSize
+import io.getstream.video.android.compose.ui.components.base.StreamButtonStyleDefaults
+import io.getstream.video.android.compose.ui.components.base.StreamDialog
+import io.getstream.video.android.compose.ui.components.base.StreamIconButton
+import io.getstream.video.android.compose.ui.components.base.StreamTextButton
 import io.getstream.video.android.compose.ui.components.base.StreamTextField
 import io.getstream.video.android.defaultCallId
 import io.getstream.video.android.mock.StreamPreviewDataUtils
@@ -108,6 +103,7 @@ import io.getstream.video.android.ui.LogFilesScreen
 import io.getstream.video.android.ui.SingleButtonDialog
 import io.getstream.video.android.util.config.AppConfig
 import io.getstream.video.android.util.config.types.StreamEnvironment
+import io.getstream.video.android.compose.R as ComposeR
 
 @Composable
 fun CallJoinScreen(
@@ -137,7 +133,7 @@ fun CallJoinScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(VideoTheme.colors.baseSheetPrimary),
+            .background(VideoTheme.colors.backgroundCoreApp),
         verticalArrangement = Arrangement.Top,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -239,7 +235,7 @@ private fun CallJoinHeader(
 ) {
     Row(
         modifier = Modifier
-            .padding(VideoTheme.dimens.spacingM)
+            .padding(StreamTokens.spacingMd)
             .fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceAround,
@@ -258,23 +254,23 @@ private fun CallJoinHeader(
                 },
             ) {
                 UserAvatar(
-                    modifier = Modifier.size(VideoTheme.dimens.componentHeightL),
+                    modifier = Modifier.size(StreamTokens.size40),
                     userImage = it.image,
                     userName = it.userNameOrId,
                 )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(StreamTokens.spacingXs))
         }
 
         Text(
             modifier = Modifier
                 .weight(1f)
                 .testTag("Stream_UserName"),
-            color = Color.White,
             text = user?.userNameOrId.orEmpty(),
+            style = VideoTheme.typography.bodyDefault,
+            color = VideoTheme.colors.textPrimary,
             maxLines = 1,
-            fontSize = 16.sp,
         )
 
         if (!isProduction || showDirectCall) {
@@ -284,7 +280,10 @@ private fun CallJoinHeader(
             var popupPosition by remember { mutableStateOf(IntOffset(0, 0)) }
             var buttonSize by remember { mutableStateOf(IntSize(0, 0)) }
 
-            StreamIconToggleButton(
+            StreamIconButton(
+                onClick = { showMenu = !showMenu },
+                icon = painterResource(ComposeR.drawable.stream_design_ic_settings),
+                contentDescription = null,
                 modifier = Modifier
                     .onGloballyPositioned { coordinates ->
                         val buttonBounds = coordinates.boundsInParent()
@@ -295,17 +294,8 @@ private fun CallJoinHeader(
                         buttonSize = coordinates.size
                     }
                     .testTag("Stream_SettingsIcon"),
-                toggleState = rememberUpdatedState(newValue = ToggleableState(showMenu)),
-                onIcon = Icons.Default.Settings,
-                onStyle = VideoTheme.styles.buttonStyles.secondaryIconButtonStyle(),
-                offStyle = VideoTheme.styles.buttonStyles.primaryIconButtonStyle(),
-            ) {
-                showMenu = when (it) {
-                    ToggleableState.On -> false
-                    ToggleableState.Off -> true
-                    ToggleableState.Indeterminate -> false
-                }
-            }
+                style = if (showMenu) StreamButtonStyleDefaults.primarySolid else StreamButtonStyleDefaults.secondarySolid,
+            )
 
             if (showMenu) {
                 Popup(
@@ -316,61 +306,69 @@ private fun CallJoinHeader(
                 ) {
                     Column(
                         modifier = Modifier
-                            .width(200.dp)
+                            .width(StreamTokens.size208)
                             .background(
-                                VideoTheme.colors.baseSheetTertiary,
-                                VideoTheme.shapes.dialog,
+                                VideoTheme.colors.backgroundCoreSurfaceDefault,
+                                RoundedCornerShape(StreamTokens.radius3xl),
                             )
-                            .padding(VideoTheme.dimens.spacingM),
+                            .padding(StreamTokens.spacingMd),
                     ) {
                         if (showDirectCall) {
-                            StreamButton(
+                            StreamTextButton(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("Stream_DirectCallButton"),
                                 text = stringResource(id = R.string.direct_call),
-                                icon = Icons.Default.Call,
-                                style = VideoTheme.styles.buttonStyles.primaryButtonStyle(),
+                                leadingIcon = painterResource(
+                                    ComposeR.drawable.stream_design_ic_phone_fill,
+                                ),
+                                style = StreamButtonStyleDefaults.secondarySolid,
                                 onClick = {
                                     showMenu = false
                                     onDirectCallClick.invoke()
                                 },
                             )
                         }
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(StreamTokens.spacing2xs))
                         if (!isProduction) {
-                            StreamButton(
+                            StreamTextButton(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("Stream_CallSettingsButton"),
-                                icon = Icons.Default.Settings,
-                                style = VideoTheme.styles.buttonStyles.tertiaryButtonStyle(),
+                                leadingIcon = painterResource(
+                                    ComposeR.drawable.stream_design_ic_settings,
+                                ),
+                                style = StreamButtonStyleDefaults.secondaryGhost,
                                 text = stringResource(id = R.string.call_settings),
                                 onClick = {
                                     showMenu = false
                                     onCallSettingsClink()
                                 },
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            StreamButton(
+                            Spacer(modifier = Modifier.width(StreamTokens.spacing2xs))
+                            StreamTextButton(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("Stream_ExportLogsButton"),
-                                icon = Icons.AutoMirrored.Default.DriveFileMove,
-                                style = VideoTheme.styles.buttonStyles.tertiaryButtonStyle(),
+                                leadingIcon = painterResource(
+                                    ComposeR.drawable.stream_design_ic_file,
+                                ),
+                                style = StreamButtonStyleDefaults.secondaryGhost,
                                 text = stringResource(id = R.string.logs),
                                 onClick = {
                                     showMenu = false
                                     onLogsClick()
                                 },
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            StreamButton(
+                            Spacer(modifier = Modifier.width(StreamTokens.spacing2xs))
+                            StreamTextButton(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("Stream_SignOutButton"),
-                                icon = Icons.AutoMirrored.Filled.Logout,
-                                style = VideoTheme.styles.buttonStyles.tertiaryButtonStyle(),
+                                leadingIcon = painterResource(
+                                    ComposeR.drawable.stream_design_ic_leave,
+                                ),
+                                style = StreamButtonStyleDefaults.secondaryGhost,
                                 text = stringResource(id = R.string.sign_out),
                                 onClick = {
                                     showMenu = false
@@ -444,40 +442,40 @@ private fun CallActualContentPortrait(
     onNewCall: () -> Unit,
     gotoQR: () -> Unit,
     prefilledCallId: String? = null,
-) = Box(modifier = Modifier.background(VideoTheme.colors.baseSheetPrimary)) {
+) = Box(modifier = Modifier.background(VideoTheme.colors.backgroundCoreApp)) {
     Column(
         modifier = modifier
-            .padding(horizontal = VideoTheme.dimens.spacingM)
+            .padding(horizontal = StreamTokens.spacingMd)
             .semantics { testTagsAsResourceId = true },
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         StreamLogo(Modifier.size(102.dp))
-        Spacer(modifier = Modifier.height(VideoTheme.dimens.spacingL))
+        Spacer(modifier = Modifier.height(StreamTokens.spacingXl))
         AppName()
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(StreamTokens.spacingLg))
         Description(text = stringResource(id = R.string.join_description))
-        Spacer(modifier = Modifier.height(VideoTheme.dimens.spacingL))
+        Spacer(modifier = Modifier.height(StreamTokens.spacingXl))
         JoinCallForm(prefilledCallId) {
             onJoinCall(it)
         }
-        Spacer(modifier = Modifier.height(VideoTheme.dimens.spacingS))
-        StreamButton(
+        Spacer(modifier = Modifier.height(StreamTokens.spacingXs))
+        StreamTextButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("Stream_StartNewCallButton"),
             text = stringResource(id = R.string.start_a_new_call),
-            icon = Icons.Default.VideoCall,
+            leadingIcon = painterResource(ComposeR.drawable.stream_design_ic_video_fill),
             onClick = { onNewCall() },
         )
-        Spacer(modifier = Modifier.height(VideoTheme.dimens.spacingS))
-        StreamButton(
-            style = VideoTheme.styles.buttonStyles.tertiaryButtonStyle(),
+        Spacer(modifier = Modifier.height(StreamTokens.spacingXs))
+        StreamTextButton(
+            style = StreamButtonStyleDefaults.secondaryGhost,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("Stream_ScanQrCodeButton"),
             text = stringResource(id = R.string.scan_qr_code),
-            icon = Icons.Default.QrCodeScanner,
+            leadingIcon = painterResource(ComposeR.drawable.stream_design_ic_qr_code_fill),
             onClick = { gotoQR() },
         )
     }
@@ -490,49 +488,49 @@ private fun CallActualContentLandscape(
     onNewCall: () -> Unit,
     gotoQR: () -> Unit,
     prefilledCallId: String? = null,
-) = Box(modifier = Modifier.background(VideoTheme.colors.baseSheetPrimary)) {
+) = Box(modifier = Modifier.background(VideoTheme.colors.backgroundCoreApp)) {
     Row {
         Column(
             modifier = modifier
-                .padding(horizontal = VideoTheme.dimens.spacingM)
+                .padding(horizontal = StreamTokens.spacingMd)
                 .weight(1f)
                 .semantics { testTagsAsResourceId = true },
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             StreamLogo(Modifier.size(72.dp))
-            Spacer(modifier = Modifier.height(VideoTheme.dimens.spacingS))
+            Spacer(modifier = Modifier.height(StreamTokens.spacingXs))
             AppName()
             Description(text = stringResource(id = R.string.join_description))
-            Spacer(modifier = Modifier.height(VideoTheme.dimens.spacingS))
+            Spacer(modifier = Modifier.height(StreamTokens.spacingXs))
         }
 
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = VideoTheme.dimens.spacingM)
+                .padding(horizontal = StreamTokens.spacingMd)
                 .align(Alignment.CenterVertically),
         ) {
             JoinCallForm(prefilledCallId) {
                 onJoinCall(it)
             }
-            Spacer(modifier = Modifier.height(VideoTheme.dimens.spacingS))
-            StreamButton(
+            Spacer(modifier = Modifier.height(StreamTokens.spacingXs))
+            StreamTextButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("Stream_StartNewCallButton"),
                 text = stringResource(id = R.string.start_a_new_call),
-                icon = Icons.Default.VideoCall,
+                leadingIcon = painterResource(ComposeR.drawable.stream_design_ic_video_fill),
                 onClick = { onNewCall() },
             )
-            Spacer(modifier = Modifier.height(VideoTheme.dimens.spacingS))
-            StreamButton(
-                style = VideoTheme.styles.buttonStyles.tertiaryButtonStyle(),
+            Spacer(modifier = Modifier.height(StreamTokens.spacingXs))
+            StreamTextButton(
+                style = StreamButtonStyleDefaults.secondaryGhost,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("Stream_ScanQrCodeButton"),
                 text = stringResource(id = R.string.scan_qr_code),
-                icon = Icons.Default.QrCodeScanner,
+                leadingIcon = painterResource(ComposeR.drawable.stream_design_ic_qr_code_fill),
                 onClick = { gotoQR() },
             )
         }
@@ -558,13 +556,13 @@ private fun AppName(env: StreamEnvironment? = null) {
             append(
                 AnnotatedString(
                     "[Video Calling]\n",
-                    spanStyle = SpanStyle(VideoTheme.colors.brandGreen),
+                    spanStyle = SpanStyle(VideoTheme.colors.accentSuccess),
                 ),
             )
             append(env?.displayName ?: "")
         },
-        color = Color.White,
-        fontSize = 24.sp,
+        color = VideoTheme.colors.textPrimary,
+        fontSize = StreamTokens.fontSize2xl,
     )
 }
 
@@ -572,21 +570,9 @@ private fun AppName(env: StreamEnvironment? = null) {
 private fun Description(text: String) {
     Text(
         text = text,
-        style = VideoTheme.typography.bodyM,
+        style = VideoTheme.typography.bodyDefault,
         textAlign = TextAlign.Center,
-        modifier = Modifier.widthIn(0.dp, 320.dp),
-    )
-}
-
-@Composable
-private fun Label(text: String) {
-    Text(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 35.dp),
-        text = text,
-        color = Color(0xFF979797),
-        fontSize = 13.sp,
+        modifier = Modifier.widthIn(max = StreamTokens.size320),
     )
 }
 
@@ -609,7 +595,7 @@ private fun JoinCallForm(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(50.dp),
+            .height(StreamTokens.size48),
     ) {
         StreamTextField(
             modifier = Modifier
@@ -620,7 +606,6 @@ private fun JoinCallForm(
             keyboardOptions = KeyboardOptions.Default.copy(
                 keyboardType = KeyboardType.Email,
             ),
-            style = VideoTheme.styles.textFieldStyles.defaultTextField(),
             value = callId,
             placeholder = stringResource(id = R.string.join_call_call_id_hint),
             keyboardActions = KeyboardActions(
@@ -630,11 +615,11 @@ private fun JoinCallForm(
             ),
         )
 
-        StreamButton(
-            icon = Icons.AutoMirrored.Filled.Login,
-            style = VideoTheme.styles.buttonStyles.secondaryButtonStyle(),
+        StreamTextButton(
+            leadingIcon = rememberVectorPainter(Icons.AutoMirrored.Filled.Login),
+            style = StreamButtonStyleDefaults.primarySolid,
             modifier = Modifier
-                .padding(start = 16.dp)
+                .padding(start = StreamTokens.spacingMd)
                 .fillMaxHeight()
                 .testTag("Stream_JoinCallButton"),
             onClick = {
@@ -650,23 +635,25 @@ private fun SignOutDialog(
     onConfirmation: () -> Unit,
     onDismissRequest: () -> Unit,
 ) {
-    StreamDialogPositiveNegative(
-        style = VideoTheme.styles.dialogStyles.defaultDialogStyle(),
-        positiveButton = Triple(
-            stringResource(id = R.string.sign_out),
-            VideoTheme.styles.buttonStyles.secondaryButtonStyle(),
-        ) {
-            onConfirmation()
-        },
-        negativeButton = Triple(
-            stringResource(R.string.cancel),
-            VideoTheme.styles.buttonStyles.tertiaryButtonStyle(),
-        ) {
-            onDismissRequest()
-        },
+    StreamDialog(
+        onDismissRequest = onDismissRequest,
         title = stringResource(id = R.string.sign_out),
-        contentText = stringResource(R.string.are_you_sure_sign_out),
-    )
+        message = stringResource(R.string.are_you_sure_sign_out),
+    ) {
+        StreamTextButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onConfirmation,
+            text = stringResource(id = R.string.sign_out),
+            size = StreamButtonSize.Large,
+        )
+        StreamTextButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onDismissRequest,
+            text = stringResource(R.string.cancel),
+            style = StreamButtonStyleDefaults.secondaryOutline,
+            size = StreamButtonSize.Large,
+        )
+    }
 }
 
 class BelowElementPositionProvider(
@@ -713,9 +700,9 @@ private fun NoInternetUiPortrait(selectedEnv: StreamEnvironment) {
         verticalArrangement = Arrangement.Center,
     ) {
         StreamLogo(Modifier.size(102.dp))
-        Spacer(modifier = Modifier.height(25.dp))
+        Spacer(modifier = Modifier.height(StreamTokens.spacingXl))
         AppName(selectedEnv)
-        Spacer(modifier = Modifier.height(25.dp))
+        Spacer(modifier = Modifier.height(StreamTokens.spacingXl))
         Description(text = stringResource(id = R.string.you_are_offline))
     }
 }
@@ -728,9 +715,9 @@ private fun NoInternetUiLandscape(selectedEnv: StreamEnvironment) {
         verticalArrangement = Arrangement.Center,
     ) {
         StreamLogo(Modifier.size(72.dp))
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(StreamTokens.spacingSm))
         AppName(selectedEnv)
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(StreamTokens.spacingSm))
         Description(text = stringResource(id = R.string.you_are_offline))
     }
 }

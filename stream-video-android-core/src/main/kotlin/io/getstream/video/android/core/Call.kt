@@ -23,33 +23,33 @@ import android.os.PowerManager
 import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Stable
-import io.getstream.android.video.generated.models.AcceptCallResponse
-import io.getstream.android.video.generated.models.BlockUserResponse
-import io.getstream.android.video.generated.models.CallSettingsRequest
-import io.getstream.android.video.generated.models.GetCallResponse
-import io.getstream.android.video.generated.models.GetOrCreateCallResponse
-import io.getstream.android.video.generated.models.GoLiveResponse
-import io.getstream.android.video.generated.models.JoinCallResponse
-import io.getstream.android.video.generated.models.KickUserResponse
-import io.getstream.android.video.generated.models.ListRecordingsResponse
-import io.getstream.android.video.generated.models.ListTranscriptionsResponse
-import io.getstream.android.video.generated.models.MemberRequest
-import io.getstream.android.video.generated.models.MuteUsersResponse
-import io.getstream.android.video.generated.models.OwnCapability
-import io.getstream.android.video.generated.models.PinResponse
-import io.getstream.android.video.generated.models.RejectCallResponse
-import io.getstream.android.video.generated.models.RingCallRequest
-import io.getstream.android.video.generated.models.RingCallResponse
-import io.getstream.android.video.generated.models.SendCallEventResponse
-import io.getstream.android.video.generated.models.SendReactionResponse
-import io.getstream.android.video.generated.models.StartTranscriptionResponse
-import io.getstream.android.video.generated.models.StopLiveResponse
-import io.getstream.android.video.generated.models.StopTranscriptionResponse
-import io.getstream.android.video.generated.models.UnpinResponse
-import io.getstream.android.video.generated.models.UpdateCallMembersResponse
-import io.getstream.android.video.generated.models.UpdateCallResponse
-import io.getstream.android.video.generated.models.UpdateUserPermissionsResponse
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.AcceptCallResponse
+import io.getstream.android.video.api.generated.models.BlockUserResponse
+import io.getstream.android.video.api.generated.models.CallSettingsRequest
+import io.getstream.android.video.api.generated.models.GetCallResponse
+import io.getstream.android.video.api.generated.models.GetOrCreateCallResponse
+import io.getstream.android.video.api.generated.models.GoLiveResponse
+import io.getstream.android.video.api.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.KickUserResponse
+import io.getstream.android.video.api.generated.models.ListRecordingsResponse
+import io.getstream.android.video.api.generated.models.ListTranscriptionsResponse
+import io.getstream.android.video.api.generated.models.MemberRequest
+import io.getstream.android.video.api.generated.models.MuteUsersResponse
+import io.getstream.android.video.api.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.PinResponse
+import io.getstream.android.video.api.generated.models.RejectCallResponse
+import io.getstream.android.video.api.generated.models.RingCallRequest
+import io.getstream.android.video.api.generated.models.RingCallResponse
+import io.getstream.android.video.api.generated.models.SendCallEventResponse
+import io.getstream.android.video.api.generated.models.SendVideoReactionResponse
+import io.getstream.android.video.api.generated.models.StartTranscriptionResponse
+import io.getstream.android.video.api.generated.models.StopLiveResponse
+import io.getstream.android.video.api.generated.models.StopTranscriptionResponse
+import io.getstream.android.video.api.generated.models.UnpinResponse
+import io.getstream.android.video.api.generated.models.UpdateCallMembersResponse
+import io.getstream.android.video.api.generated.models.UpdateCallResponse
+import io.getstream.android.video.api.generated.models.UpdateUserPermissionsResponse
+import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.log.taggedLogger
 import io.getstream.result.Result
 import io.getstream.video.android.core.analytics.call.CallAnalytics
@@ -84,7 +84,6 @@ import io.getstream.video.android.core.call.video.VideoFilter
 import io.getstream.video.android.core.closedcaptions.ClosedCaptionsSettings
 import io.getstream.video.android.core.e2ee.E2EEManager
 import io.getstream.video.android.core.e2ee.StreamEncryptionManager
-import io.getstream.video.android.core.events.VideoEventListener
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.model.PreferredVideoPublishOptions
 import io.getstream.video.android.core.model.PreferredVideoResolution
@@ -104,7 +103,9 @@ import io.getstream.video.android.core.utils.SerialProcessor
 import io.getstream.video.android.core.utils.debugOnly
 import io.getstream.video.android.core.utils.safeCallWithDefault
 import io.getstream.video.android.model.User
+import io.getstream.webrtc.EglBase
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
+import io.getstream.webrtc.audio.JavaAudioDeviceModule.AudioSamples
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -116,22 +117,13 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import org.threeten.bp.OffsetDateTime
-import org.webrtc.EglBase
-import org.webrtc.audio.JavaAudioDeviceModule.AudioSamples
 import stream.video.sfu.models.ClientCapability
 import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
-
-@Deprecated(
-    message = "No longer used internally. The reconnect deadline is now driven by the server's " +
-        "fastReconnectDeadlineSeconds. This constant will be removed in a future release.",
-    level = DeprecationLevel.WARNING,
-)
-const val sfuReconnectTimeoutMillis = 30_000
+import kotlin.time.Instant
 
 /**
  * The call class gives you access to all call level API calls
@@ -409,14 +401,13 @@ public class Call(
      * Creates [MediaManagerImpl] for this call. Captures `this` (and the test hook) so
      * [CallMediaManager] never needs a Call reference.
      */
-    private val mediaManagerFactory = MediaManagerFactory { audioUsage, audioUsageProvider ->
+    private val mediaManagerFactory = MediaManagerFactory { audioUsageProvider ->
         testInstanceProvider.mediaManagerCreator?.invoke()
             ?: MediaManagerImpl(
                 clientImpl.context,
                 this,
                 scope,
                 eglBase.eglBaseContext,
-                audioUsage,
                 audioUsageProvider,
             )
     }
@@ -682,7 +673,7 @@ public class Call(
         members: List<MemberRequest>? = null,
         custom: Map<String, Any>? = null,
         settings: CallSettingsRequest? = null,
-        startsAt: OffsetDateTime? = null,
+        startsAt: Instant? = null,
         team: String? = null,
         ring: Boolean = false,
         notify: Boolean = false,
@@ -703,7 +694,7 @@ public class Call(
     suspend fun update(
         custom: Map<String, Any>? = null,
         settingsOverride: CallSettingsRequest? = null,
-        startsAt: OffsetDateTime? = null,
+        startsAt: Instant? = null,
     ): Result<UpdateCallResponse> = apiClient.update(custom, settingsOverride, startsAt)
 
     /**
@@ -926,7 +917,7 @@ public class Call(
         type: String,
         emoji: String? = null,
         custom: Map<String, Any>? = null,
-    ): Result<SendReactionResponse> = apiClient.sendReaction(type, emoji, custom)
+    ): Result<SendVideoReactionResponse> = apiClient.sendReaction(type, emoji, custom)
 
     suspend fun queryMembers(
         filter: Map<String, Any>,
@@ -1041,28 +1032,6 @@ public class Call(
     suspend fun startHLS(): Result<Any> = apiClient.startHLS()
 
     suspend fun stopHLS(): Result<Any> = apiClient.stopHLS()
-
-    public fun subscribeFor(
-        vararg eventTypes: Class<out VideoEvent>,
-        listener: VideoEventListener<VideoEvent>,
-    ): EventSubscription = eventManager.subscribeFor(*eventTypes, listener = listener)
-
-    @Deprecated(
-        level = DeprecationLevel.WARNING,
-        message = "Deprecated in favor of the `events` flow.",
-        replaceWith = ReplaceWith("events.collect { }"),
-    )
-    public fun subscribe(
-        listener: VideoEventListener<VideoEvent>,
-    ): EventSubscription = eventManager.subscribe(listener)
-
-    @Deprecated(
-        level = DeprecationLevel.WARNING,
-        message = "Deprecated in favor of the `events` flow.",
-        replaceWith = ReplaceWith("events.collect { }"),
-    )
-    public fun unsubscribe(eventSubscription: EventSubscription) =
-        eventManager.unsubscribe(eventSubscription)
 
     public suspend fun blockUser(userId: String): Result<BlockUserResponse> =
         apiClient.blockUser(userId)
@@ -1460,10 +1429,10 @@ public class Call(
     suspend fun listTranscription(): Result<ListTranscriptionsResponse> =
         apiClient.listTranscription()
 
-    suspend fun startClosedCaptions(): Result<io.getstream.android.video.generated.models.StartClosedCaptionsResponse> =
+    suspend fun startClosedCaptions(): Result<io.getstream.android.video.api.generated.models.StartClosedCaptionsResponse> =
         apiClient.startClosedCaptions()
 
-    suspend fun stopClosedCaptions(): Result<io.getstream.android.video.generated.models.StopClosedCaptionsResponse> =
+    suspend fun stopClosedCaptions(): Result<io.getstream.android.video.api.generated.models.StopClosedCaptionsResponse> =
         apiClient.stopClosedCaptions()
 
     fun updateClosedCaptionsSettings(closedCaptionsSettings: ClosedCaptionsSettings) {
@@ -1591,7 +1560,7 @@ public data class CreateCallOptions(
     val members: List<MemberRequest>? = null,
     val custom: Map<String, Any>? = null,
     val settings: CallSettingsRequest? = null,
-    val startsAt: OffsetDateTime? = null,
+    val startsAt: Instant? = null,
     val team: String? = null,
 ) {
     fun memberRequestsFromIds(): List<MemberRequest> {

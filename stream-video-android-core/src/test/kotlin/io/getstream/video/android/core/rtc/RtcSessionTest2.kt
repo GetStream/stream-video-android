@@ -16,9 +16,11 @@
 
 package io.getstream.video.android.core.rtc
 
+import android.content.Context
+import android.net.ConnectivityManager
 import android.os.PowerManager
 import androidx.lifecycle.Lifecycle
-import io.getstream.android.video.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.result.Error
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
@@ -53,6 +55,8 @@ import io.getstream.video.android.core.socket.common.ConnectionConf
 import io.getstream.video.android.core.socket.sfu.SfuSocketConnection
 import io.getstream.video.android.core.socket.sfu.state.SfuSocketState
 import io.getstream.video.android.core.trace.Tracer
+import io.getstream.webrtc.PeerConnection
+import io.getstream.webrtc.SessionDescription
 import io.mockk.MockKAnnotations
 import io.mockk.coEvery
 import io.mockk.coJustRun
@@ -88,8 +92,6 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import org.webrtc.PeerConnection
-import org.webrtc.SessionDescription
 import stream.video.sfu.event.ReconnectDetails
 import stream.video.sfu.models.Participant
 import stream.video.sfu.models.PeerType
@@ -218,7 +220,38 @@ class RtcSessionTest2 {
         assertEquals("Wrong sessionId", sessionId, rtcSession.fieldValue("sessionId"))
     }
 
-    @Suppress("DEPRECATION")
+    // The default SFU module is what production uses. Tests otherwise replace it with a
+    // mock, so the join-token loader wired there never ran. It must return the session's
+    // join credential, which is the only token the SFU accepts.
+    @Test
+    fun `default SFU connection loads the join credential`() = runTest(UnconfinedTestDispatcher()) {
+        val connectivity = mockk<ConnectivityManager>(relaxed = true)
+        val context = mockk<Context>(relaxed = true)
+        every { context.getSystemService(Context.CONNECTIVITY_SERVICE) } returns connectivity
+        every { mockVideoClient.context } returns context
+        every { mockVideoClient.connectionTimeoutInMs } returns 1_000L
+
+        val rtcSession = RtcSession(
+            client = mockStreamVideo,
+            powerManager = mockPowerManager,
+            call = mockCall,
+            sessionManager = CallSessionManager(),
+            sessionId = "test-session-id",
+            apiKey = "test-api-key",
+            lifecycle = mockLifecycle,
+            sfuUrl = "https://test-sfu.stream.com",
+            sfuWsUrl = "wss://test-sfu.stream.com",
+            sfuToken = "join-credential",
+            sfuName = "test-sfu-edge",
+            remoteIceServers = emptyList(),
+            clientImpl = mockVideoClient,
+            coroutineScope = testScope,
+            sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
+        )
+
+        assertEquals("join-credential", rtcSession.sfuConnectionModule.tokenLoader.loadToken())
+    }
+
     @Test
     fun `connect calls socketConnection_connect with JoinRequest and sets state to Connected`() =
         runTest(
@@ -266,7 +299,7 @@ class RtcSessionTest2 {
             coJustRun { rtcSession.sendCallStats(any(), any()) }
 
             // When
-            rtcSession.connect()
+            rtcSession.connectInternal()
 
             // Then
             coVerify {
@@ -1047,7 +1080,7 @@ class RtcSessionTest2 {
         ownCapabilitiesFlow.value = listOf(OwnCapability.SendAudio)
         val (rtcSession, publisherMock) = createRtcSessionSpyWithMockSocket()
         rtcSession.publisher.value = publisherMock
-        val audioTrack = mockk<org.webrtc.AudioTrack>(relaxed = true)
+        val audioTrack = mockk<io.getstream.webrtc.AudioTrack>(relaxed = true)
         coEvery {
             publisherMock.publishStream(any(), TrackType.TRACK_TYPE_AUDIO)
         } returns audioTrack
@@ -1325,7 +1358,7 @@ class RtcSessionTest2 {
             ownCapabilitiesFlow.value = listOf(OwnCapability.SendAudio)
             val (rtcSession, publisherMock) = muteSyncSession(signalService)
             rtcSession.publisher.value = publisherMock
-            val audioTrack = mockk<org.webrtc.AudioTrack>(relaxed = true)
+            val audioTrack = mockk<io.getstream.webrtc.AudioTrack>(relaxed = true)
             coEvery {
                 publisherMock.publishStream(any(), TrackType.TRACK_TYPE_AUDIO)
             } returns audioTrack
@@ -1347,7 +1380,7 @@ class RtcSessionTest2 {
         ownCapabilitiesFlow.value = listOf(OwnCapability.SendAudio)
         val (rtcSession, publisherMock) = muteSyncSession(signalService)
         rtcSession.publisher.value = publisherMock
-        val audioTrack = mockk<org.webrtc.AudioTrack>(relaxed = true)
+        val audioTrack = mockk<io.getstream.webrtc.AudioTrack>(relaxed = true)
         coEvery {
             publisherMock.publishStream(any(), TrackType.TRACK_TYPE_AUDIO)
         } returns audioTrack
@@ -1706,9 +1739,11 @@ class RtcSessionTest2 {
                     backgroundScope,
                 )
                 val publisherMock = mockk<Publisher>(relaxed = true) {
-                    every { iceState } returns MutableStateFlow(org.webrtc.PeerConnection.IceConnectionState.CONNECTED)
+                    every {
+                        iceState
+                    } returns MutableStateFlow(io.getstream.webrtc.PeerConnection.IceConnectionState.CONNECTED)
                 }
-                val audioTrack = mockk<org.webrtc.AudioTrack>(relaxed = true)
+                val audioTrack = mockk<io.getstream.webrtc.AudioTrack>(relaxed = true)
                 coEvery {
                     publisherMock.publishStream(any(), TrackType.TRACK_TYPE_AUDIO)
                 } returns audioTrack

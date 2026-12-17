@@ -18,37 +18,38 @@ package io.getstream.video.android.core.base
 
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth
-import io.getstream.android.video.generated.models.AudioSettingsResponse
-import io.getstream.android.video.generated.models.BackstageSettingsResponse
-import io.getstream.android.video.generated.models.BroadcastSettingsResponse
-import io.getstream.android.video.generated.models.CallIngressResponse
-import io.getstream.android.video.generated.models.CallResponse
-import io.getstream.android.video.generated.models.CallSettingsResponse
-import io.getstream.android.video.generated.models.EgressResponse
-import io.getstream.android.video.generated.models.FrameRecordingSettingsResponse
-import io.getstream.android.video.generated.models.GeofenceSettingsResponse
-import io.getstream.android.video.generated.models.HLSSettingsResponse
-import io.getstream.android.video.generated.models.IndividualRecordingSettingsResponse
-import io.getstream.android.video.generated.models.LimitsSettingsResponse
-import io.getstream.android.video.generated.models.RTMPIngress
-import io.getstream.android.video.generated.models.RTMPSettingsResponse
-import io.getstream.android.video.generated.models.RawRecordingSettingsResponse
-import io.getstream.android.video.generated.models.RecordSettingsRequest
-import io.getstream.android.video.generated.models.RecordSettingsResponse
-import io.getstream.android.video.generated.models.RingSettingsResponse
-import io.getstream.android.video.generated.models.SRTIngress
-import io.getstream.android.video.generated.models.ScreensharingSettingsResponse
-import io.getstream.android.video.generated.models.SessionSettingsResponse
-import io.getstream.android.video.generated.models.TargetResolution
-import io.getstream.android.video.generated.models.ThumbnailsSettingsResponse
-import io.getstream.android.video.generated.models.TranscriptionSettingsResponse
-import io.getstream.android.video.generated.models.UserResponse
-import io.getstream.android.video.generated.models.VideoEvent
-import io.getstream.android.video.generated.models.VideoSettingsResponse
-import io.getstream.android.video.generated.models.WHIPIngress
+import io.getstream.android.video.api.generated.models.AudioSettingsResponse
+import io.getstream.android.video.api.generated.models.BackstageSettingsResponse
+import io.getstream.android.video.api.generated.models.BroadcastSettingsResponse
+import io.getstream.android.video.api.generated.models.CallIngressResponse
+import io.getstream.android.video.api.generated.models.CallResponse
+import io.getstream.android.video.api.generated.models.CallSettingsResponse
+import io.getstream.android.video.api.generated.models.EgressResponse
+import io.getstream.android.video.api.generated.models.EncryptionSettingsResponse
+import io.getstream.android.video.api.generated.models.FrameRecordingSettingsResponse
+import io.getstream.android.video.api.generated.models.GeofenceSettingsResponse
+import io.getstream.android.video.api.generated.models.HLSSettingsResponse
+import io.getstream.android.video.api.generated.models.IndividualRecordingSettingsResponse
+import io.getstream.android.video.api.generated.models.LifecycleSettingsResponse
+import io.getstream.android.video.api.generated.models.LimitsSettingsResponse
+import io.getstream.android.video.api.generated.models.RTMPIngress
+import io.getstream.android.video.api.generated.models.RTMPSettingsResponse
+import io.getstream.android.video.api.generated.models.RawRecordingSettingsResponse
+import io.getstream.android.video.api.generated.models.RecordSettingsRequest
+import io.getstream.android.video.api.generated.models.RecordSettingsResponse
+import io.getstream.android.video.api.generated.models.RingSettingsResponse
+import io.getstream.android.video.api.generated.models.SRTIngress
+import io.getstream.android.video.api.generated.models.ScreensharingSettingsResponse
+import io.getstream.android.video.api.generated.models.SessionSettingsResponse
+import io.getstream.android.video.api.generated.models.TargetResolution
+import io.getstream.android.video.api.generated.models.ThumbnailsSettingsResponse
+import io.getstream.android.video.api.generated.models.TranscriptionSettingsResponse
+import io.getstream.android.video.api.generated.models.UserResponse
+import io.getstream.android.video.api.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.VideoSettingsResponse
+import io.getstream.android.video.api.generated.models.WHIPIngress
 import io.getstream.log.Priority
 import io.getstream.video.android.core.Call
-import io.getstream.video.android.core.GEO
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoBuilder
 import io.getstream.video.android.core.StreamVideoClient
@@ -57,16 +58,23 @@ import io.getstream.video.android.core.logging.LoggingLevel
 import io.mockk.MockKAnnotations
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Before
-import org.threeten.bp.Clock
-import org.threeten.bp.OffsetDateTime
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
+import kotlin.time.Clock
 
 object IntegrationTestState {
     var client: StreamVideo? = null
@@ -74,6 +82,25 @@ object IntegrationTestState {
 }
 
 open class IntegrationTestBase(val connectCoordinatorWS: Boolean = true) : TestBase() {
+
+    /**
+     * Integration tests hit the live coordinator, so IO must run on real time. Keeping IO on
+     * the shared virtual-time dispatcher lets runTest's scheduler fast-forward the
+     * StreamClient health-monitor `delay` loop millions of times while a test awaits a real
+     * network response, and every iteration logs into Robolectric's ShadowLog buffer — the
+     * source of the CI executor OOM (2 GB of ShadowLog$LogItem in the heap dump).
+     */
+    override fun createDispatcherRule(): DispatcherRule =
+        DispatcherRule(ioDispatcher = Dispatchers.IO)
+
+    /**
+     * Awaits [block] on a real-time dispatcher with a real-time timeout. Needed for assertions
+     * on state produced by the client scope (real IO here): the runTest virtual clock can
+     * neither advance that work nor time it out.
+     */
+    suspend fun <T> awaitRealTime(timeoutMs: Long = 10_000, block: suspend () -> T): T =
+        withContext(Dispatchers.Default) { withTimeout(timeoutMs) { block() } }
+
     /** Client */
     lateinit var client: StreamVideo
 
@@ -87,6 +114,9 @@ open class IntegrationTestBase(val connectCoordinatorWS: Boolean = true) : TestB
     lateinit var builder: StreamVideoBuilder
 
     var nextEventContinuation: Continuation<VideoEvent>? = null
+
+    /** Scope of the per-test collector that fills [events]; cancelled after each test. */
+    private lateinit var eventCollectorScope: CoroutineScope
     var nextEventCompleted: Boolean = false
 
     init {
@@ -98,7 +128,6 @@ open class IntegrationTestBase(val connectCoordinatorWS: Boolean = true) : TestB
         builder = StreamVideoBuilder(
             context = ApplicationProvider.getApplicationContext(),
             apiKey = authData?.apiKey!!,
-            geo = GEO.GlobalEdgeNetwork,
             user = testData.users["thierry"]!!,
             token = authData?.token!!,
             loggingLevel = LoggingLevel(Priority.DEBUG, HttpLoggingLevel.BASIC),
@@ -111,7 +140,12 @@ open class IntegrationTestBase(val connectCoordinatorWS: Boolean = true) : TestB
             client = builder.build()
             clientImpl = client as StreamVideoClient
             clientImpl.testSessionId = runBlocking {
-                (client as StreamVideoClient).coordinatorConnectionModule.socketConnection.connectionId().value
+                // Derive the WS connectionId from core's StreamClient state (StreamClient
+                // replaced the coordinator-socket connectionId() flow). Null before Connected.
+                (
+                    clientImpl.streamClient.connectionState.value
+                        as? io.getstream.android.core.api.model.connection.StreamConnectionState.Connected
+                    )?.connectionId
             }
             // always mock the peer connection factory, it can't work in unit tests
             Call.testInstanceProvider.mediaManagerCreator = { mockk(relaxed = true) }
@@ -131,18 +165,27 @@ open class IntegrationTestBase(val connectCoordinatorWS: Boolean = true) : TestB
             clientImpl = client as StreamVideoClient
         }
 
-        // monitor for events
+        // monitor for events; started undispatched so the collector is subscribed before
+        // setup returns, and cancelled in tearDownEventCollector so it never outlives the test
         events = mutableListOf()
-        client.subscribe {
-            events.add(it)
+        eventCollectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        eventCollectorScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.events.collect {
+                events.add(it)
 
-            nextEventContinuation?.let { continuation ->
-                if (!nextEventCompleted) {
-                    nextEventCompleted = true
-                    continuation.resume(value = it)
+                nextEventContinuation?.let { continuation ->
+                    if (!nextEventCompleted) {
+                        nextEventCompleted = true
+                        continuation.resume(value = it)
+                    }
                 }
             }
         }
+    }
+
+    @After
+    fun tearDownEventCollector() {
+        eventCollectorScope.cancel()
     }
 
     val call: Call by lazy {
@@ -180,24 +223,17 @@ open class IntegrationTestBase(val connectCoordinatorWS: Boolean = true) : TestB
         // to wait the real time, not just the virtual dispatcher time.
         withContext(Dispatchers.Default.limitedParallelism(1)) {
             withTimeout(10000) {
-                suspendCoroutine { continuation ->
-                    var finished = false
-
-                    // check historical events
-                    val matchingEvents = events.filterIsInstance<T>()
-                    if (matchingEvents.isNotEmpty()) {
-                        continuation.resume(matchingEvents[0])
-                        finished = true
+                coroutineScope {
+                    // subscribe before checking history so an event arriving in between is not lost
+                    val next = async(start = CoroutineStart.UNDISPATCHED) {
+                        client.events.filterIsInstance<T>().first()
                     }
-
-                    client.subscribe {
-                        if (!finished) {
-                            // listen to the latest events
-                            if (it is T) {
-                                continuation.resume(it)
-                                finished = true
-                            }
-                        }
+                    val historical = events.filterIsInstance<T>().firstOrNull()
+                    if (historical != null) {
+                        next.cancel()
+                        historical
+                    } else {
+                        next.await()
                     }
                 }
             }
@@ -211,7 +247,7 @@ open class IntegrationTestBase(val connectCoordinatorWS: Boolean = true) : TestB
 
 // convert a Call object to a CallResponse object
 internal fun Call.toResponse(createdBy: UserResponse): CallResponse {
-    val now = OffsetDateTime.now(Clock.systemUTC())
+    val now = Clock.System.now()
     val ingress =
         CallIngressResponse(
             rtmp = RTMPIngress(address = ""),
@@ -275,6 +311,8 @@ internal fun Call.toResponse(createdBy: UserResponse): CallResponse {
             IndividualRecordingSettingsResponse.Mode.Available,
         ),
         rawRecording = RawRecordingSettingsResponse(RawRecordingSettingsResponse.Mode.Available),
+        encryption = EncryptionSettingsResponse(EncryptionSettingsResponse.Mode.Available),
+        lifecycle = LifecycleSettingsResponse(LifecycleSettingsResponse.Mode.Reusable),
     )
     val response = CallResponse(
         id = id,

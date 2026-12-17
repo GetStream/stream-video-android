@@ -17,15 +17,15 @@
 package io.getstream.video.android.core
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.CallParticipantResponse
-import io.getstream.android.video.generated.models.CallSessionParticipantCountsUpdatedEvent
-import io.getstream.android.video.generated.models.CallSessionParticipantJoinedEvent
-import io.getstream.android.video.generated.models.CallSessionParticipantLeftEvent
-import io.getstream.android.video.generated.models.CallSessionResponse
-import io.getstream.android.video.generated.models.CallSettingsRequest
-import io.getstream.android.video.generated.models.MemberRequest
-import io.getstream.android.video.generated.models.ScreensharingSettingsRequest
-import io.getstream.android.video.generated.models.UserResponse
+import io.getstream.android.video.api.generated.models.CallParticipantResponse
+import io.getstream.android.video.api.generated.models.CallSessionParticipantCountsUpdatedEvent
+import io.getstream.android.video.api.generated.models.CallSessionParticipantJoinedEvent
+import io.getstream.android.video.api.generated.models.CallSessionParticipantLeftEvent
+import io.getstream.android.video.api.generated.models.CallSessionResponse
+import io.getstream.android.video.api.generated.models.CallSettingsRequest
+import io.getstream.android.video.api.generated.models.MemberRequest
+import io.getstream.android.video.api.generated.models.ScreensharingSettingsRequest
+import io.getstream.android.video.api.generated.models.UserResponse
 import io.getstream.result.Result
 import io.getstream.video.android.core.analytics.call.observer.model.JoinAnalyticsModel
 import io.getstream.video.android.core.base.IntegrationTestBase
@@ -40,18 +40,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.threeten.bp.Clock
-import org.threeten.bp.OffsetDateTime
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 
 @RunWith(RobolectricTestRunner::class)
 class CallStateTest : IntegrationTestBase() {
@@ -141,7 +139,7 @@ class CallStateTest : IntegrationTestBase() {
         call.state.pinManager.updateLocalPins(
             mutableMapOf(
                 "1" to PinEntry(
-                    PinUpdate("1", "userId"), OffsetDateTime.now(Clock.systemUTC()), PinType.Local,
+                    PinUpdate("1", "userId"), Clock.System.now(), PinType.Local,
                 ),
             ),
         )
@@ -176,12 +174,13 @@ class CallStateTest : IntegrationTestBase() {
             },
         )
 
-        val participants = call.state.participants.value
-        println("emitSorted participants size is ${participants.size}")
+        // updateParticipant propagates through the call scope (real IO in integration
+        // tests), so await the expected size in real time instead of reading instantly.
+        val participants = awaitRealTime { call.state.participants.first { it.size == 6 } }
         assertThat(participants.size).isEqualTo(6)
-        delay(60)
 
-        val sorted2 = sortedParticipants.value.map { it.sessionId }
+        val sorted2 = awaitRealTime { sortedParticipants.first { it.size == 6 } }
+            .map { it.sessionId }
         // Default preset ordering with this setup:
         //   tier 1 (screenSharing): "2"
         //   tier 2 (pinned): "1"
@@ -225,8 +224,10 @@ class CallStateTest : IntegrationTestBase() {
             },
         )
 
-        delay(1000)
-        val sorted = sortedParticipants.value.map { it.sessionId }
+        // updateParticipant propagates through the call scope (real IO in integration
+        // tests), so await the expected size in real time instead of reading instantly.
+        val sorted = awaitRealTime { sortedParticipants.first { it.size == 3 } }
+            .map { it.sessionId }
         assertThat(sorted).isEqualTo(listOf("3", "2", "1"))
     }
 
@@ -484,9 +485,10 @@ class CallStateTest : IntegrationTestBase() {
         call.state.markSpeakingAsMuted()
 
         assertTrue(call.state.speakingWhileMuted.first())
-        // The flag should automatically reset to false 2 seconds
-        advanceTimeBy(3000)
-
-        assertFalse(call.state.speakingWhileMuted.first())
+        // The flag resets to false after 2 seconds. The reset job runs on the client scope
+        // (real IO in integration tests), so wait for the flip in real time — the virtual
+        // clock cannot advance it.
+        val reset = awaitRealTime { call.state.speakingWhileMuted.first { !it } }
+        assertFalse(reset)
     }
 }

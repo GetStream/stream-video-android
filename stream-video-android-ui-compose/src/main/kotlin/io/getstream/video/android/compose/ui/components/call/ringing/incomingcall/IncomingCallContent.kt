@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.IncomingCallControlsContentParams
 import io.getstream.video.android.compose.theme.IncomingCallDetailsContentParams
 import io.getstream.video.android.compose.theme.IncomingCallHeaderContentParams
@@ -153,9 +154,9 @@ public fun IncomingCallContent(
             }
 
             val topPadding = if (participants.size == 1) {
-                VideoTheme.dimens.spacingL
+                StreamTokens.spacingXl
             } else {
-                VideoTheme.dimens.spacingM
+                StreamTokens.spacingMd
             }
             detailsContent?.invoke(this, participants, topPadding)
                 ?: with(VideoTheme.componentFactory) {
@@ -167,7 +168,7 @@ public fun IncomingCallContent(
                         ),
                     )
                 }
-            Spacer(modifier = Modifier.height(VideoTheme.dimens.genericMax))
+            Spacer(modifier = Modifier.height(StreamTokens.size80))
         }
 
         controlsContent?.invoke(this) ?: with(VideoTheme.componentFactory) {

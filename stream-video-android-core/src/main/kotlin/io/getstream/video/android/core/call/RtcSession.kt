@@ -30,8 +30,8 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleObserver
 import androidx.lifecycle.LifecycleOwner
-import io.getstream.android.video.generated.models.OwnCapability
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.log.StreamLog
 import io.getstream.log.taggedLogger
 import io.getstream.result.Error
@@ -86,6 +86,7 @@ import io.getstream.video.android.core.model.MediaTrack
 import io.getstream.video.android.core.model.StreamPeerType
 import io.getstream.video.android.core.model.VideoTrack
 import io.getstream.video.android.core.model.toPeerType
+import io.getstream.video.android.core.socket.common.token.TokenLoader
 import io.getstream.video.android.core.socket.common.token.TokenRepository
 import io.getstream.video.android.core.socket.sfu.state.SfuSocketState
 import io.getstream.video.android.core.toJson
@@ -103,6 +104,11 @@ import io.getstream.video.android.core.utils.defaultConstraints
 import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.safeCallWithDefault
 import io.getstream.video.android.core.utils.stringify
+import io.getstream.webrtc.MediaStreamTrack
+import io.getstream.webrtc.PeerConnection
+import io.getstream.webrtc.RTCStatsReport
+import io.getstream.webrtc.RtpTransceiver.RtpTransceiverDirection
+import io.getstream.webrtc.SessionDescription
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,11 +136,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
-import org.webrtc.MediaStreamTrack
-import org.webrtc.PeerConnection
-import org.webrtc.RTCStatsReport
-import org.webrtc.RtpTransceiver.RtpTransceiverDirection
-import org.webrtc.SessionDescription
 import stream.video.sfu.event.JoinRequest
 import stream.video.sfu.event.LeaveCallRequest
 import stream.video.sfu.event.ReconnectDetails
@@ -337,6 +338,9 @@ public open class RtcSession internal constructor(
             },
             tracer = sfuTracer,
             tokenRepository = TokenRepository(sfuToken),
+            // The SFU only accepts the join-response credential, never the user JWT: a bad
+            // one is replaced by rejoining (new credential), not by reloading this provider.
+            tokenLoader = TokenLoader { sfuToken },
             sfuAnalytics = sfuAnalytics,
         )
     },
@@ -587,7 +591,7 @@ public open class RtcSession internal constructor(
         val audio = publisher.value?.publishStream(
             streamId,
             TrackType.TRACK_TYPE_AUDIO,
-        ).asPublishedOrNull<org.webrtc.AudioTrack>(TrackType.TRACK_TYPE_AUDIO) ?: return
+        ).asPublishedOrNull<io.getstream.webrtc.AudioTrack>(TrackType.TRACK_TYPE_AUDIO) ?: return
 
         setMuteState(isEnabled = true, TrackType.TRACK_TYPE_AUDIO)
         setLocalTrack(
@@ -1067,32 +1071,11 @@ public open class RtcSession internal constructor(
     }
 
     /**
-     * Public entry point kept for backward compatibility.
-     * Delegates to [connectInternal] and throws on failure.
-     *
-     * Prefer [connectInternal] which returns a typed [SfuConnectionResult]
-     * instead of throwing, enabling exhaustive `when` handling.
-     */
-    @Deprecated(
-        message = "Use connectInternal() which returns SfuConnectionResult instead of throwing.",
-        replaceWith = ReplaceWith("connectInternal(reconnectDetails, options)"),
-    )
-    public open suspend fun connect(
-        reconnectDetails: ReconnectDetails? = null,
-        options: List<PublishOption>? = null,
-    ) {
-        when (val result = connectInternal(reconnectDetails, options)) {
-            is SfuConnectionResult.Success -> Unit
-            is SfuConnectionResult.Failure -> throw result.error
-        }
-    }
-
-    /**
      * Connects to the SFU and suspends until the connection is established or
      * fails. Returns a typed [SfuConnectionResult] so callers can react to the
      * outcome without catching exceptions.
      */
-    internal suspend fun connectInternal(
+    internal open suspend fun connectInternal(
         reconnectDetails: ReconnectDetails? = null,
         options: List<PublishOption>? = null,
     ): SfuConnectionResult {
@@ -1297,7 +1280,7 @@ public open class RtcSession internal constructor(
                             streamId,
                             TrackType.TRACK_TYPE_VIDEO,
                             call.mediaManager.camera.resolution.value,
-                        ).asPublishedOrNull<org.webrtc.VideoTrack>(TrackType.TRACK_TYPE_VIDEO)
+                        ).asPublishedOrNull<io.getstream.webrtc.VideoTrack>(TrackType.TRACK_TYPE_VIDEO)
                             ?: return@collectLatest
 
                         setMuteState(isEnabled = true, TrackType.TRACK_TYPE_VIDEO)
@@ -1343,7 +1326,7 @@ public open class RtcSession internal constructor(
                         val video = publisher.value?.publishStream(
                             streamId,
                             TrackType.TRACK_TYPE_SCREEN_SHARE,
-                        ).asPublishedOrNull<org.webrtc.VideoTrack>(
+                        ).asPublishedOrNull<io.getstream.webrtc.VideoTrack>(
                             TrackType.TRACK_TYPE_SCREEN_SHARE,
                         ) ?: return@collectLatest
 

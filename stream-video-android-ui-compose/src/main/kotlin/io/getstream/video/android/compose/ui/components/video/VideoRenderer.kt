@@ -26,11 +26,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.SignalWifiBad
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -50,10 +49,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.log.StreamLog
 import io.getstream.video.android.compose.theme.ParticipantVideoFallbackContentParams
 import io.getstream.video.android.compose.theme.VideoTheme
@@ -234,43 +232,6 @@ public fun VideoRenderer(
     }
 }
 
-/**
- * Renders a single video track based on the call state.
- *
- * @param call The call state that contains all the tracks and participants.
- * @param video A media contains a video track or an audio track to be rendered.
- * @param modifier Modifier for styling.
- * @param videoScalingType Setup the video scale type of this renderer.
- * @param videoFallbackContent Content is shown the video track is failed to load or not available.
- * @param onRendered An interface that will be invoked when the video is rendered.
- */
-@Deprecated("Use VideoRenderer which accepts `videoConfig` instead.")
-@Composable
-public fun VideoRenderer(
-    call: Call,
-    video: ParticipantState.Media?,
-    modifier: Modifier = Modifier,
-    videoScalingType: VideoScalingType = VideoScalingType.SCALE_ASPECT_FILL,
-    videoFallbackContent: @Composable (Call) -> Unit = {
-        DefaultMediaTrackFallbackContent(
-            modifier,
-            call,
-        )
-    },
-    onRendered: (VideoTextureViewRenderer) -> Unit = {},
-) {
-    VideoRenderer(
-        call = call,
-        video = video,
-        modifier = modifier,
-        videoRendererConfig = videoRenderConfig {
-            this.videoScalingType = videoScalingType
-            this.fallbackContent = videoFallbackContent
-        },
-        onRendered = onRendered,
-    )
-}
-
 private fun isIncomingVideoEnabled(call: Call, sessionId: String, videoEnabledOverrides: Map<String, Boolean?>) =
     (videoEnabledOverrides[sessionId] ?: videoEnabledOverrides[ALL_PARTICIPANTS]) != false ||
         call.state.me.value?.sessionId == sessionId
@@ -356,7 +317,7 @@ private fun NoFrameFallbackContent(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(VideoTheme.colors.baseSheetTertiary)
+            .background(VideoTheme.colors.backgroundCoreSurfaceDefault)
             .testTag("video_renderer_fallback_no_frame"),
         contentAlignment = Alignment.Center,
     ) {
@@ -376,13 +337,13 @@ private fun LoadingFallbackContent(modifier: Modifier) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(VideoTheme.colors.baseSheetTertiary)
+            .background(VideoTheme.colors.backgroundCoreSurfaceDefault)
             .testTag("video_renderer_fallback"),
         contentAlignment = Alignment.Center,
     ) {
         CircularProgressIndicator(
-            modifier = Modifier.size(48.dp),
-            color = VideoTheme.colors.basePrimary,
+            modifier = Modifier.size(StreamTokens.size48),
+            color = VideoTheme.colors.textPrimary,
         )
     }
 }
@@ -394,10 +355,10 @@ internal fun DefaultBadNetworkFallbackContent(
 ) {
     Row(
         modifier = modifier
-            .padding(16.dp)
+            .padding(StreamTokens.spacingMd)
             .background(
-                color = VideoTheme.colors.baseSheetQuarternary,
-                shape = VideoTheme.shapes.sheet,
+                color = VideoTheme.colors.backgroundCoreOverlayDarkStrong,
+                shape = RoundedCornerShape(StreamTokens.radiusXl),
             )
             .testTag("video_renderer_fallback_bad_network"),
         horizontalArrangement = Arrangement.Center,
@@ -405,21 +366,23 @@ internal fun DefaultBadNetworkFallbackContent(
     ) {
         Icon(
             modifier = Modifier
-                .padding(12.dp)
+                .padding(StreamTokens.spacingSm)
                 .align(CenterVertically),
-            imageVector = Icons.Default.SignalWifiBad,
+            painter = painterResource(
+                io.getstream.video.android.compose.R.drawable.stream_design_ic_exclamation_triangle_fill,
+            ),
             contentDescription = null,
-            tint = VideoTheme.colors.basePrimary,
+            tint = VideoTheme.colors.textOnAccent,
         )
         Text(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(StreamTokens.spacingSm),
             text = stringResource(
                 id = io.getstream.video.android.ui.common.R.string.stream_video_call_bad_network,
                 call.sessionId,
             ),
-            color = VideoTheme.colors.basePrimary,
+            color = VideoTheme.colors.textOnAccent,
             textAlign = TextAlign.Center,
-            fontSize = 14.sp,
+            style = VideoTheme.typography.captionDefault,
         )
     }
 }

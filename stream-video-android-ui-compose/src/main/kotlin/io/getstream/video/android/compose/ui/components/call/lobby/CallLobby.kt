@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.lifecycle.MediaPiPLifecycle
 import io.getstream.video.android.compose.permission.VideoPermissionsState
 import io.getstream.video.android.compose.permission.rememberCallPermissionsState
@@ -50,8 +51,8 @@ import io.getstream.video.android.compose.theme.CallLobbyControlsContentParams
 import io.getstream.video.android.compose.theme.CallLobbyOnDisabledContentParams
 import io.getstream.video.android.compose.theme.CallLobbyOnRenderedContentParams
 import io.getstream.video.android.compose.theme.CallLobbyParticipantLabelContentParams
+import io.getstream.video.android.compose.theme.UserAvatarParams
 import io.getstream.video.android.compose.theme.VideoTheme
-import io.getstream.video.android.compose.ui.components.avatar.UserAvatar
 import io.getstream.video.android.compose.ui.components.call.controls.actions.DefaultOnCallActionHandler
 import io.getstream.video.android.compose.ui.components.call.renderer.ParticipantLabel
 import io.getstream.video.android.compose.ui.components.indicator.MicrophoneIndicator
@@ -62,6 +63,8 @@ import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.call.state.CallAction
+import io.getstream.video.android.core.call.state.ToggleCamera
+import io.getstream.video.android.core.call.state.ToggleMicrophone
 import io.getstream.video.android.core.model.VideoTrack
 import io.getstream.video.android.core.pip.PictureInPictureConfiguration
 import io.getstream.video.android.model.User
@@ -75,13 +78,14 @@ import io.getstream.video.android.ui.common.R
  * @param call The call includes states and will be rendered with participants.
  * @param user A user to display their name and avatar image on the preview.
  * @param video A participant video to render on the preview renderer.
- * @param permissions Android permissions that should be required to render a video call properly.
+ * @param permissions Android permissions that should be required to render a video call properly. When
+ * the camera or microphone permission was denied, tapping the matching control requests it again.
  * @param onRenderedContent A video renderer, which renders a local video track before joining a call.
  * @param onDisabledContent Content is shown that a local camera is disabled. It displays user avatar by default.
  * @param videoPreviewModifier Modifier applied to the [Box] that wraps the local video preview. Defaults
- * to a responsive height (180/280/200dp depending on screen size and orientation), full width, and a
- * 12dp rounded corner clip. Override to provide custom size, shape, padding, or background — useful
- * when the preview needs to match a host layout instead of the SDK's default sizing.
+ * to a responsive height (180/280/200dp depending on screen size and orientation), full width, and the
+ * design system large corner radius clip. Override to provide custom size, shape, padding, or
+ * background, useful when the preview needs to match a host layout instead of the SDK's default sizing.
  * @param participantLabelContent Slot for the participant label overlaid on the preview. Defaults to a
  * label showing the user's name and microphone state at [Alignment.BottomStart]. Pass `{}` to hide the
  * label entirely, or override to provide custom positioning and content (use [BoxScope.align] inside).
@@ -109,7 +113,7 @@ public fun CallLobby(
         track = VideoTrack(
             streamId = call.sessionId,
             video = if (LocalInspectionMode.current) {
-                org.webrtc.VideoTrack(1000L)
+                io.getstream.webrtc.VideoTrack(1000L)
             } else {
                 call.camera.mediaManager.videoTrack
             },
@@ -133,7 +137,14 @@ public fun CallLobby(
         DefaultOnCallActionHandler.onCallAction(call, it)
     },
     lobbyControlsContent: @Composable (modifier: Modifier, call: Call) -> Unit = { modifier, call ->
-        DefaultLobbyControlsSlot(modifier, call, isCameraEnabled, isMicrophoneEnabled, onCallAction)
+        DefaultLobbyControlsSlot(
+            modifier = modifier,
+            call = call,
+            isCameraEnabled = isCameraEnabled,
+            isMicrophoneEnabled = isMicrophoneEnabled,
+            permissions = permissions,
+            onCallAction = onCallAction,
+        )
     },
 ) {
     DefaultPermissionHandler(videoPermission = permissions)
@@ -153,84 +164,10 @@ public fun CallLobby(
             participantLabelContent()
         }
 
-        Spacer(modifier = Modifier.height(VideoTheme.dimens.spacingM))
+        Spacer(modifier = Modifier.height(StreamTokens.spacingMd))
 
         lobbyControlsContent.invoke(Modifier.align(Alignment.Start), call)
     }
-}
-
-@Deprecated(
-    message = "Use CallLobby with the participantLabelContent slot for full control over the lobby " +
-        "label. Pass `{}` to hide it, or override to customize content and position.",
-    replaceWith = ReplaceWith(
-        "CallLobby(modifier = modifier, call = call, user = user, " +
-            "isCameraEnabled = isCameraEnabled, isMicrophoneEnabled = isMicrophoneEnabled, " +
-            "video = video, permissions = permissions, onRendered = onRendered, " +
-            "onRenderedContent = onRenderedContent, onDisabledContent = onDisabledContent, " +
-            "onCallAction = onCallAction, lobbyControlsContent = lobbyControlsContent)",
-    ),
-)
-@Composable
-public fun CallLobby(
-    modifier: Modifier = Modifier,
-    call: Call,
-    user: User = StreamVideo.instance().user,
-    labelPosition: Alignment,
-    isCameraEnabled: Boolean = if (LocalInspectionMode.current) {
-        true
-    } else {
-        call.camera.isEnabled.value
-    },
-    isMicrophoneEnabled: Boolean = if (LocalInspectionMode.current) {
-        true
-    } else {
-        call.microphone.isEnabled.value
-    },
-    video: ParticipantState.Video = ParticipantState.Video(
-        sessionId = call.sessionId,
-        track = VideoTrack(
-            streamId = call.sessionId,
-            video = if (LocalInspectionMode.current) {
-                org.webrtc.VideoTrack(1000L)
-            } else {
-                call.camera.mediaManager.videoTrack
-            },
-        ),
-        enabled = isCameraEnabled,
-        paused = false,
-    ),
-    permissions: VideoPermissionsState = rememberCallPermissionsState(call = call),
-    onRendered: (View) -> Unit = {},
-    onRenderedContent: @Composable (video: ParticipantState.Video) -> Unit = {
-        DefaultOnRenderedSlot(call, it, onRendered)
-    },
-    onDisabledContent: @Composable () -> Unit = {
-        DefaultOnDisabledSlot(user)
-    },
-    onCallAction: (CallAction) -> Unit = {
-        DefaultOnCallActionHandler.onCallAction(call, it)
-    },
-    lobbyControlsContent: @Composable (modifier: Modifier, call: Call) -> Unit = { modifier, call ->
-        DefaultLobbyControlsSlot(modifier, call, isCameraEnabled, isMicrophoneEnabled, onCallAction)
-    },
-) {
-    CallLobby(
-        modifier = modifier,
-        call = call,
-        user = user,
-        isCameraEnabled = isCameraEnabled,
-        isMicrophoneEnabled = isMicrophoneEnabled,
-        video = video,
-        permissions = permissions,
-        onRendered = onRendered,
-        onRenderedContent = onRenderedContent,
-        onDisabledContent = onDisabledContent,
-        participantLabelContent = {
-            DefaultParticipantLabelSlot(user, isMicrophoneEnabled, labelPosition)
-        },
-        onCallAction = onCallAction,
-        lobbyControlsContent = lobbyControlsContent,
-    )
 }
 
 @Composable
@@ -278,6 +215,7 @@ private fun DefaultLobbyControlsSlot(
     call: Call,
     isCameraEnabled: Boolean,
     isMicrophoneEnabled: Boolean,
+    permissions: VideoPermissionsState,
     onCallAction: (CallAction) -> Unit,
 ) {
     VideoTheme.componentFactory.CallLobbyControlsContent(
@@ -286,9 +224,29 @@ private fun DefaultLobbyControlsSlot(
             isCameraEnabled = isCameraEnabled,
             isMicrophoneEnabled = isMicrophoneEnabled,
             modifier = modifier,
-            onCallAction = onCallAction,
+            onCallAction = remember(permissions, onCallAction) {
+                lobbyControlsCallActionHandler(permissions, onCallAction)
+            },
         ),
     )
+}
+
+/**
+ * Wraps [onCallAction] so that turning on a device whose permission was denied also asks for the
+ * permission again. Turning a device off never asks. The toggle itself is still forwarded, so the
+ * device turns on once granted.
+ */
+internal fun lobbyControlsCallActionHandler(
+    permissions: VideoPermissionsState,
+    onCallAction: (CallAction) -> Unit,
+): (CallAction) -> Unit = { action ->
+    val needsPermission =
+        (action is ToggleCamera && action.isEnabled && permissions.isCameraPermissionDenied) ||
+            (action is ToggleMicrophone && action.isEnabled && permissions.isMicrophonePermissionDenied)
+    if (needsPermission) {
+        permissions.launchPermissionRequest()
+    }
+    onCallAction(action)
 }
 
 @Composable
@@ -310,7 +268,7 @@ internal fun BoxScope.DefaultParticipantLabel(
         soundIndicatorContent = {
             MicrophoneIndicator(
                 modifier = Modifier
-                    .padding(horizontal = VideoTheme.dimens.spacingM)
+                    .padding(horizontal = StreamTokens.spacingMd)
                     .testTag("Stream_UserMicrophone_Enabled_$isMicrophoneEnabled"),
                 isMicrophoneEnabled = isMicrophoneEnabled,
             )
@@ -350,7 +308,7 @@ internal fun OnRenderedContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VideoTheme.colors.baseSheetTertiary)
+            .background(VideoTheme.colors.backgroundCoreSurfaceDefault)
             .testTag("on_rendered_content"),
     ) {
         VideoRenderer(
@@ -377,15 +335,17 @@ internal fun OnDisabledContent(user: User) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VideoTheme.colors.baseSheetTertiary)
+            .background(VideoTheme.colors.backgroundCoreSurfaceDefault)
             .testTag("on_disabled_content"),
     ) {
-        UserAvatar(
-            modifier = Modifier
-                .size(VideoTheme.dimens.genericMax)
-                .align(Alignment.Center),
-            userImage = user.image,
-            userName = user.name.takeUnless { it.isNullOrBlank() } ?: user.id,
+        VideoTheme.componentFactory.UserAvatar(
+            UserAvatarParams(
+                userImage = user.image,
+                userName = user.name.takeUnless { it.isNullOrBlank() } ?: user.id,
+                modifier = Modifier
+                    .size(StreamTokens.size80)
+                    .align(Alignment.Center),
+            ),
         )
     }
 }
@@ -397,7 +357,7 @@ private fun defaultVideoPreviewModifier(): Modifier {
     return Modifier
         .responsiveHeight(isPortrait = isPortrait, screenHeightDp = configuration.screenHeightDp)
         .fillMaxWidth()
-        .clip(RoundedCornerShape(12.dp))
+        .clip(RoundedCornerShape(StreamTokens.radiusLg))
 }
 
 private fun Modifier.responsiveHeight(isPortrait: Boolean, screenHeightDp: Int): Modifier {

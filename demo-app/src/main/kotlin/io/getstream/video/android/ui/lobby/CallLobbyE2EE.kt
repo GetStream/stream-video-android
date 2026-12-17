@@ -16,13 +16,8 @@
 
 package io.getstream.video.android.ui.lobby
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.Icon
-import androidx.compose.material.IconButton
-import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -33,17 +28,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.getstream.video.android.compose.theme.VideoTheme
-import io.getstream.video.android.compose.ui.components.base.StreamDialogPositiveNegative
+import io.getstream.video.android.compose.ui.components.base.StreamButtonSize
+import io.getstream.video.android.compose.ui.components.base.StreamButtonStyleDefaults
+import io.getstream.video.android.compose.ui.components.base.StreamDialog
+import io.getstream.video.android.compose.ui.components.base.StreamIconButton
+import io.getstream.video.android.compose.ui.components.base.StreamTextButton
 import io.getstream.video.android.compose.ui.components.base.StreamTextField
-import io.getstream.video.android.compose.ui.components.base.styling.ButtonStyles
-import io.getstream.video.android.compose.ui.components.base.styling.StreamDialogStyles
 import io.getstream.video.android.core.Call
 import kotlinx.coroutines.launch
 import javax.crypto.SecretKeyFactory
@@ -87,7 +83,7 @@ internal fun E2EELobbyButton(
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    IconButton(
+    StreamIconButton(
         modifier = modifier.testTag("Stream_LobbyE2EEButton"),
         onClick = {
             if (encrypted) {
@@ -96,17 +92,16 @@ internal fun E2EELobbyButton(
                 showDialog = true
             }
         },
-    ) {
-        Icon(
-            imageVector = if (encrypted) Icons.Default.Lock else Icons.Default.LockOpen,
-            contentDescription = if (encrypted) "Disable encryption" else "Enable encryption",
-            tint = if (encrypted) {
-                VideoTheme.colors.brandPrimary
-            } else {
-                VideoTheme.colors.basePrimary
-            },
-        )
-    }
+        icon = rememberVectorPainter(
+            if (encrypted) Icons.Default.Lock else Icons.Default.LockOpen,
+        ),
+        contentDescription = if (encrypted) "Disable encryption" else "Enable encryption",
+        style = if (encrypted) {
+            StreamButtonStyleDefaults.primarySolid
+        } else {
+            StreamButtonStyleDefaults.secondaryGhost
+        },
+    )
 
     if (showDialog) {
         E2EEPassphraseDialog(
@@ -138,51 +133,48 @@ private fun E2EEPassphraseDialog(
     var validationError by remember { mutableStateOf<String?>(null) }
     val fieldError = validationError ?: error
 
-    StreamDialogPositiveNegative(
-        style = StreamDialogStyles.defaultDialogStyle(),
-        onDismiss = onDismiss,
-        icon = Icons.Default.Lock,
+    StreamDialog(
+        onDismissRequest = onDismiss,
+        icon = rememberVectorPainter(Icons.Default.Lock),
         title = "Encrypt this call",
-        contentText = "Everyone on the call has to use the same passphrase. Recording, " +
+        message = "Everyone on the call has to use the same passphrase. Recording, " +
             "transcription, closed captions and HLS are unavailable on encrypted calls.",
-        content = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                StreamTextField(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                        .testTag("Stream_E2EEPassphraseField"),
-                    value = passphrase,
-                    onValueChange = {
-                        passphrase = it
-                        validationError = null
-                    },
-                    placeholder = "Passphrase",
-                    error = fieldError != null,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions.Default.copy(
-                        keyboardType = KeyboardType.Password,
-                    ),
-                )
-                if (fieldError != null) {
-                    Text(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        text = fieldError,
-                        style = VideoTheme.typography.bodyS,
-                        color = VideoTheme.colors.alertWarning,
-                    )
+    ) {
+        StreamTextField(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("Stream_E2EEPassphraseField"),
+            value = passphrase,
+            onValueChange = {
+                passphrase = it
+                validationError = null
+            },
+            placeholder = "Passphrase",
+            errorText = fieldError,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions.Default.copy(
+                keyboardType = KeyboardType.Password,
+            ),
+        )
+        StreamTextButton(
+            modifier = Modifier.fillMaxWidth(),
+            text = "Enable",
+            size = StreamButtonSize.Large,
+            style = StreamButtonStyleDefaults.primarySolid,
+            onClick = {
+                if (passphrase.text.isBlank()) {
+                    validationError = "Passphrase cannot be empty."
+                } else {
+                    onConfirm(passphrase.text)
                 }
-            }
-        },
-        positiveButton = Triple("Enable", ButtonStyles.secondaryButtonStyle()) {
-            if (passphrase.text.isBlank()) {
-                validationError = "Passphrase cannot be empty."
-            } else {
-                onConfirm(passphrase.text)
-            }
-        },
-        negativeButton = Triple("Cancel", ButtonStyles.tertiaryButtonStyle()) {
-            onDismiss()
-        },
-    )
+            },
+        )
+        StreamTextButton(
+            modifier = Modifier.fillMaxWidth(),
+            text = "Cancel",
+            size = StreamButtonSize.Large,
+            style = StreamButtonStyleDefaults.secondaryGhost,
+            onClick = onDismiss,
+        )
+    }
 }

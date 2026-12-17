@@ -24,7 +24,7 @@ import android.os.Build
 import android.os.ParcelUuid
 import androidx.core.telecom.CallAttributesCompat
 import androidx.core.telecom.CallEndpointCompat
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.video.android.core.audio.AudioSwitchDecorator
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfig
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfigRegistry
@@ -345,7 +345,6 @@ internal class OutgoingTelecomRegistrationTest {
 
         return MicrophoneManager(
             mediaManager = mediaManager,
-            audioUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION,
             audioUsageProvider = { AudioAttributes.USAGE_VOICE_COMMUNICATION },
         )
     }

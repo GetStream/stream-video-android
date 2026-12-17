@@ -18,7 +18,7 @@ package io.getstream.video.android.core.rtc
 
 import android.os.PowerManager
 import androidx.lifecycle.Lifecycle
-import io.getstream.android.video.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.result.Error
 import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.Call
@@ -48,6 +48,7 @@ import io.getstream.video.android.core.model.IceServer
 import io.getstream.video.android.core.socket.sfu.SfuSocketConnection
 import io.getstream.video.android.core.socket.sfu.state.SfuSocketState
 import io.getstream.video.android.core.trace.PeerConnectionTraceKey
+import io.getstream.webrtc.PeerConnection
 import io.mockk.MockKAnnotations
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -69,7 +70,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import org.webrtc.PeerConnection
 import stream.video.sfu.event.ChangePublishOptions
 import stream.video.sfu.event.ChangePublishQuality
 import stream.video.sfu.event.VideoSender

@@ -17,7 +17,6 @@
 package io.getstream.video.android.ui.call
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,24 +26,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CallEnd
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
-import io.getstream.video.android.compose.ui.components.base.StreamButton
+import io.getstream.video.android.compose.ui.components.base.StreamButtonStyleDefaults
+import io.getstream.video.android.compose.ui.components.base.StreamIconButton
+import io.getstream.video.android.compose.ui.components.base.StreamTextButton
 import io.getstream.video.android.compose.ui.components.call.controls.actions.ChatDialogAction
 import io.getstream.video.android.compose.ui.components.call.controls.actions.FlipCameraAction
 import io.getstream.video.android.compose.ui.components.call.controls.actions.ToggleCameraAction
@@ -54,6 +52,7 @@ import io.getstream.video.android.core.mapper.ReactionMapper
 import io.getstream.video.android.mock.StreamPreviewDataUtils
 import io.getstream.video.android.mock.previewCall
 import io.getstream.video.android.tooling.extensions.toPx
+import io.getstream.video.android.compose.R as ComposeR
 
 @Composable
 fun LandscapeControls(
@@ -79,7 +78,7 @@ fun LandscapeControls(
         alignment = Alignment.TopEnd,
         offset = IntOffset(
             0,
-            (VideoTheme.dimens.componentHeightL + VideoTheme.dimens.spacingM).toPx().toInt(),
+            (44.dp + 16.dp).toPx().toInt(),
         ),
     ) {
         LandscapeControlsContent(
@@ -112,22 +111,20 @@ fun LandscapeControlsContent(
     Box(
         modifier = Modifier
             .background(
-                color = VideoTheme.colors.baseSheetPrimary,
-                shape = VideoTheme.shapes.dialog,
+                color = VideoTheme.colors.backgroundCoreSurfaceDefault,
+                shape = RoundedCornerShape(StreamTokens.radius3xl),
             )
             .width(400.dp),
     ) {
         Column(
             modifier = Modifier
-                .padding(12.dp),
+                .padding(StreamTokens.spacingSm),
         ) {
-            Icon(
-                tint = Color.White,
-                imageVector = Icons.Default.Close,
-                contentDescription = Icons.Default.Close.name,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp).clickable {
-                    onDismiss()
-                },
+            StreamIconButton(
+                onClick = onDismiss,
+                icon = painterResource(ComposeR.drawable.stream_design_ic_xmark),
+                contentDescription = "Close",
+                style = StreamButtonStyleDefaults.secondaryGhost,
             )
             ReactionsMenu(call = call, reactionMapper = ReactionMapper.defaultReactionMapper()) {
                 onDismiss()
@@ -152,18 +149,20 @@ fun LandscapeControlsContent(
                         onCallAction = { onChat() },
                     )
                 }
-                Spacer(modifier = Modifier.height(16.dp))
-                StreamButton(
+                Spacer(modifier = Modifier.height(StreamTokens.spacingMd))
+                StreamTextButton(
                     modifier = Modifier.fillMaxWidth(),
-                    style = VideoTheme.styles.buttonStyles.primaryIconButtonStyle(),
-                    icon = Icons.Default.Settings,
+                    style = StreamButtonStyleDefaults.secondaryOutline,
+                    leadingIcon = painterResource(ComposeR.drawable.stream_design_ic_settings),
                     text = "Settings",
                     onClick = onSettings,
                 )
-                StreamButton(
+                StreamTextButton(
                     modifier = Modifier.fillMaxWidth(),
-                    style = VideoTheme.styles.buttonStyles.alertButtonStyle(),
-                    icon = Icons.Default.CallEnd,
+                    style = StreamButtonStyleDefaults.destructiveSolid,
+                    leadingIcon = painterResource(
+                        ComposeR.drawable.stream_design_ic_phone_down_fill,
+                    ),
                     text = "Leave call",
                     onClick = onClick,
                 )

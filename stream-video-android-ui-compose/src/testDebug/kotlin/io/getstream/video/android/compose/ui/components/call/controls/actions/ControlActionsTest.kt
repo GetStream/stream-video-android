@@ -18,7 +18,6 @@ package io.getstream.video.android.compose.ui.components.call.controls.actions
 
 import app.cash.paparazzi.Paparazzi
 import com.android.ide.common.rendering.api.SessionParams
-import io.getstream.video.android.compose.ui.MAX_PERCENT_DIFFERENCE
 import io.getstream.video.android.compose.ui.PIXEL_2_HDPI
 import io.getstream.video.android.compose.ui.PaparazziComposeTest
 import org.junit.Rule
@@ -30,20 +29,12 @@ internal class ControlActionsTest : PaparazziComposeTest {
     override val paparazzi = Paparazzi(
         deviceConfig = PIXEL_2_HDPI,
         renderingMode = SessionParams.RenderingMode.SHRINK,
-        maxPercentDifference = MAX_PERCENT_DIFFERENCE,
     )
 
     @Test
     fun `accept call action`() {
         snapshotWithDarkModeRow {
             AcceptCallActionPreview()
-        }
-    }
-
-    @Test
-    fun `cancel call action`() {
-        snapshotWithDarkModeRow {
-            CancelCallActionPreview()
         }
     }
 
@@ -79,6 +70,20 @@ internal class ControlActionsTest : PaparazziComposeTest {
     fun `leave call action`() {
         snapshotWithDarkModeRow {
             LeaveCallActionPreview()
+        }
+    }
+
+    @Test
+    fun `screen share toggle action`() {
+        snapshotWithDarkModeRow {
+            ScreenShareToggleActionPreview()
+        }
+    }
+
+    @Test
+    fun `toggle action in progress`() {
+        snapshotWithDarkMode {
+            ToggleActionInProgressPreview()
         }
     }
 

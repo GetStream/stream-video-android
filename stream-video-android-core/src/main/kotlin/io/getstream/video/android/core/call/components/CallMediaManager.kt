@@ -17,10 +17,10 @@
 package io.getstream.video.android.core.call.components
 
 import android.content.Intent
-import io.getstream.android.video.generated.models.AudioSettingsResponse
-import io.getstream.android.video.generated.models.CallSettingsResponse
-import io.getstream.android.video.generated.models.OwnCapability
-import io.getstream.android.video.generated.models.VideoSettingsResponse
+import io.getstream.android.video.api.generated.models.AudioSettingsResponse
+import io.getstream.android.video.api.generated.models.CallSettingsResponse
+import io.getstream.android.video.api.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.VideoSettingsResponse
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.CameraDirection
@@ -31,14 +31,14 @@ import io.getstream.video.android.core.audio.StreamAudioDevice
 import io.getstream.video.android.core.call.connection.StreamPeerConnectionFactory
 import io.getstream.video.android.core.call.utils.SoundInputProcessor
 import io.getstream.video.android.core.utils.RampValueUpAndDownHelper
+import io.getstream.webrtc.EglBase
+import io.getstream.webrtc.audio.JavaAudioDeviceModule.AudioSamples
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
-import org.webrtc.EglBase
-import org.webrtc.audio.JavaAudioDeviceModule.AudioSamples
 
 /**
  * Owns the media pipeline for a call: the [StreamPeerConnectionFactory] lifecycle, the
@@ -103,7 +103,6 @@ internal class CallMediaManager(
                 _peerConnectionFactory = StreamPeerConnectionFactory(
                     context = clientImpl.context,
                     audioProcessing = clientImpl.audioProcessing,
-                    audioUsage = clientImpl.callServiceConfigRegistry.get(type).audioUsage,
                     audioUsageProvider = { clientImpl.callServiceConfigRegistry.get(type).audioUsage },
                     audioBitrateProfileProvider = { mediaManager.microphone.audioBitrateProfile.value },
                     sharedEglBaseProvider = { eglBase() },
@@ -126,7 +125,6 @@ internal class CallMediaManager(
 
     val mediaManager by lazy {
         mediaManagerFactory.create(
-            audioUsage = clientImpl.callServiceConfigRegistry.get(type).audioUsage,
             audioUsageProvider = { clientImpl.callServiceConfigRegistry.get(type).audioUsage },
         )
     }
@@ -369,7 +367,7 @@ internal class CallMediaManager(
     /**
      * Whether a noise-cancellation processor is wired into this call's native factory at all, so
      * "refused to change" can be told from "there is no processor". Without it, a call configured
-     * with no [org.webrtc.ManagedAudioProcessingFactory] looks like a failure every time.
+     * with no [io.getstream.webrtc.ManagedAudioProcessingFactory] looks like a failure every time.
      */
     fun isAudioProcessingReachable(): Boolean =
         _peerConnectionFactory?.hasAudioProcessingAttached() ?: false

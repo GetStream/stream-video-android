@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.ParticipantVideoParams
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.avatar.LocalAvatarPreviewProvider
@@ -87,7 +88,7 @@ public fun BoxScope.FloatingParticipantVideo(
                 participant = participant,
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(VideoTheme.shapes.dialog),
+                    .clip(RoundedCornerShape(StreamTokens.radius3xl)),
                 style = style,
             ),
         )
@@ -104,24 +105,22 @@ public fun BoxScope.FloatingParticipantVideo(
         offsetY = 0f
     }
 
-    val paddingOffset = density.run { VideoTheme.dimens.spacingS.toPx() }
+    val paddingOffset = density.run { StreamTokens.spacingXs.toPx() }
 
     if (LocalInspectionMode.current) {
-        val width = VideoTheme.dimens.genericMax * 2
-        val height = width * 1.2f
         Card(
             elevation = 8.dp,
             modifier = Modifier
                 .then(modifier)
                 .align(alignment)
-                .padding(VideoTheme.dimens.spacingS)
+                .padding(StreamTokens.spacingXs)
                 .onGloballyPositioned { videoSize = it.size }
                 .size(
-                    height = height,
-                    width = width,
+                    height = StreamTokens.size208,
+                    width = StreamTokens.size144,
                 )
-                .clip(VideoTheme.shapes.dialog),
-            shape = RoundedCornerShape(16.dp),
+                .clip(RoundedCornerShape(StreamTokens.radius3xl)),
+            shape = RoundedCornerShape(StreamTokens.radius3xl),
         ) {
             Image(
                 modifier = Modifier
@@ -142,8 +141,8 @@ public fun BoxScope.FloatingParticipantVideo(
         modifier = Modifier
             .align(alignment)
             .size(
-                height = VideoTheme.dimens.genericMax * 2.2f,
-                width = VideoTheme.dimens.genericMax * 1.5f,
+                height = StreamTokens.size208,
+                width = StreamTokens.size144,
             )
             .offset { IntOffset(offset.x.toInt(), offset.y.toInt()) }
             .pointerInput(parentBounds) {
@@ -154,7 +153,7 @@ public fun BoxScope.FloatingParticipantVideo(
                         .coerceAtLeast(
                             -calculateHorizontalOffsetBounds(
                                 parentBounds = parentBounds,
-                                paddingValues = PaddingValues(0.dp),
+                                paddingValues = PaddingValues(StreamTokens.spacingNone),
                                 floatingVideoSize = videoSize,
                                 density = density,
                                 offset = paddingOffset * 2,
@@ -169,7 +168,7 @@ public fun BoxScope.FloatingParticipantVideo(
                         .coerceAtMost(
                             calculateVerticalOffsetBounds(
                                 parentBounds = parentBounds,
-                                paddingValues = PaddingValues(0.dp),
+                                paddingValues = PaddingValues(StreamTokens.spacingNone),
                                 floatingVideoSize = videoSize,
                                 density = density,
                                 offset = paddingOffset * 2,
@@ -181,9 +180,9 @@ public fun BoxScope.FloatingParticipantVideo(
                 }
             }
             .then(modifier)
-            .padding(VideoTheme.dimens.spacingS)
+            .padding(StreamTokens.spacingXs)
             .onGloballyPositioned { videoSize = it.size },
-        shape = VideoTheme.shapes.dialog,
+        shape = RoundedCornerShape(StreamTokens.radius3xl),
     ) {
         videoRenderer.invoke(participant)
     }

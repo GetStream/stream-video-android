@@ -19,7 +19,6 @@ package io.getstream.video.android.core.audio
 import android.os.Build
 import android.os.ParcelUuid
 import androidx.core.telecom.CallEndpointCompat
-import com.twilio.audioswitch.AudioDevice
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
@@ -73,32 +72,23 @@ internal class TelecomAudioEndpointMapperTest {
             )
 
         assertEquals(
-            StreamAudioDevice.BluetoothHeadset(
-                "Headset Pro",
-                AudioDevice.BluetoothHeadset("Headset Pro"),
-            ),
+            StreamAudioDevice.BluetoothHeadset("Headset Pro"),
             TelecomAudioEndpointMapper.toStreamAudioDevice(bt),
         )
         assertEquals(
-            StreamAudioDevice.BluetoothHeadset(
-                "Bluetooth",
-                AudioDevice.BluetoothHeadset("Bluetooth"),
-            ),
+            StreamAudioDevice.BluetoothHeadset("Bluetooth"),
             TelecomAudioEndpointMapper.toStreamAudioDevice(blankBt),
         )
         assertEquals(
-            StreamAudioDevice.WiredHeadset(
-                "USB-C Headset",
-                AudioDevice.WiredHeadset("USB-C Headset"),
-            ),
+            StreamAudioDevice.WiredHeadset("USB-C Headset"),
             TelecomAudioEndpointMapper.toStreamAudioDevice(wired),
         )
         assertEquals(
-            StreamAudioDevice.Earpiece("Earpiece", AudioDevice.Earpiece("Earpiece")),
+            StreamAudioDevice.Earpiece("Earpiece"),
             TelecomAudioEndpointMapper.toStreamAudioDevice(earpiece),
         )
         assertEquals(
-            StreamAudioDevice.Speakerphone("Speaker", AudioDevice.Speakerphone("Speaker")),
+            StreamAudioDevice.Speakerphone("Speaker"),
             TelecomAudioEndpointMapper.toStreamAudioDevice(speaker),
         )
         assertNull(TelecomAudioEndpointMapper.toStreamAudioDevice(streaming))
@@ -163,7 +153,6 @@ internal class TelecomAudioEndpointMapperTest {
 
         val pickEarbuds = StreamAudioDevice.BluetoothHeadset(
             name = "Earbuds",
-            audio = AudioDevice.BluetoothHeadset("Earbuds"),
         )
         assertEquals(
             btEarbuds,
@@ -174,7 +163,7 @@ internal class TelecomAudioEndpointMapperTest {
         )
 
         // Single BT endpoint matches even if caller constructed a default-named BluetoothHeadset.
-        val defaultBt = StreamAudioDevice.BluetoothHeadset(audio = AudioDevice.BluetoothHeadset())
+        val defaultBt = StreamAudioDevice.BluetoothHeadset()
         assertEquals(
             btEarbuds,
             TelecomAudioEndpointMapper.findMatchingEndpoint(listOf(btEarbuds), defaultBt),

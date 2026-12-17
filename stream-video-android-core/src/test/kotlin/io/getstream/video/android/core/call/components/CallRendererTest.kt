@@ -26,6 +26,7 @@ import io.getstream.video.android.core.model.AudioTrack
 import io.getstream.video.android.core.model.MediaTrack
 import io.getstream.video.android.core.model.PreferredVideoResolution
 import io.getstream.video.android.core.trace.Tracer
+import io.getstream.webrtc.MediaStream
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -35,12 +36,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Test
-import org.webrtc.MediaStream
 import stream.video.sfu.models.TrackType
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
-import org.webrtc.AudioTrack as RtcAudioTrack
+import io.getstream.webrtc.AudioTrack as RtcAudioTrack
 
 /**
  * Unit tests for [CallRenderer], which binds tracks to renderers and forwards

@@ -29,7 +29,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
+import io.getstream.video.android.compose.theme.indicatorMicrophoneLevelBarActive
 
 /**
  * Used to indicate the active sound levels of a given participant.
@@ -41,16 +43,16 @@ import io.getstream.video.android.compose.theme.VideoTheme
 public fun AudioVolumeIndicator(
     modifier: Modifier = Modifier,
     audioLevels: Float,
-    color: Color = VideoTheme.colors.brandPrimary,
+    color: Color = VideoTheme.colors.indicatorMicrophoneLevelBarActive,
 ) {
     val defaultBarHeight = 0.1f
     Row(
         modifier = modifier
-            .height(height = VideoTheme.dimens.componentHeightS)
-            .padding(horizontal = VideoTheme.dimens.spacingXXs),
+            .height(height = StreamTokens.size24)
+            .padding(horizontal = StreamTokens.spacing3xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(
-            VideoTheme.dimens.spacingXXs,
+            StreamTokens.spacing3xs,
         ),
     ) {
         repeat(3) { index ->
@@ -71,7 +73,7 @@ public fun AudioVolumeIndicator(
                 }
             Spacer(
                 modifier = Modifier
-                    .width(VideoTheme.dimens.spacingXXs)
+                    .width(StreamTokens.spacing3xs)
                     .fillMaxHeight(
                         if (audioLevel == 0f) {
                             defaultBarHeight
@@ -81,7 +83,7 @@ public fun AudioVolumeIndicator(
                     )
                     .background(
                         color = color,
-                        shape = RoundedCornerShape(VideoTheme.dimens.roundnessM),
+                        shape = RoundedCornerShape(StreamTokens.radiusXl),
                     ),
             )
         }

@@ -30,12 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
-import io.getstream.video.android.compose.ui.components.base.StreamButton
-import io.getstream.video.android.compose.ui.components.base.styling.ButtonStyles
-import io.getstream.video.android.compose.ui.components.base.styling.StyleSize
+import io.getstream.video.android.compose.ui.components.base.StreamButtonStyleDefaults
+import io.getstream.video.android.compose.ui.components.base.StreamTextButton
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.ui.common.R
 
@@ -44,12 +42,12 @@ internal fun LivestreamErrorUi(call: Call, onRetryJoin: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(color = VideoTheme.colors.baseSheetPrimary),
+            .background(color = VideoTheme.colors.backgroundCoreApp),
     ) {
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(16.dp),
+                .padding(StreamTokens.spacingMd),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -57,15 +55,15 @@ internal fun LivestreamErrorUi(call: Call, onRetryJoin: () -> Unit) {
                 text = stringResource(
                     id = R.string.stream_video_livestreaming_error_joining,
                 ),
-                fontSize = 18.sp,
-                color = VideoTheme.colors.basePrimary,
+                style = VideoTheme.typography.headingMedium,
+                color = VideoTheme.colors.textPrimary,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(12.dp))
-            StreamButton(
-                text = "Retry",
+            Spacer(Modifier.height(StreamTokens.spacingSm))
+            StreamTextButton(
                 onClick = onRetryJoin,
-                style = ButtonStyles.secondaryButtonStyle(size = StyleSize.M),
+                text = "Retry",
+                style = StreamButtonStyleDefaults.secondarySolid,
             )
         }
     }

@@ -17,9 +17,9 @@
 package io.getstream.video.android.core.model
 
 import androidx.compose.runtime.Stable
-import io.getstream.android.video.generated.models.CallResponse
-import io.getstream.android.video.generated.models.MemberResponse
-import io.getstream.android.video.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.CallResponse
+import io.getstream.android.video.api.generated.models.MemberResponse
+import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.video.android.core.utils.toCallUser
 import java.io.Serializable
 import java.util.Date
@@ -95,8 +95,8 @@ internal fun CallResponse.toCallInfo(): CallInfo {
         createdByUserId = createdBy.id,
         broadcastingEnabled = settings.broadcasting.enabled,
         recordingEnabled = settings.recording.audioOnly, // TODO - how do we know if it's enabled or not
-        createdAt = Date(createdAt.toEpochSecond() * 1000L),
-        updatedAt = Date(updatedAt.toEpochSecond() * 1000L),
+        createdAt = Date(createdAt.toEpochMilliseconds()),
+        updatedAt = Date(updatedAt.toEpochMilliseconds()),
 //        callEgress = CallEgress(
 //            broadcastEgress = broadcastEgress,
 //            recordEgress = recordEgress

@@ -18,29 +18,37 @@ package io.getstream.video.android.core
 
 import android.content.Context
 import androidx.lifecycle.Lifecycle
-import io.getstream.android.video.generated.apis.ProductvideoApi
-import io.getstream.android.video.generated.models.CallAcceptedEvent
-import io.getstream.android.video.generated.models.CallRingEvent
-import io.getstream.android.video.generated.models.CallSessionStartedEvent
-import io.getstream.android.video.generated.models.CreateGuestResponse
-import io.getstream.android.video.generated.models.UserResponse
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.core.api.StreamClient
+import io.getstream.android.core.api.authentication.StreamTokenProvider
+import io.getstream.android.core.api.model.connection.StreamConnectionState
+import io.getstream.android.core.api.model.value.StreamToken
+import io.getstream.android.core.api.socket.listeners.StreamClientListener
+import io.getstream.android.core.api.subscribe.StreamSubscription
+import io.getstream.android.video.api.generated.models.CallAcceptedEvent
+import io.getstream.android.video.api.generated.models.CallRingEvent
+import io.getstream.android.video.api.generated.models.CallSessionStartedEvent
+import io.getstream.android.video.api.generated.models.CreateGuestResponse
+import io.getstream.android.video.api.generated.models.UserResponse
+import io.getstream.android.video.api.generated.models.VideoEvent
+import io.getstream.android.video.internal.generated.apis.ProductvideoApi
+import io.getstream.result.Result.Failure
+import io.getstream.result.Result.Success
 import io.getstream.video.android.core.call.CallBusyHandler
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.errors.VideoErrorCode
-import io.getstream.video.android.core.events.VideoEventListener
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
 import io.getstream.video.android.core.internal.module.CoordinatorRequestErrorInterceptor
 import io.getstream.video.android.core.notifications.internal.StreamNotificationManager
 import io.getstream.video.android.core.socket.common.token.TokenRepository
 import io.getstream.video.android.core.sounds.RingingCallVibrationConfig
-import io.getstream.video.android.core.sounds.Sounds
+import io.getstream.video.android.core.sounds.RingingConfig
 import io.getstream.video.android.model.User
 import io.getstream.video.android.model.UserType
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
@@ -50,6 +58,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
@@ -58,7 +67,6 @@ import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Before
-import org.threeten.bp.OffsetDateTime
 import retrofit2.HttpException
 import retrofit2.Response
 import java.io.InterruptedIOException
@@ -70,15 +78,19 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 import okhttp3.Response as OkHttpResponse
 
 class StreamVideoClientTest {
     private lateinit var client: StreamVideoClient
+    private lateinit var streamClient: StreamClient
     private lateinit var state: ClientState
 
     @Before
     fun setup() {
-        client = prepareClient()
+        val prepared = prepareClient()
+        client = prepared.client
+        streamClient = prepared.streamClient
 
         state = mockk(relaxed = true)
 
@@ -94,32 +106,86 @@ class StreamVideoClientTest {
         unmockkAll()
     }
 
-    private fun prepareClient(): StreamVideoClient {
+    private data class ClientHarness(
+        val client: StreamVideoClient,
+        val streamClient: StreamClient,
+        val tokenRepository: TokenRepository,
+    )
+
+    private fun prepareClient(
+        user: User = User(id = "user-1", type = UserType.Authenticated),
+        tokenProvider: StreamTokenProvider? = null,
+    ): ClientHarness {
         val context = mockk<Context>(relaxed = true)
         val lifecycle = mockk<Lifecycle>(relaxed = true)
         val coordinator = mockk<CoordinatorConnectionModule>(relaxed = true)
         val tokenRepo = mockk<TokenRepository>(relaxed = true)
         val notificationManager = mockk<StreamNotificationManager>(relaxed = true)
-        val sounds = mockk<Sounds>(relaxed = true)
+        val ringingConfig = mockk<RingingConfig>(relaxed = true)
         val vibration = mockk<RingingCallVibrationConfig>(relaxed = true)
+        val streamClientMock = mockk<StreamClient>(relaxed = true)
+        val subscription = mockk<StreamSubscription>(relaxed = true)
+        every { streamClientMock.subscribe(any()) } returns Result.success(subscription)
+        every { streamClientMock.connectionState } returns MutableStateFlow(StreamConnectionState.Idle)
 
-        return spyk(
+        val client = spyk(
             StreamVideoClient(
                 context = context,
-                initialUser = mockk(relaxed = true),
+                initialUser = user,
                 apiKey = "apikey",
                 token = "token",
                 lifecycle = lifecycle,
                 coordinatorConnectionModule = coordinator,
+                streamClient = streamClientMock,
                 tokenRepository = tokenRepo,
+                tokenProvider = tokenProvider ?: StreamTokenProvider {
+                    StreamToken.fromString(tokenRepo.getToken().ifBlank { "token" })
+                },
                 streamNotificationManager = notificationManager,
                 enableCallNotificationUpdates = false,
-                sounds = sounds,
+                ringingConfig = ringingConfig,
                 vibrationConfig = vibration,
                 analytics = mockk(relaxed = true),
             ),
             recordPrivateCalls = true,
         )
+        return ClientHarness(client, streamClientMock, tokenRepo)
+    }
+
+    private fun prepareClientWithDefaultProvider(repositoryToken: String): ClientHarness {
+        val context = mockk<Context>(relaxed = true)
+        val lifecycle = mockk<Lifecycle>(relaxed = true)
+        val coordinator = mockk<CoordinatorConnectionModule>(relaxed = true)
+        val tokenRepo = mockk<TokenRepository>(relaxed = true)
+        every { tokenRepo.getToken() } returns repositoryToken
+        val streamClientMock = mockk<StreamClient>(relaxed = true)
+        every { streamClientMock.subscribe(any()) } returns Result.success(mockk(relaxed = true))
+        every { streamClientMock.connectionState } returns MutableStateFlow(StreamConnectionState.Idle)
+        val client = StreamVideoClient(
+            context = context,
+            initialUser = User(id = "user-1", type = UserType.Authenticated),
+            apiKey = "apikey",
+            token = "token",
+            lifecycle = lifecycle,
+            coordinatorConnectionModule = coordinator,
+            streamClient = streamClientMock,
+            tokenRepository = tokenRepo,
+            streamNotificationManager = mockk(relaxed = true),
+            enableCallNotificationUpdates = false,
+            ringingConfig = mockk(relaxed = true),
+            vibrationConfig = mockk(relaxed = true),
+            analytics = mockk(relaxed = true),
+        )
+        return ClientHarness(client, streamClientMock, tokenRepo)
+    }
+
+    private fun mockAuthHttpException(): HttpException {
+        val body = """{"code":5,"message":"token expired"}"""
+        val response = retrofit2.Response.error<String>(
+            401,
+            okhttp3.ResponseBody.create(null, body),
+        )
+        return HttpException(response)
     }
 
     @Test
@@ -142,37 +208,42 @@ class StreamVideoClientTest {
     }
 
     @Test
-    fun `notifyClientSubscriptions triggers listener when no filter`() {
+    fun `emitClientEvent emits the event to the events flow`() = runTest {
         val event = mockk<VideoEvent>()
-        val listener = mockk<VideoEventListener<VideoEvent>>(relaxed = true)
-
-        val sub = EventSubscription(listener)
-
-        client::class.java.getDeclaredField("subscriptions").apply {
-            isAccessible = true
-            set(client, mutableSetOf(sub))
+        val received = mutableListOf<VideoEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.events.collect { received.add(it) }
         }
 
-        client.notifyClientSubscriptions(event)
+        client.emitClientEvent(event)
 
-        verify { listener.onEvent(event) }
+        assertEquals(listOf(event), received)
     }
 
     @Test
-    fun `notifyClientSubscriptions triggers only when filter matches`() {
-        val event = mockk<VideoEvent>()
-        val listener = mockk<VideoEventListener<VideoEvent>>(relaxed = true)
-
-        val sub = EventSubscription(listener) { false }
-
-        client::class.java.getDeclaredField("subscriptions").apply {
-            isAccessible = true
-            set(client, mutableSetOf(sub))
+    fun `events emits client-level events in dispatch order`() = runTest {
+        val first = mockk<CallSessionStartedEvent>(relaxed = true)
+        val second = mockk<CallSessionStartedEvent>(relaxed = true)
+        val received = mutableListOf<VideoEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.events.collect { received.add(it) }
         }
 
-        client.notifyClientSubscriptions(event)
+        client.fireEvent(first)
+        client.fireEvent(second)
 
-        verify(exactly = 0) { listener.onEvent(any()) }
+        assertEquals(listOf<VideoEvent>(first, second), received)
+    }
+
+    @Test
+    fun `events does not replay events emitted before collection`() = runTest {
+        client.emitClientEvent(mockk<VideoEvent>())
+        val received = mutableListOf<VideoEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.events.collect { received.add(it) }
+        }
+
+        assertTrue(received.isEmpty())
     }
 
     @Test
@@ -254,7 +325,7 @@ class StreamVideoClientTest {
         val event = mockk<CallRingEvent>(relaxed = true)
 
         every { event.callCid } returns "video:999"
-        val client = prepareClient()
+        val client = prepareClient().client
         val clientState = mockk<ClientState>(relaxed = true)
         client::class.java.getDeclaredField("state").apply {
             isAccessible = true
@@ -278,7 +349,7 @@ class StreamVideoClientTest {
         val event = mockk<CallRingEvent>(relaxed = true)
 
         every { event.callCid } returns "video:999"
-        val client = prepareClient()
+        val client = prepareClient().client
         val clientState = mockk<ClientState>(relaxed = true)
         client::class.java.getDeclaredField("state").apply {
             isAccessible = true
@@ -472,14 +543,19 @@ class StreamVideoClientTest {
             accessToken = "guest-jwt",
             duration = "1ms",
             user = UserResponse(
-                createdAt = OffsetDateTime.MIN,
+                createdAt = Instant.DISTANT_PAST,
                 id = "server_normalized_id",
                 language = "en",
                 role = "guest",
-                updatedAt = OffsetDateTime.MIN,
+                updatedAt = Instant.DISTANT_PAST,
                 name = "Guest",
             ),
         )
+        val streamClientMock = mockk<StreamClient>(relaxed = true)
+        every {
+            streamClientMock.subscribe(any())
+        } returns Result.success(mockk<StreamSubscription>(relaxed = true))
+        every { streamClientMock.connectionState } returns MutableStateFlow(StreamConnectionState.Idle)
         val client = StreamVideoClient(
             context = context,
             initialUser = User(id = "local_input_id", type = UserType.Guest),
@@ -487,10 +563,11 @@ class StreamVideoClientTest {
             token = "",
             lifecycle = lifecycle,
             coordinatorConnectionModule = coordinator,
+            streamClient = streamClientMock,
             tokenRepository = mockk(relaxed = true),
             streamNotificationManager = mockk(relaxed = true),
             enableCallNotificationUpdates = false,
-            sounds = mockk(relaxed = true),
+            ringingConfig = mockk(relaxed = true),
             vibrationConfig = mockk(relaxed = true),
             analytics = mockk(relaxed = true),
         )
@@ -505,6 +582,229 @@ class StreamVideoClientTest {
         // adopted identity automatically — no separate mirror to keep in sync.
         assertEquals("server_normalized_id", client.state.user.value?.id)
         assertEquals(UserType.Guest, client.state.user.value?.type)
+    }
+
+    @Test
+    fun `init subscribes to streamClient`() {
+        // The subscribe call is exercised inside prepareClient() via the ctor. Re-verify
+        // by asserting `streamClient.subscribe(...)` was invoked exactly once when the
+        // StreamVideoClient was constructed.
+        verify(exactly = 1) { streamClient.subscribe(any()) }
+    }
+
+    @Test
+    fun `connectAsync delegates to streamClient connect`() = runTest {
+        coEvery { streamClient.connect() } returns Result.success(mockk(relaxed = true))
+
+        val result = client.connectAsync().await()
+
+        coVerify(exactly = 1) { streamClient.connect() }
+        assertTrue(result is Success)
+    }
+
+    @Test
+    fun `cleanup disconnects streamClient and does not touch tokenRepository`() {
+        val harness = prepareClient()
+
+        harness.client.cleanup()
+
+        coVerify(exactly = 1) { harness.streamClient.disconnect() }
+        // Invariant: the 401 path no longer routes through tokenRepository.updateToken
+        // from inside cleanup(). (Cleanup itself never touched tokenRepository, but this
+        // assertion guards against a future regression that reintroduces the coupling.)
+        verify(exactly = 0) { harness.tokenRepository.updateToken(any()) }
+    }
+
+    @Test
+    fun `connectAsync fails fast for anonymous users without touching streamClient`() = runTest {
+        // iOS parity: anonymous users are REST-only; connect attempts fail before
+        // reaching the network.
+        val harness = prepareClient(
+            user = User(id = "anon-1", type = UserType.Anonymous),
+        )
+
+        val result = harness.client.connectAsync().await()
+
+        assertTrue(result is Failure)
+        coVerify(exactly = 0) { harness.streamClient.connect() }
+    }
+
+    @Test
+    fun `connectIfNotAlreadyConnected is a no-op for anonymous users`() = runTest {
+        val harness = prepareClient(
+            user = User(id = "anon-1", type = UserType.Anonymous),
+        )
+
+        harness.client.connectIfNotAlreadyConnected()
+
+        coVerify(exactly = 0) { harness.streamClient.connect() }
+    }
+
+    @Test
+    fun `connectIfNotAlreadyConnected connects when the socket is not connected`() = runTest {
+        val harness = prepareClient(
+            user = User(id = "auth-1", type = UserType.Authenticated),
+        )
+
+        harness.client.connectIfNotAlreadyConnected()
+
+        coVerify(exactly = 1) { harness.streamClient.connect() }
+    }
+
+    @Test
+    fun `streamClientListener forwards VideoEvents into the event pipeline`() = runTest {
+        // The listener belongs to the underlying instance, not the spyk copy, so verify
+        // through the shared subscriptions set instead of spy recording.
+        val harness = prepareClient()
+        val listener = slot<StreamClientListener>()
+        verify { harness.streamClient.subscribe(capture(listener)) }
+        val received = mutableListOf<VideoEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            harness.client.events.collect { received.add(it) }
+        }
+        // CallSessionStartedEvent has no ClientState.handleEvent branch, so the dispatch
+        // reaches the client events flow without side effects.
+        val event = mockk<CallSessionStartedEvent>(relaxed = true)
+
+        listener.captured.onEvent(event)
+
+        assertEquals(listOf<VideoEvent>(event), received)
+    }
+
+    @Test
+    fun `streamClientListener ignores non-VideoEvent payloads`() = runTest {
+        val harness = prepareClient()
+        val listener = slot<StreamClientListener>()
+        verify { harness.streamClient.subscribe(capture(listener)) }
+        val received = mutableListOf<VideoEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            harness.client.events.collect { received.add(it) }
+        }
+
+        listener.captured.onEvent("not-a-video-event")
+
+        assertTrue(received.isEmpty())
+    }
+
+    @Test
+    fun `streamClientListener routes connection state into ClientState`() {
+        val harness = prepareClient()
+        val listener = slot<StreamClientListener>()
+        verify { harness.streamClient.subscribe(capture(listener)) }
+        val reported = StreamConnectionState.Connecting.Opening("user-1")
+
+        listener.captured.onState(reported)
+
+        assertEquals(reported, harness.client.state.connection.value)
+    }
+
+    // Regression: AnonymousStreamTokenProvider always throws (anonymous users never open a
+    // coordinator socket, so there's nothing to refresh). apiCall used to call the provider
+    // on every auth error regardless of user type, which turned a 401 into a confusing
+    // IllegalStateException. Anonymous users must get the original error back untouched.
+    @Test
+    fun `apiCall surfaces the original auth error for anonymous users without touching the token provider`() = runTest {
+        var providerCalls = 0
+        val throwingProvider = StreamTokenProvider {
+            providerCalls++
+            throw IllegalStateException("must not be called for anonymous users")
+        }
+        val harness = prepareClient(
+            user = User(id = "anon-1", type = UserType.Anonymous),
+            tokenProvider = throwingProvider,
+        )
+        val authError = mockAuthHttpException()
+
+        val result = harness.client.apiCall<String> { throw authError }
+
+        assertEquals(0, providerCalls, "AnonymousStreamTokenProvider must not be invoked")
+        assertTrue(result is Failure)
+        val error = result.value as io.getstream.result.Error.NetworkError
+        assertSame(authError, error.cause)
+    }
+
+    // Guard for the fix above: authenticated users must still refresh and retry exactly
+    // once on an auth error, so the anonymous early-return doesn't skip the retry for
+    // everyone else.
+    // The client's default provider is the fallback when the builder does not pass one.
+    // A blank repository token must resolve to the constructor token, and a stored token
+    // must be returned as-is. Both branches of ifBlank have to run.
+    @Test
+    fun `default token provider falls back to the constructor token when the repository is blank`() = runTest {
+        val harness = prepareClientWithDefaultProvider(repositoryToken = "")
+
+        val result = harness.client.apiCall<String> { throw mockAuthHttpException() }
+
+        verify { harness.tokenRepository.updateToken("token") }
+        assertTrue(result is Failure)
+    }
+
+    @Test
+    fun `default token provider returns the repository token when one is stored`() = runTest {
+        val harness = prepareClientWithDefaultProvider(repositoryToken = "repo-jwt")
+
+        harness.client.apiCall<String> { throw mockAuthHttpException() }
+
+        verify { harness.tokenRepository.updateToken("repo-jwt") }
+    }
+
+    // A non-auth HTTP failure must not refresh. This is the other branch of the retry
+    // condition, next to the anonymous and authenticated cases above.
+    @Test
+    fun `apiCall does not refresh the token on a non-auth HTTP error`() = runTest {
+        var providerCalls = 0
+        val provider = StreamTokenProvider {
+            providerCalls++
+            StreamToken.fromString("fresh-token")
+        }
+        val harness = prepareClient(
+            user = User(id = "auth-1", type = UserType.Authenticated),
+            tokenProvider = provider,
+        )
+        val body = """{"code":4,"message":"validation"}"""
+        val response = retrofit2.Response.error<String>(
+            400,
+            okhttp3.ResponseBody.create(null, body),
+        )
+
+        val result = harness.client.apiCall<String> { throw HttpException(response) }
+
+        assertEquals(0, providerCalls)
+        assertTrue(result is Failure)
+    }
+
+    @Test
+    fun `apiCall retries once with a fresh token for authenticated users on auth error`() = runTest {
+        var providerCalls = 0
+        val provider = StreamTokenProvider {
+            providerCalls++
+            StreamToken.fromString("fresh-token")
+        }
+        val harness = prepareClient(
+            user = User(id = "auth-1", type = UserType.Authenticated),
+            tokenProvider = provider,
+        )
+        val authError = mockAuthHttpException()
+        var attempt = 0
+
+        val result = harness.client.apiCall {
+            attempt++
+            if (attempt == 1) throw authError else "ok"
+        }
+
+        assertEquals(1, providerCalls, "Authenticated retry must call the token provider once")
+        assertEquals(2, attempt, "The request must be retried after refreshing the token")
+        assertTrue(result is Success)
+        assertEquals("ok", result.value)
+    }
+
+    @Test
+    fun `streamClientListener onError does not throw`() {
+        val harness = prepareClient()
+        val listener = slot<StreamClientListener>()
+        verify { harness.streamClient.subscribe(capture(listener)) }
+
+        listener.captured.onError(RuntimeException("socket error"))
     }
 
     @Test

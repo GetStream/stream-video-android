@@ -16,11 +16,14 @@
 
 package io.getstream.video.android.compose
 
+import androidx.compose.ui.graphics.Color
 import app.cash.paparazzi.Paparazzi
 import com.android.ide.common.rendering.api.SessionParams
-import io.getstream.video.android.compose.ui.MAX_PERCENT_DIFFERENCE
 import io.getstream.video.android.compose.ui.PIXEL_2_LANDSCAPE_HDPI
 import io.getstream.video.android.compose.ui.PaparazziComposeTest
+import io.getstream.video.android.compose.ui.components.livestream.HostVideoNotAvailableUiPreview
+import io.getstream.video.android.compose.ui.components.livestream.LivestreamEndedPreview
+import io.getstream.video.android.compose.ui.components.livestream.LivestreamErrorPreview
 import io.getstream.video.android.compose.ui.components.livestream.LivestreamPlayerOverlayPreview
 import io.getstream.video.android.compose.ui.components.livestream.LivestreamPlayerPreview
 import org.junit.Rule
@@ -32,12 +35,12 @@ internal class LivestreamTest : PaparazziComposeTest {
     override val paparazzi = Paparazzi(
         deviceConfig = PIXEL_2_LANDSCAPE_HDPI,
         renderingMode = SessionParams.RenderingMode.SHRINK,
-        maxPercentDifference = MAX_PERCENT_DIFFERENCE,
     )
 
     @Test
     fun `livestream player overlay`() {
-        snapshotWithDarkMode {
+        // The overlay is drawn over video, so a dark background stands in for it.
+        snapshotWithDarkMode(backgroundColor = Color.Black) {
             LivestreamPlayerOverlayPreview()
         }
     }
@@ -53,6 +56,41 @@ internal class LivestreamTest : PaparazziComposeTest {
     fun `livestream player in dark mode`() {
         snapshot(isInDarkMode = true) {
             LivestreamPlayerPreview()
+        }
+    }
+
+    @Test
+    fun `livestream ended`() {
+        snapshotWithDarkMode {
+            LivestreamEndedPreview()
+        }
+    }
+
+    @Test
+    fun `livestream error`() {
+        snapshot {
+            LivestreamErrorPreview()
+        }
+    }
+
+    @Test
+    fun `livestream error in dark mode`() {
+        snapshot(isInDarkMode = true) {
+            LivestreamErrorPreview()
+        }
+    }
+
+    @Test
+    fun `livestream host video not available`() {
+        snapshot {
+            HostVideoNotAvailableUiPreview()
+        }
+    }
+
+    @Test
+    fun `livestream host video not available in dark mode`() {
+        snapshot(isInDarkMode = true) {
+            HostVideoNotAvailableUiPreview()
         }
     }
 }

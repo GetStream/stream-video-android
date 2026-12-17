@@ -2,13 +2,14 @@ name: Dependency Review
 
 on:
   pull_request:
-  # Pushes to develop only submit the Gradle dependencies, which is what Dependabot alerts read.
+  # Pushes to a base branch only submit its Gradle dependencies: Dependabot alerts read the list of develop, and
+  # Dependency Review compares a pull request with the list of its base commit.
   push:
-    branches: [develop]
+    branches: [develop, develop-v2]
   workflow_dispatch:
 
 concurrency:
-  # Every commit on develop keeps its own run: a commit without a submitted list makes all Gradle dependencies of
+  # Every commit on a base branch keeps its own run: a commit without a submitted list makes all Gradle dependencies of
   # the next pull request look newly added. A pull request only needs its latest commit.
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

@@ -27,6 +27,7 @@ import io.getstream.video.android.core.analytics.call.observer.SfuAnalytics
 import io.getstream.video.android.core.base.DispatcherRule
 import io.getstream.video.android.core.call.EmptyRtcSession
 import io.getstream.video.android.core.call.RtcSession
+import io.getstream.video.android.core.call.SfuConnectionResult
 import io.getstream.video.android.core.call.components.CallSessionManager
 import io.getstream.video.android.core.call.connection.StreamPeerConnectionFactory
 import io.getstream.video.android.core.call.scope.ScopeProvider
@@ -120,8 +121,7 @@ class EmptyRtcSessionTest {
         val session: RtcSession = createEmptySession()
 
         session.reconnect(forceRestart = true)
-        @Suppress("DEPRECATION")
-        session.connect()
+        assertThat(session.connectInternal()).isInstanceOf(SfuConnectionResult.Failure::class.java)
         session.setScreenShareTrack()
         session.handleEvent(mockk<SubscriberOfferEvent>(relaxed = true))
         session.handleIceTrickle(

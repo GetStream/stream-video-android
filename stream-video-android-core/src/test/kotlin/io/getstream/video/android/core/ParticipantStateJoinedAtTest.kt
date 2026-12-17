@@ -23,9 +23,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.Test
-import org.threeten.bp.OffsetDateTime
-import org.threeten.bp.ZoneOffset
 import stream.video.sfu.models.Participant
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 class ParticipantStateJoinedAtTest {
 
@@ -43,18 +43,18 @@ class ParticipantStateJoinedAtTest {
         )
 
         assertThat(state.joinedAt.value)
-            .isEqualTo(OffsetDateTime.of(2026, 10, 22, 8, 15, 30, 123_456_789, ZoneOffset.UTC))
+            .isEqualTo(Instant.parse("2026-10-22T08:15:30.123456789Z"))
     }
 
     @Test
     fun `joinedAt falls back to now when the SFU sends none`() {
         val state = participant("session", scope, stubCallActions())
-        val before = OffsetDateTime.now(ZoneOffset.UTC)
+        val before = Clock.System.now()
 
         state.updateFromParticipantInfo(Participant(session_id = "session"))
 
         val joinedAt = state.joinedAt.value!!
         assertThat(joinedAt).isAtLeast(before)
-        assertThat(joinedAt).isAtMost(OffsetDateTime.now(ZoneOffset.UTC))
+        assertThat(joinedAt).isAtMost(Clock.System.now())
     }
 }

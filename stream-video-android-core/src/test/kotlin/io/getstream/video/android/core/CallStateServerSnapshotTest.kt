@@ -16,13 +16,14 @@
 
 package io.getstream.video.android.core
 
-import io.getstream.android.video.generated.models.CallSettingsResponse
-import io.getstream.android.video.generated.models.JoinCallResponse
-import io.getstream.android.video.generated.models.NoiseCancellationSettings
-import io.getstream.android.video.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.CallSettingsResponse
+import io.getstream.android.video.api.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.NoiseCancellationSettings
+import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.video.android.core.base.IntegrationTestBase
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -93,9 +94,9 @@ class CallStateServerSnapshotTest : IntegrationTestBase(connectCoordinatorWS = f
             )
             assertFalse(call.isAudioProcessingWanted())
 
-            // The policy collector shares the test dispatcher with this write, so it resumes
-            // inside the snapshot assignment. A decision taken on the half-applied response
-            // would latch auto-on against the previous Available mode and never start it.
+            // The policy collector runs on the call scope. A decision taken on the
+            // half-applied response would latch auto-on against the previous Available
+            // mode and never start it. The snapshot is published only after both fields.
             val response = mockk<JoinCallResponse>(relaxed = true)
             every { response.ownCapabilities } returns listOf(OwnCapability.EnableNoiseCancellation)
             every { response.members } returns emptyList()
@@ -104,6 +105,11 @@ class CallStateServerSnapshotTest : IntegrationTestBase(connectCoordinatorWS = f
             )
             call.state.updateFromResponse(response)
 
+            awaitRealTime {
+                while (!call.isAudioProcessingWanted()) {
+                    delay(10)
+                }
+            }
             assertTrue(call.isAudioProcessingWanted())
         }
 }

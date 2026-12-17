@@ -17,10 +17,10 @@
 package io.getstream.video.android.core
 
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.CallSessionResponse
-import io.getstream.android.video.generated.models.GetCallResponse
-import io.getstream.android.video.generated.models.MemberResponse
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.CallSessionResponse
+import io.getstream.android.video.api.generated.models.GetCallResponse
+import io.getstream.android.video.api.generated.models.MemberResponse
+import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.video.android.core.base.TestBase
 import io.getstream.video.android.core.base.toResponse
 import io.getstream.video.android.core.utils.toResponse
@@ -39,10 +39,9 @@ import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.threeten.bp.OffsetDateTime
-import org.threeten.bp.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
 internal class CallStateGroupRingRejectionTest : TestBase() {
@@ -73,7 +72,7 @@ internal class CallStateGroupRingRejectionTest : TestBase() {
         every { events } returns MutableSharedFlow<VideoEvent>()
     }
 
-    private val at: OffsetDateTime = OffsetDateTime.of(2026, 9, 16, 12, 0, 0, 0, ZoneOffset.UTC)
+    private val at: Instant = Instant.parse("2026-09-16T12:00:00Z")
 
     @After
     fun tearDownScope() {
@@ -98,9 +97,9 @@ internal class CallStateGroupRingRejectionTest : TestBase() {
 
     private fun getCallResponse(
         members: List<User>,
-        rejectedBy: Map<String, OffsetDateTime> = emptyMap(),
-        acceptedBy: Map<String, OffsetDateTime> = emptyMap(),
-        endedAt: OffsetDateTime? = null,
+        rejectedBy: Map<String, Instant> = emptyMap(),
+        acceptedBy: Map<String, Instant> = emptyMap(),
+        endedAt: Instant? = null,
     ): GetCallResponse {
         val baseCall = call.toResponse(creator.toResponse())
         val session = CallSessionResponse(

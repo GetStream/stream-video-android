@@ -18,19 +18,20 @@ package io.getstream.video.android.ui.menu.base
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
-import androidx.compose.material.IconButton
 import androidx.compose.material.LinearProgressIndicator
+import androidx.compose.material.LocalContentColor
 import androidx.compose.material.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
@@ -39,20 +40,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
-import io.getstream.video.android.compose.ui.components.base.StreamToggleButton
-import io.getstream.video.android.compose.ui.components.base.styling.StyleSize
+import io.getstream.video.android.compose.ui.components.base.StreamButton
+import io.getstream.video.android.compose.ui.components.base.StreamButtonStyleDefaults
+import io.getstream.video.android.compose.ui.components.base.StreamIconButton
 import io.getstream.video.android.ui.closedcaptions.ClosedCaptionUiState
 import io.getstream.video.android.ui.menu.AudioUsageVoiceCommunicationUiState
 import io.getstream.video.android.ui.menu.TranscriptionAvailableUiState
 import io.getstream.video.android.ui.menu.debugSubmenu
 import io.getstream.video.android.ui.menu.defaultStreamMenu
 import io.getstream.video.android.ui.menu.reconnectMenu
+import io.getstream.video.android.compose.R as ComposeR
 
 /**
  * A composable capable of loading a menu based on a list structure of menu items and sub menus.
@@ -73,19 +78,15 @@ fun DynamicMenu(header: (@Composable LazyItemScope.() -> Unit)? = null, items: L
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                color = VideoTheme.colors.baseSheetPrimary,
-                shape = VideoTheme.shapes.dialog,
+                color = VideoTheme.colors.backgroundCoreSurfaceDefault,
+                shape = RoundedCornerShape(StreamTokens.radius3xl),
             )
             .semantics { testTagsAsResourceId = true },
     ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    shape = VideoTheme.shapes.sheet,
-                    color = VideoTheme.colors.baseSheetPrimary,
-                )
-                .padding(12.dp),
+                .padding(StreamTokens.spacingSm),
         ) {
             if (historyTitles.isEmpty()) {
                 // First Level Menu
@@ -128,20 +129,19 @@ private fun LazyListScope.submenuStickyHeader(currentTitle: String, onBackClick:
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .background(VideoTheme.colors.baseSheetPrimary)
+                .background(VideoTheme.colors.backgroundCoreSurfaceDefault)
                 .fillMaxWidth(),
         ) {
-            IconButton(onClick = onBackClick) {
-                Icon(
-                    tint = VideoTheme.colors.basePrimary,
-                    imageVector = Icons.AutoMirrored.Default.ArrowBack,
-                    contentDescription = "Back",
-                )
-            }
+            StreamIconButton(
+                onClick = onBackClick,
+                icon = painterResource(ComposeR.drawable.stream_design_ic_arrow_left),
+                contentDescription = "Back",
+                style = StreamButtonStyleDefaults.secondaryGhost,
+            )
             Text(
                 text = currentTitle,
-                style = VideoTheme.typography.subtitleS,
-                color = VideoTheme.colors.basePrimary,
+                style = VideoTheme.typography.bodyDefault,
+                color = VideoTheme.colors.textPrimary,
             )
         }
     }
@@ -214,9 +214,9 @@ private fun LazyListScope.loadingItems(
         }
         LinearProgressIndicator(
             modifier = Modifier
-                .padding(33.dp)
+                .padding(StreamTokens.spacing3xl)
                 .fillMaxWidth(),
-            color = VideoTheme.colors.basePrimary,
+            color = VideoTheme.colors.textPrimary,
         )
     }
 }
@@ -226,11 +226,11 @@ private fun LazyListScope.noItems() {
         Text(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(32.dp),
+                .padding(StreamTokens.spacing2xl),
             textAlign = TextAlign.Center,
             text = "No items",
-            style = VideoTheme.typography.subtitleS,
-            color = VideoTheme.colors.basePrimary,
+            style = VideoTheme.typography.bodyDefault,
+            color = VideoTheme.colors.textPrimary,
         )
     }
 }
@@ -242,15 +242,8 @@ private fun LazyListScope.menuItems(
     items(items.size) { index ->
         val item = items[index]
         val highlight = item.highlight
-        StreamToggleButton(
-            onText = item.title,
-            offText = item.title,
-            onIcon = item.icon,
-            onStyle = VideoTheme.styles.buttonStyles.toggleButtonStyleOn(StyleSize.XS).copy(
-                iconStyle = VideoTheme.styles.iconStyles.customColorIconStyle(
-                    color = if (highlight) VideoTheme.colors.brandPrimary else VideoTheme.colors.basePrimary,
-                ),
-            ),
+        StreamButton(
+            modifier = Modifier.fillMaxWidth(),
             onClick = {
                 val actionItem = item as? ActionMenuItem
                 actionItem?.action?.invoke()
@@ -259,7 +252,29 @@ private fun LazyListScope.menuItems(
                     onNewSubmenu(it)
                 }
             },
-        )
+            style = StreamButtonStyleDefaults.secondaryGhost,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = StreamTokens.spacingMd),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(StreamTokens.spacingSm),
+            ) {
+                Icon(
+                    painter = item.icon.painter(),
+                    contentDescription = null,
+                    modifier = Modifier.size(StreamTokens.iconSizeMd),
+                    tint = if (highlight) VideoTheme.colors.accentPrimary else LocalContentColor.current,
+                )
+                Text(
+                    text = item.title,
+                    style = VideoTheme.typography.bodyDefault,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

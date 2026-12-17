@@ -46,13 +46,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.R
+import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.ui.moderation.ModerationDefaults
 import io.getstream.video.android.ui.moderation.ModerationThemeConfig
@@ -62,7 +60,7 @@ import kotlinx.coroutines.delay
 internal fun DefaultModerationWarningUiContainer(
     call: Call,
     message: String? = null,
-    config: ModerationThemeConfig = ModerationDefaults.defaultTheme,
+    config: ModerationThemeConfig = defaultModerationThemeConfig(),
     moderationWarningAnimationConfig: ModerationWarningAnimationConfig =
         ModerationWarningAnimationConfig(),
 ) {
@@ -152,51 +150,62 @@ internal fun ModerationWarningUiContent(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                Color.White,
-                shape = RoundedCornerShape(
-                    topStart = 8.dp,
-                    bottomStart = 8.dp,
-                    topEnd = 8.dp,
-                    bottomEnd = 8.dp,
-                ),
+                moderationThemeConfig.backgroundColor,
+                shape = RoundedCornerShape(StreamTokens.radiusMd),
             ),
         contentAlignment = Alignment.TopStart,
     ) {
         Row(
             modifier = Modifier.height(IntrinsicSize.Min),
         ) {
-            // Orange column on the left
+            // Warning strip on the left
             Box(
                 modifier = Modifier
                     .width(moderationThemeConfig.warningStripWidth)
                     .fillMaxHeight()
                     .background(
                         moderationThemeConfig.warningStripColor,
-                        shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
+                        shape = RoundedCornerShape(
+                            topStart = StreamTokens.radiusXl,
+                            topEnd = StreamTokens.radiusNone,
+                            bottomEnd = StreamTokens.radiusNone,
+                            bottomStart = StreamTokens.radiusXl,
+                        ),
                     ),
             )
 
-            Column(Modifier.padding(vertical = 12.dp, horizontal = 12.dp)) {
+            Column(Modifier.padding(StreamTokens.spacingSm)) {
                 Text(
                     text = moderationText.title,
-                    fontWeight = FontWeight.Bold,
                     color = moderationThemeConfig.titleColor,
-                    fontSize = 16.sp,
+                    style = VideoTheme.typography.headingSmall,
                 )
                 Text(
                     text = moderationText.message,
                     color = moderationThemeConfig.messageColor,
-                    fontSize = 16.sp,
+                    style = VideoTheme.typography.bodyDefault,
                 )
             }
         }
     }
 }
 
+/**
+ * The default moderation warning look, taken from the theme colors.
+ */
+@Composable
+internal fun defaultModerationThemeConfig(): ModerationThemeConfig =
+    ModerationDefaults.defaultTheme.copy(
+        backgroundColor = VideoTheme.colors.backgroundCoreElevation3,
+        titleColor = VideoTheme.colors.textPrimary,
+        messageColor = VideoTheme.colors.textSecondary,
+        warningStripColor = VideoTheme.colors.accentWarning,
+    )
+
 @Composable
 internal fun ModerationWarningUiContentDemo() {
     ModerationWarningUiContent(
-        ModerationThemeConfig(),
+        defaultModerationThemeConfig(),
         ModerationText("Warning title", "Warning Message"),
     )
 }

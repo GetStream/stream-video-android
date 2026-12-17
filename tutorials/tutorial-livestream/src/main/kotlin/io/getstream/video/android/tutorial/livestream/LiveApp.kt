@@ -19,7 +19,6 @@ package io.getstream.video.android.tutorial.livestream
 import android.app.Application
 import android.util.Log
 import io.getstream.log.Priority
-import io.getstream.video.android.core.GEO
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoBuilder
 import io.getstream.video.android.core.logging.LoggingLevel
@@ -86,7 +85,6 @@ class LiveApp : Application() {
             StreamVideoBuilder(
                 context = this,
                 apiKey = TutorialCredentials.apiKey,
-                geo = GEO.GlobalEdgeNetwork,
                 user = user,
                 token = TutorialCredentials.userToken,
                 callServiceConfigRegistry = callServiceConfigRegistry,

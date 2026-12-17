@@ -23,6 +23,8 @@ import io.getstream.video.android.core.CallStats
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.connection.Subscriber
 import io.getstream.video.android.core.call.stats.model.RtcStatsReport
+import io.getstream.webrtc.RTCStats
+import io.getstream.webrtc.RTCStatsReport
 import io.mockk.coEvery
 import io.mockk.coJustRun
 import io.mockk.coVerify
@@ -46,8 +48,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
-import org.webrtc.RTCStats
-import org.webrtc.RTCStatsReport
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit

@@ -16,36 +16,36 @@
 
 package io.getstream.video.android.core.call.components
 
-import io.getstream.android.video.generated.models.AcceptCallResponse
-import io.getstream.android.video.generated.models.BlockUserResponse
-import io.getstream.android.video.generated.models.CallSettingsRequest
-import io.getstream.android.video.generated.models.GetCallResponse
-import io.getstream.android.video.generated.models.GetCallRingStateResponse
-import io.getstream.android.video.generated.models.GetOrCreateCallResponse
-import io.getstream.android.video.generated.models.GoLiveResponse
-import io.getstream.android.video.generated.models.JoinCallResponse
-import io.getstream.android.video.generated.models.KickUserResponse
-import io.getstream.android.video.generated.models.ListRecordingsResponse
-import io.getstream.android.video.generated.models.ListTranscriptionsResponse
-import io.getstream.android.video.generated.models.MemberRequest
-import io.getstream.android.video.generated.models.MuteUsersResponse
-import io.getstream.android.video.generated.models.PinResponse
-import io.getstream.android.video.generated.models.RejectCallResponse
-import io.getstream.android.video.generated.models.RingCallRequest
-import io.getstream.android.video.generated.models.RingCallResponse
-import io.getstream.android.video.generated.models.SendCallEventResponse
-import io.getstream.android.video.generated.models.SendReactionResponse
-import io.getstream.android.video.generated.models.StartClosedCaptionsResponse
-import io.getstream.android.video.generated.models.StartTranscriptionResponse
-import io.getstream.android.video.generated.models.StopClosedCaptionsResponse
-import io.getstream.android.video.generated.models.StopLiveResponse
-import io.getstream.android.video.generated.models.StopTranscriptionResponse
-import io.getstream.android.video.generated.models.UnpinResponse
-import io.getstream.android.video.generated.models.UpdateCallMembersRequest
-import io.getstream.android.video.generated.models.UpdateCallMembersResponse
-import io.getstream.android.video.generated.models.UpdateCallRequest
-import io.getstream.android.video.generated.models.UpdateCallResponse
-import io.getstream.android.video.generated.models.UpdateUserPermissionsResponse
+import io.getstream.android.video.api.generated.models.AcceptCallResponse
+import io.getstream.android.video.api.generated.models.BlockUserResponse
+import io.getstream.android.video.api.generated.models.CallSettingsRequest
+import io.getstream.android.video.api.generated.models.GetCallResponse
+import io.getstream.android.video.api.generated.models.GetCallRingStateResponse
+import io.getstream.android.video.api.generated.models.GetOrCreateCallResponse
+import io.getstream.android.video.api.generated.models.GoLiveResponse
+import io.getstream.android.video.api.generated.models.JoinCallResponse
+import io.getstream.android.video.api.generated.models.KickUserResponse
+import io.getstream.android.video.api.generated.models.ListRecordingsResponse
+import io.getstream.android.video.api.generated.models.ListTranscriptionsResponse
+import io.getstream.android.video.api.generated.models.MemberRequest
+import io.getstream.android.video.api.generated.models.MuteUsersResponse
+import io.getstream.android.video.api.generated.models.PinResponse
+import io.getstream.android.video.api.generated.models.RejectCallResponse
+import io.getstream.android.video.api.generated.models.RingCallRequest
+import io.getstream.android.video.api.generated.models.RingCallResponse
+import io.getstream.android.video.api.generated.models.SendCallEventResponse
+import io.getstream.android.video.api.generated.models.SendVideoReactionResponse
+import io.getstream.android.video.api.generated.models.StartClosedCaptionsResponse
+import io.getstream.android.video.api.generated.models.StartTranscriptionResponse
+import io.getstream.android.video.api.generated.models.StopClosedCaptionsResponse
+import io.getstream.android.video.api.generated.models.StopLiveResponse
+import io.getstream.android.video.api.generated.models.StopTranscriptionResponse
+import io.getstream.android.video.api.generated.models.UnpinResponse
+import io.getstream.android.video.api.generated.models.UpdateCallMembersRequest
+import io.getstream.android.video.api.generated.models.UpdateCallMembersResponse
+import io.getstream.android.video.api.generated.models.UpdateCallRequest
+import io.getstream.android.video.api.generated.models.UpdateCallResponse
+import io.getstream.android.video.api.generated.models.UpdateUserPermissionsResponse
 import io.getstream.log.taggedLogger
 import io.getstream.result.Result
 import io.getstream.video.android.core.CallState
@@ -62,7 +62,7 @@ import io.getstream.video.android.core.recording.RecordingType
 import io.getstream.video.android.core.utils.toQueriedMembers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import org.threeten.bp.OffsetDateTime
+import kotlin.time.Instant
 
 /**
  * Wraps all coordinator (REST) API calls for a call. Each method delegates to the
@@ -159,7 +159,7 @@ internal class CallApiClient(
         members: List<MemberRequest>? = null,
         custom: Map<String, Any>? = null,
         settings: CallSettingsRequest? = null,
-        startsAt: OffsetDateTime? = null,
+        startsAt: Instant? = null,
         team: String? = null,
         ring: Boolean = false,
         notify: Boolean = false,
@@ -213,7 +213,7 @@ internal class CallApiClient(
     suspend fun update(
         custom: Map<String, Any>? = null,
         settingsOverride: CallSettingsRequest? = null,
-        startsAt: OffsetDateTime? = null,
+        startsAt: Instant? = null,
     ): Result<UpdateCallResponse> {
         val request = UpdateCallRequest(
             custom = custom,
@@ -252,7 +252,7 @@ internal class CallApiClient(
         type: String,
         emoji: String? = null,
         custom: Map<String, Any>? = null,
-    ): Result<SendReactionResponse> {
+    ): Result<SendVideoReactionResponse> {
         return clientImpl.sendReaction(this.type, id, type, emoji, custom)
     }
 

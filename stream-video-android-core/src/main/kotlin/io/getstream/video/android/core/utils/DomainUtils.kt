@@ -16,14 +16,14 @@
 
 package io.getstream.video.android.core.utils
 
-import io.getstream.android.video.generated.models.CallRecording
-import io.getstream.android.video.generated.models.CallStateResponseFields
-import io.getstream.android.video.generated.models.EdgeResponse
-import io.getstream.android.video.generated.models.MemberResponse
-import io.getstream.android.video.generated.models.QueryCallMembersResponse
-import io.getstream.android.video.generated.models.QueryCallsResponse
-import io.getstream.android.video.generated.models.ReactionResponse
-import io.getstream.android.video.generated.models.UserResponse
+import io.getstream.android.video.api.generated.models.CallRecording
+import io.getstream.android.video.api.generated.models.CallStateResponseFields
+import io.getstream.android.video.api.generated.models.EdgeResponse
+import io.getstream.android.video.api.generated.models.MemberResponse
+import io.getstream.android.video.api.generated.models.QueryCallMembersResponse
+import io.getstream.android.video.api.generated.models.QueryCallsResponse
+import io.getstream.android.video.api.generated.models.UserResponse
+import io.getstream.android.video.api.generated.models.VideoReactionResponse
 import io.getstream.video.android.core.MemberState
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
@@ -52,8 +52,8 @@ internal fun MemberResponse.toCallUser(): CallUser {
         teams = user.teams ?: emptyList(),
         role = user.role,
         state = null,
-        createdAt = Date(createdAt.toInstant().toEpochMilli()),
-        updatedAt = Date(updatedAt.toInstant().toEpochMilli()),
+        createdAt = Date(createdAt.toEpochMilliseconds()),
+        updatedAt = Date(updatedAt.toEpochMilliseconds()),
     )
 }
 
@@ -169,13 +169,13 @@ internal fun CallRecording.toRecording(): CallRecordingData {
     return CallRecordingData(
         fileName = filename,
         url = url,
-        start = startTime.toEpochSecond() * 1000,
-        end = endTime.toEpochSecond() * 1000,
+        start = startTime.toEpochMilliseconds(),
+        end = endTime.toEpochMilliseconds(),
     )
 }
 
 @JvmSynthetic
-internal fun ReactionResponse.toReaction(): ReactionData {
+internal fun VideoReactionResponse.toReaction(): ReactionData {
     return ReactionData(
         type = type,
         user = user.toUser(),

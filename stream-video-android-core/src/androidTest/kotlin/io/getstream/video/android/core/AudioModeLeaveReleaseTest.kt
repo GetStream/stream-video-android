@@ -287,7 +287,7 @@ class AudioModeLeaveReleaseTest : IntegrationTestBase(connectCoordinatorWS = fal
             state = call.state,
             sessionManager = sessionManager,
             eglBase = { call.eglBase },
-            mediaManagerFactory = MediaManagerFactory { _, _ -> call.mediaManager },
+            mediaManagerFactory = MediaManagerFactory { _ -> call.mediaManager },
         )
         val iceMonitor = CallIceConnectionMonitor(
             type = TEST_CALL_TYPE,

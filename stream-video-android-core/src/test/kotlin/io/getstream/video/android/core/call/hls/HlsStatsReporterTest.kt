@@ -18,7 +18,7 @@ package io.getstream.video.android.core.call.hls
 
 import android.view.SurfaceView
 import com.google.common.truth.Truth.assertThat
-import io.getstream.android.video.generated.models.ReportHLSStatsRequest
+import io.getstream.android.video.api.generated.models.ReportHLSStatsRequest
 import io.getstream.video.android.core.call.hls.HlsPlaybackState.Buffering
 import io.getstream.video.android.core.call.hls.HlsPlaybackState.Ended
 import io.getstream.video.android.core.call.hls.HlsPlaybackState.Loading

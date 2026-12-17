@@ -35,6 +35,19 @@ plugins {
     id(libs.plugins.baseline.profile.get().pluginId)
 }
 
+// CI passes these so that every dogfooding build is a distinct release in Firebase App
+// Distribution. Locally they are absent and the build keeps the previous fixed values.
+// A property passed with no value reads back as an empty string, so treat that as absent
+// rather than letting it fail the build or produce a dangling version name.
+val demoAppVersionCode: Int = providers.gradleProperty("demoAppVersionCode")
+    .orNull
+    ?.takeIf(String::isNotBlank)
+    ?.toInt()
+    ?: 1
+val demoAppBuildSha: String? = providers.gradleProperty("demoAppBuildSha")
+    .orNull
+    ?.takeIf(String::isNotBlank)
+
 android {
     namespace = "io.getstream.video.android"
     compileSdk = libs.versions.demoAppCompileSdk.get().toInt()
@@ -43,8 +56,10 @@ android {
         applicationId = "io.getstream.video.android"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.demoAppTargetSdk.get().toInt()
-        versionCode = 1
-        versionName = rootProject.version.toString()
+        versionCode = demoAppVersionCode
+        versionName = demoAppBuildSha
+            ?.let { "${rootProject.version}-$it" }
+            ?: rootProject.version.toString()
         testInstrumentationRunner = "io.qameta.allure.android.runners.AllureAndroidJUnitRunner"
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
         missingDimensionStrategy(FlavorDimension.contentType.name, VideoDemoFlavor.development.name)
@@ -175,7 +190,7 @@ androidComponents {
                     .filterKeys { "$it".startsWith(buildConfigKeyPrefix) }
                     .forEach {
                         val key: String = it.key.toString().replace(buildConfigKeyPrefix, "")
-                        applicationVariant.buildConfigFields.put(
+                        applicationVariant.buildConfigFields?.put(
                             key,
                             BuildConfigField("String", "\"${it.value}\"", null),
                         )
@@ -186,19 +201,23 @@ androidComponents {
                         val key: String = it.key.toString()
                             .replace(resConfigKeyPrefix, "")
                             .toLowerCase()
-                        applicationVariant.resValues.put(
+                        applicationVariant.resValues?.put(
                             applicationVariant.makeResValueKey("string", key),
                             ResValue("${it.value}"),
                         )
                     }
             }
 
-            applicationVariant.outputs.forEach {
-                it.versionName.set(
-                    it.versionCode.map { playVersionCode ->
-                        "${rootProject.version} ($playVersionCode)"
-                    },
-                )
+            // Play assigns the version code itself, so surface the resolved one. Builds that
+            // carry a commit sha are already identifiable and keep the name set above.
+            if (demoAppBuildSha == null) {
+                applicationVariant.outputs.forEach {
+                    it.versionName.set(
+                        it.versionCode.map { playVersionCode ->
+                            "${rootProject.version} ($playVersionCode)"
+                        },
+                    )
+                }
             }
 
             if (applicationVariant.name == "developmentDebug" || applicationVariant.name == "productionDebug") {
@@ -251,10 +270,8 @@ dependencies {
     implementation(libs.androidx.compose.material)
     implementation(libs.androidx.compose.material.iconsExtended)
     implementation(libs.androidx.hilt.navigation)
-    implementation(libs.landscapist.coil)
     implementation(libs.accompanist.permission)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.coil.compose)
 
     // QR code
     implementation(libs.androidx.camera.core)
@@ -289,8 +306,6 @@ dependencies {
 
     // Http
     implementation(libs.okhttp)
-
-    implementation(libs.audioswitch)
 
     // Logging
     implementation(libs.okhttp.logging)

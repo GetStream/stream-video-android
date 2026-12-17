@@ -26,18 +26,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.widget.Toast
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BluetoothAudio
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HeadsetMic
-import androidx.compose.material.icons.filled.SpeakerPhone
-import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -46,8 +40,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -57,7 +51,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.PermissionStatus
 import com.google.accompanist.permissions.rememberPermissionState
+import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.theme.VideoTheme
+import io.getstream.video.android.compose.ui.components.base.StreamButtonStyleDefaults
+import io.getstream.video.android.compose.ui.components.base.StreamIconButton
 import io.getstream.video.android.compose.ui.components.video.VideoScalingType
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.audio.StreamAudioDevice
@@ -71,11 +68,13 @@ import io.getstream.video.android.ui.closedcaptions.ClosedCaptionUiState
 import io.getstream.video.android.ui.menu.base.ActionMenuItem
 import io.getstream.video.android.ui.menu.base.DynamicMenu
 import io.getstream.video.android.ui.menu.base.MenuItem
+import io.getstream.video.android.ui.menu.base.menuIcon
 import io.getstream.video.android.ui.menu.transcriptions.TranscriptionUiStateManager
 import io.getstream.video.android.util.filters.SampleAudioFilter
 import kotlinx.coroutines.launch
 import stream.video.sfu.models.AudioBitrateProfile
 import java.nio.ByteBuffer
+import io.getstream.video.android.compose.R as ComposeR
 
 @OptIn(ExperimentalPermissionsApi::class)
 @Composable
@@ -215,7 +214,7 @@ internal fun SettingsMenu(
                     call.listRecordings().getOrNull()?.recordings?.map {
                         ActionMenuItem(
                             title = it.filename,
-                            icon = Icons.Default.VideoFile,
+                            icon = menuIcon(ComposeR.drawable.stream_design_ic_file),
                             action = {
                                 context.downloadFile(it.url, it.filename)
                                 onDismissed()
@@ -253,16 +252,52 @@ internal fun SettingsMenu(
     val selectedMicroPhoneDevice by call.microphone.selectedDevice.collectAsStateWithLifecycle()
     val audioDeviceUiStateList: List<AudioDeviceUiState> = availableDevices.map {
         val icon = when (it) {
-            is StreamAudioDevice.BluetoothHeadset -> Icons.Default.BluetoothAudio
-            is StreamAudioDevice.Earpiece -> Icons.Default.Headphones
-            is StreamAudioDevice.Speakerphone -> Icons.Default.SpeakerPhone
-            is StreamAudioDevice.WiredHeadset -> Icons.Default.HeadsetMic
+            is StreamAudioDevice.BluetoothHeadset -> menuIcon(Icons.Default.BluetoothAudio)
+            is StreamAudioDevice.Earpiece -> menuIcon(Icons.Default.Headphones)
+            is StreamAudioDevice.Speakerphone -> menuIcon(
+                ComposeR.drawable.stream_design_ic_speaker_bottom_fill,
+            )
+            is StreamAudioDevice.WiredHeadset -> menuIcon(Icons.Default.HeadsetMic)
+        }
+        // Compare devices by type and audioDeviceInfo ID (if available) since audio can be null when using custom audio switch
+        val selected = selectedMicroPhoneDevice
+        val isSelected = when {
+            selected == null -> false
+            else -> {
+                // First try to compare by audioDeviceInfo ID if both have it
+                val itInfoId = when (it) {
+                    is StreamAudioDevice.BluetoothHeadset -> it.audioDeviceInfo?.id
+                    is StreamAudioDevice.WiredHeadset -> it.audioDeviceInfo?.id
+                    is StreamAudioDevice.Earpiece -> it.audioDeviceInfo?.id
+                    is StreamAudioDevice.Speakerphone -> it.audioDeviceInfo?.id
+                }
+                val selectedInfoId = when (selected) {
+                    is StreamAudioDevice.BluetoothHeadset -> selected.audioDeviceInfo?.id
+                    is StreamAudioDevice.WiredHeadset -> selected.audioDeviceInfo?.id
+                    is StreamAudioDevice.Earpiece -> selected.audioDeviceInfo?.id
+                    is StreamAudioDevice.Speakerphone -> selected.audioDeviceInfo?.id
+                }
+
+                if (itInfoId != null && selectedInfoId != null) {
+                    // Both have audioDeviceInfo, compare by ID
+                    itInfoId == selectedInfoId
+                } else {
+                    // Fall back to type comparison
+                    when {
+                        it is StreamAudioDevice.BluetoothHeadset && selected is StreamAudioDevice.BluetoothHeadset -> true
+                        it is StreamAudioDevice.WiredHeadset && selected is StreamAudioDevice.WiredHeadset -> true
+                        it is StreamAudioDevice.Earpiece && selected is StreamAudioDevice.Earpiece -> true
+                        it is StreamAudioDevice.Speakerphone && selected is StreamAudioDevice.Speakerphone -> true
+                        else -> false
+                    }
+                }
+            }
         }
         AudioDeviceUiState(
             it,
             it.name,
             icon,
-            it.audio.name == selectedMicroPhoneDevice?.audio?.name,
+            isSelected,
         )
     }
 
@@ -273,7 +308,7 @@ internal fun SettingsMenu(
                     call.listTranscription().getOrNull()?.transcriptions?.map {
                         ActionMenuItem(
                             title = it.filename,
-                            icon = Icons.Default.VideoFile, // TODO Rahul check this later
+                            icon = menuIcon(ComposeR.drawable.stream_design_ic_file),
                             action = {
                                 context.downloadFile(it.url, it.filename)
                                 onDismissed()
@@ -316,7 +351,7 @@ internal fun SettingsMenu(
     Popup(
         offset = IntOffset(
             0,
-            -(VideoTheme.dimens.componentHeightL + VideoTheme.dimens.spacingS).toPx().toInt(),
+            -(44.dp + 8.dp).toPx().toInt(),
         ),
         alignment = Alignment.BottomStart,
         onDismissRequest = { onDismissed.invoke() },
@@ -326,15 +361,11 @@ internal fun SettingsMenu(
     ) {
         DynamicMenu(
             header = {
-                Icon(
-                    tint = Color.White,
-                    imageVector = Icons.Default.Close,
-                    contentDescription = Icons.Default.Close.name,
-                    modifier = Modifier
-                        .padding(horizontal = 8.dp, vertical = 10.dp)
-                        .clickable {
-                            onDismissed()
-                        },
+                StreamIconButton(
+                    onClick = onDismissed,
+                    icon = painterResource(ComposeR.drawable.stream_design_ic_xmark),
+                    contentDescription = "Close",
+                    style = StreamButtonStyleDefaults.secondaryGhost,
                 )
                 ReactionsMenu(
                     call = call,
@@ -342,7 +373,7 @@ internal fun SettingsMenu(
                 ) {
                     onDismissed()
                 }
-                Spacer(Modifier.height(VideoTheme.dimens.spacingS))
+                Spacer(Modifier.height(StreamTokens.spacingXs))
                 VideoFiltersMenu(
                     selectedFilterIndex = selectedVideoFilter,
                     onSelectFilter = { filterIndex ->
@@ -350,7 +381,7 @@ internal fun SettingsMenu(
                         onSelectVideoFilter(filterIndex)
                     },
                 )
-                Spacer(Modifier.height(VideoTheme.dimens.spacingS))
+                Spacer(Modifier.height(StreamTokens.spacingXs))
             },
             items = defaultStreamMenu(
                 showDebugOptions = showDebugOptions,

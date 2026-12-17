@@ -100,8 +100,6 @@ public abstract class io/getstream/video/android/ui/common/StreamCallActivity : 
 	protected fun getCallHandlerDelegate ()Lio/getstream/video/android/ui/common/IncomingCallHandlerDelegate;
 	protected fun getCallJoinInterceptor ()Lio/getstream/video/android/core/CallJoinInterceptor;
 	protected fun getCallTransitionTime ()J
-	protected final fun getConfig ()Lio/getstream/video/android/ui/common/StreamCallActivityConfiguration;
-	public fun getConfiguration ()Lio/getstream/video/android/ui/common/StreamCallActivityConfiguration;
 	public final fun getConfigurationMap ()Ljava/util/HashMap;
 	protected final fun getOnErrorFinish ()Lkotlin/jvm/functions/Function2;
 	protected final fun getOnSuccessFinish ()Lkotlin/jvm/functions/Function2;
@@ -118,7 +116,7 @@ public abstract class io/getstream/video/android/ui/common/StreamCallActivity : 
 	protected fun loadConfigFromIntent (Landroid/content/Intent;)Lio/getstream/video/android/ui/common/StreamCallActivityConfiguration;
 	public fun onBackPressed (Lio/getstream/video/android/core/Call;)V
 	public fun onCallAction (Lio/getstream/video/android/core/Call;Lio/getstream/video/android/core/call/state/CallAction;)V
-	public fun onCallEvent (Lio/getstream/video/android/core/Call;Lio/getstream/android/video/generated/models/VideoEvent;)V
+	public fun onCallEvent (Lio/getstream/video/android/core/Call;Lio/getstream/android/video/api/generated/models/VideoEvent;)V
 	public fun onConnectionEvent (Lio/getstream/video/android/core/Call;Lio/getstream/video/android/core/RealtimeConnection;)V
 	public fun onCreate (Landroid/os/Bundle;)V
 	public fun onCreate (Landroid/os/Bundle;Landroid/os/PersistableBundle;)V
@@ -153,20 +151,18 @@ public final class io/getstream/video/android/ui/common/StreamCallActivity$Compa
 
 public final class io/getstream/video/android/ui/common/StreamCallActivityConfiguration {
 	public fun <init> ()V
-	public fun <init> (ZZZZZLandroid/os/Bundle;Lio/getstream/video/android/core/pip/PictureInPictureConfiguration;)V
-	public synthetic fun <init> (ZZZZZLandroid/os/Bundle;Lio/getstream/video/android/core/pip/PictureInPictureConfiguration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZZZZLandroid/os/Bundle;Lio/getstream/video/android/core/pip/PictureInPictureConfiguration;)V
+	public synthetic fun <init> (ZZZZLandroid/os/Bundle;Lio/getstream/video/android/core/pip/PictureInPictureConfiguration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
 	public final fun component2 ()Z
 	public final fun component3 ()Z
 	public final fun component4 ()Z
-	public final fun component5 ()Z
-	public final fun component6 ()Landroid/os/Bundle;
-	public final fun component7 ()Lio/getstream/video/android/core/pip/PictureInPictureConfiguration;
-	public final fun copy (ZZZZZLandroid/os/Bundle;Lio/getstream/video/android/core/pip/PictureInPictureConfiguration;)Lio/getstream/video/android/ui/common/StreamCallActivityConfiguration;
-	public static synthetic fun copy$default (Lio/getstream/video/android/ui/common/StreamCallActivityConfiguration;ZZZZZLandroid/os/Bundle;Lio/getstream/video/android/core/pip/PictureInPictureConfiguration;ILjava/lang/Object;)Lio/getstream/video/android/ui/common/StreamCallActivityConfiguration;
+	public final fun component5 ()Landroid/os/Bundle;
+	public final fun component6 ()Lio/getstream/video/android/core/pip/PictureInPictureConfiguration;
+	public final fun copy (ZZZZLandroid/os/Bundle;Lio/getstream/video/android/core/pip/PictureInPictureConfiguration;)Lio/getstream/video/android/ui/common/StreamCallActivityConfiguration;
+	public static synthetic fun copy$default (Lio/getstream/video/android/ui/common/StreamCallActivityConfiguration;ZZZZLandroid/os/Bundle;Lio/getstream/video/android/core/pip/PictureInPictureConfiguration;ILjava/lang/Object;)Lio/getstream/video/android/ui/common/StreamCallActivityConfiguration;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCanKeepScreenOn ()Z
-	public final fun getCanSkiPermissionRationale ()Z
 	public final fun getCanSkipPermissionRationale ()Z
 	public final fun getCloseScreenOnCallEnded ()Z
 	public final fun getCloseScreenOnError ()Z
@@ -266,7 +262,7 @@ public final class io/getstream/video/android/ui/common/view/ParticipantContentV
 public final class io/getstream/video/android/ui/common/view/ParticipantItemView : io/getstream/webrtc/android/ui/VideoTextureViewRenderer {
 	public fun <init> (Landroid/content/Context;)V
 	public fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;)V
-	public final fun bindTrack (Lorg/webrtc/VideoTrack;)V
+	public final fun bindTrack (Lio/getstream/webrtc/VideoTrack;)V
 	public final fun cleanUp ()V
 	public final fun initialize (Lio/getstream/video/android/core/Call;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public static synthetic fun initialize$default (Lio/getstream/video/android/ui/common/view/ParticipantItemView;Lio/getstream/video/android/core/Call;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V

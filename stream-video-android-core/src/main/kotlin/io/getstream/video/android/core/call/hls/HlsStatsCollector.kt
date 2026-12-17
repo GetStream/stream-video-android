@@ -17,8 +17,8 @@
 package io.getstream.video.android.core.call.hls
 
 import android.os.SystemClock
-import io.getstream.android.video.generated.models.HLSPlaybackStats
-import io.getstream.android.video.generated.models.HLSPlayerEvent
+import io.getstream.android.video.api.generated.models.HLSPlaybackStats
+import io.getstream.android.video.api.generated.models.HLSPlayerEvent
 import io.getstream.log.taggedLogger
 import java.util.Collections
 import java.util.IdentityHashMap

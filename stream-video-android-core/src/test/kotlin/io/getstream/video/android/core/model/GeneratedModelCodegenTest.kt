@@ -16,22 +16,19 @@
 
 package io.getstream.video.android.core.model
 
-import androidx.test.core.app.ApplicationProvider
-import com.jakewharton.threetenabp.AndroidThreeTen
 import com.squareup.moshi.JsonClass
-import io.getstream.android.video.generated.infrastructure.Serializer
-import io.getstream.android.video.generated.models.CallRequest
-import io.getstream.android.video.generated.models.ConnectionErrorEvent
-import io.getstream.android.video.generated.models.JoinCallRequest
-import io.getstream.android.video.generated.models.NoiseCancellationSettings
-import io.getstream.android.video.generated.models.UnsupportedVideoEvent
-import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.android.video.api.generated.models.CallRequest
+import io.getstream.android.video.api.generated.models.ConnectionErrorEvent
+import io.getstream.android.video.api.generated.models.JoinCallRequest
+import io.getstream.android.video.api.generated.models.NoiseCancellationSettings
+import io.getstream.android.video.api.generated.models.UnsupportedVideoEvent
+import io.getstream.android.video.api.generated.models.VideoEvent
+import io.getstream.android.video.internal.generated.infrastructure.Serializer
 import io.getstream.video.android.core.socket.common.SocketErrorMessage
 import io.getstream.video.android.core.socket.common.parser2.MoshiVideoParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -47,11 +44,6 @@ import java.util.jar.JarFile
 class GeneratedModelCodegenTest {
 
     private val moshi = Serializer.moshi
-
-    @Before
-    fun setUp() {
-        AndroidThreeTen.init(ApplicationProvider.getApplicationContext())
-    }
 
     @Test
     fun `every generated model keeps its codegen adapter`() {
@@ -70,7 +62,7 @@ class GeneratedModelCodegenTest {
         val missing = adapter.fromJson("""{"location":"us"}""")!!
         assertEquals("us", missing.location)
         assertNull(missing.create)
-        assertEquals(emptyList<String>(), missing.migratingFromList)
+        assertNull(missing.migratingFromList)
 
         val explicitNull = adapter.fromJson("""{"location":"us","create":null}""")!!
         assertNull(explicitNull.create)
@@ -164,13 +156,13 @@ class GeneratedModelCodegenTest {
     /**
      * Top-level types emitted by the OpenAPI generator. Nested sealed values and
      * their handwritten adapters are separate class files and are not codegen models.
-     * [io.getstream.android.video.generated.models.LocalCallAcceptedPostEvent] and
-     * [io.getstream.android.video.generated.models.LocalCallRejectedPostEvent] are
-     * constructed in `CallState`, and [io.getstream.android.video.generated.models.OwnCapability]
+     * [io.getstream.android.video.api.generated.models.LocalCallAcceptedPostEvent] and
+     * [io.getstream.android.video.api.generated.models.LocalCallRejectedPostEvent] are
+     * constructed in `CallState`, and [io.getstream.android.video.api.generated.models.OwnCapability]
      * uses its own adapter.
      */
     private fun generatedModelClasses(): List<Class<*>> {
-        val packageName = "io.getstream.android.video.generated.models"
+        val packageName = "io.getstream.android.video.api.generated.models"
         val handwritten = setOf(
             "VideoEvent",
             "VideoEventAdapter",

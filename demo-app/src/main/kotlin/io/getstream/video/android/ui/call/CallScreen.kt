@@ -38,16 +38,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.Icon
-import androidx.compose.material.IconButton
 import androidx.compose.material.ModalBottomSheetValue
 import androidx.compose.material.Snackbar
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.SignalWifiBad
 import androidx.compose.material.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -60,38 +57,37 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.getstream.android.video.generated.models.TranscriptionSettingsResponse
+import io.getstream.android.core.ui.design.StreamTokens
+import io.getstream.android.video.api.generated.models.TranscriptionSettingsResponse
 import io.getstream.chat.android.ui.common.state.messages.list.MessageItemState
 import io.getstream.video.android.BuildConfig
 import io.getstream.video.android.R
 import io.getstream.video.android.compose.pip.rememberIsInPipMode
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.base.StreamBadgeBox
-import io.getstream.video.android.compose.ui.components.base.StreamDialogPositiveNegative
-import io.getstream.video.android.compose.ui.components.base.StreamIconToggleButton
+import io.getstream.video.android.compose.ui.components.base.StreamButtonSize
+import io.getstream.video.android.compose.ui.components.base.StreamButtonStyleDefaults
+import io.getstream.video.android.compose.ui.components.base.StreamDialog
+import io.getstream.video.android.compose.ui.components.base.StreamIconButton
+import io.getstream.video.android.compose.ui.components.base.StreamTextButton
 import io.getstream.video.android.compose.ui.components.call.CallAppBar
 import io.getstream.video.android.compose.ui.components.call.activecall.CallContent
 import io.getstream.video.android.compose.ui.components.call.controls.actions.ChatDialogAction
@@ -139,6 +135,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
+import io.getstream.video.android.compose.R as ComposeR
 
 @OptIn(FlowPreview::class)
 @Composable
@@ -221,9 +218,14 @@ fun CallScreen(
         }
     }
     val paddings = if (orientation == Configuration.ORIENTATION_PORTRAIT) {
-        PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp)
+        PaddingValues(
+            start = StreamTokens.spacing2xs,
+            end = StreamTokens.spacing2xs,
+            top = StreamTokens.spacingXs,
+            bottom = StreamTokens.spacingMd,
+        )
     } else {
-        PaddingValues(0.dp)
+        PaddingValues(StreamTokens.spacingNone)
     }
 
     /**
@@ -315,7 +317,7 @@ fun CallScreen(
                             .fillMaxSize()
                             .padding(paddings)
                             .background(
-                                color = VideoTheme.colors.baseSheetPrimary,
+                                color = VideoTheme.colors.backgroundCoreApp,
                             ),
                         call = call,
                         layout = layout,
@@ -333,16 +335,14 @@ fun CallScreen(
                         },
                         appBarContent = {
                             CallAppBar(
-                                modifier = Modifier.padding(horizontal = 8.dp),
+                                modifier = Modifier.padding(horizontal = StreamTokens.spacingXs),
                                 call = call,
                                 leadingContent = {
-                                    val iconOnOff = ImageVector.vectorResource(
-                                        R.drawable.ic_layout_grid,
-                                    )
+                                    val iconOnOff = painterResource(R.drawable.ic_layout_grid)
                                     Row {
                                         ToggleAction(
                                             modifier = Modifier.testTag("Stream_CallViewButton"),
-                                            offStyle = VideoTheme.styles.buttonStyles.secondaryIconButtonStyle(),
+                                            offStyle = StreamButtonStyleDefaults.primarySolid,
                                             isActionActive = !isShowingLayoutChooseMenu,
                                             iconOnOff = Pair(iconOnOff, iconOnOff),
                                         ) {
@@ -350,11 +350,7 @@ fun CallScreen(
                                                 !isShowingLayoutChooseMenu
                                         }
 
-                                        Spacer(
-                                            modifier = Modifier.size(
-                                                VideoTheme.dimens.spacingM,
-                                            ),
-                                        )
+                                        Spacer(modifier = Modifier.size(StreamTokens.spacingMd))
 
                                         FlipCameraAction(
                                             modifier = Modifier.testTag(
@@ -389,7 +385,7 @@ fun CallScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 8.dp),
+                                    .padding(horizontal = StreamTokens.spacingXs),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
@@ -399,12 +395,12 @@ fun CallScreen(
                                             .testTag(
                                                 "Stream_CallSettingsToggle_Open_$isShowingSettingMenu",
                                             ),
-                                        isShowingSettings = !isShowingSettingMenu,
+                                        isShowingSettings = isShowingSettingMenu,
                                         onCallAction = {
                                             isShowingSettingMenu = !isShowingSettingMenu
                                         },
                                     )
-                                    Spacer(modifier = Modifier.size(VideoTheme.dimens.spacingM))
+                                    Spacer(modifier = Modifier.size(StreamTokens.spacingXs))
                                     // The control is a tablet layout choice. The e2e flavor also shows it
                                     // on the phone emulator so the local publisher path can be tested.
                                     if (isTablet() || StreamBuildFlavorUtil.isE2eTesting) {
@@ -413,8 +409,8 @@ fun CallScreen(
                                                 "Stream_ScreenShareToggle_Enabled_$isScreenSharing",
                                             ),
                                             active = isScreenSharing,
-                                            onCallAction = {
-                                                if (!isScreenSharing) {
+                                            onCallAction = { action ->
+                                                if (action.isEnabled) {
                                                     scope.launch {
                                                         val mediaProjectionManager =
                                                             context.getSystemService(
@@ -430,9 +426,7 @@ fun CallScreen(
                                             },
                                         )
                                         Spacer(
-                                            modifier = Modifier.size(
-                                                VideoTheme.dimens.spacingM,
-                                            ),
+                                            modifier = Modifier.size(StreamTokens.spacingXs),
                                         )
                                     }
                                     ToggleCameraAction(
@@ -443,7 +437,7 @@ fun CallScreen(
                                         isCameraEnabled = isCameraEnabled,
                                         onCallAction = { call.camera.setEnabled(it.isEnabled) },
                                     )
-                                    Spacer(modifier = Modifier.size(VideoTheme.dimens.spacingM))
+                                    Spacer(modifier = Modifier.size(StreamTokens.spacingXs))
                                     ToggleMicrophoneAction(
                                         modifier = Modifier
                                             .testTag(
@@ -456,17 +450,21 @@ fun CallScreen(
                                             )
                                         },
                                     )
-                                    Spacer(modifier = Modifier.size(VideoTheme.dimens.spacingM))
+                                    Spacer(modifier = Modifier.size(StreamTokens.spacingXs))
                                 }
                                 Row {
                                     StreamBadgeBox(
                                         text = participantsSize.size.toString(),
                                     ) {
-                                        GenericAction(icon = Icons.Default.People) {
+                                        GenericAction(
+                                            icon = painterResource(
+                                                ComposeR.drawable.stream_design_ic_users_fill,
+                                            ),
+                                        ) {
                                             showParticipants = !showParticipants
                                         }
                                     }
-                                    Spacer(modifier = Modifier.size(VideoTheme.dimens.spacingM))
+                                    Spacer(modifier = Modifier.size(StreamTokens.spacingXs))
                                     ChatDialogAction(
                                         modifier = Modifier.testTag("Stream_ChatButton"),
                                         messageCount = unreadCount,
@@ -499,7 +497,7 @@ fun CallScreen(
                                         ParticipantVideo(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .clip(VideoTheme.shapes.dialog)
+                                                .clip(RoundedCornerShape(StreamTokens.radius3xl))
                                                 .testTag("Stream_FloatingVideoView"),
                                             call = call,
                                             participant = participant,
@@ -538,25 +536,21 @@ fun CallScreen(
                         },
                     )
                     if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                        StreamIconToggleButton(
+                        StreamIconButton(
+                            onClick = { showingLandscapeControls = !showingLandscapeControls },
+                            icon = painterResource(
+                                ComposeR.drawable.stream_design_ic_more_vertical_fill,
+                            ),
+                            contentDescription = null,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(VideoTheme.dimens.spacingM),
-                            toggleState = rememberUpdatedState(
-                                newValue = ToggleableState(
-                                    showingLandscapeControls,
-                                ),
-                            ),
-                            onIcon = Icons.Default.MoreVert,
-                            onStyle = VideoTheme.styles.buttonStyles.secondaryIconButtonStyle(),
-                            offStyle = VideoTheme.styles.buttonStyles.tertiaryIconButtonStyle(),
-                        ) {
-                            showingLandscapeControls = when (it) {
-                                ToggleableState.On -> false
-                                ToggleableState.Off -> true
-                                ToggleableState.Indeterminate -> false
-                            }
-                        }
+                                .padding(StreamTokens.spacingMd),
+                            style = if (showingLandscapeControls) {
+                                StreamButtonStyleDefaults.primarySolid
+                            } else {
+                                StreamButtonStyleDefaults.secondaryGhost
+                            },
+                        )
                     }
                 }
             },
@@ -594,7 +588,7 @@ fun CallScreen(
                 val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
                 val popupYOffset = if (isPortrait) {
-                    -(VideoTheme.dimens.componentHeightL + VideoTheme.dimens.spacingS).toPx()
+                    -(44.dp + 8.dp).toPx()
                         .toInt()
                 } else {
                     0
@@ -616,19 +610,16 @@ fun CallScreen(
                             context = context,
                         )
 
-                        IconButton(
+                        StreamIconButton(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = 10.dp, end = 10.dp)
+                                .padding(top = StreamTokens.spacingXs, end = StreamTokens.spacingXs)
                                 .testTag("Stream_InviteCloseButton"),
                             onClick = { showShareDialog = false },
-                        ) {
-                            Icon(
-                                tint = Color.White,
-                                imageVector = Icons.Default.Close,
-                                contentDescription = Icons.Default.Close.name,
-                            )
-                        }
+                            icon = painterResource(ComposeR.drawable.stream_design_ic_xmark),
+                            contentDescription = "Close",
+                            style = StreamButtonStyleDefaults.secondaryGhost,
+                        )
                     }
                 }
             }
@@ -768,71 +759,63 @@ fun CallScreen(
         }
         // TODO: AAP, move recording and actions in separate composables.
         if (isRecording && !showRecordingWarning) {
-            StreamDialogPositiveNegative(
+            StreamDialog(
+                onDismissRequest = {},
                 title = "This call is being recorded",
-                contentText = "By staying in the call you’re consenting to being recorded.",
-                positiveButton = Triple(
-                    "Continue",
-                    VideoTheme.styles.buttonStyles.secondaryButtonStyle(),
-                ) {
-                    showRecordingWarning = true
-                    acceptedCallRecording = true
-                },
-                negativeButton = Triple(
-                    "Leave",
-                    VideoTheme.styles.buttonStyles.tertiaryButtonStyle(),
-                ) {
-                    showRecordingWarning = false
-                    acceptedCallRecording = false
-                    call.leave()
-                },
-            )
+                message = "By staying in the call you’re consenting to being recorded.",
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+            ) {
+                StreamTextButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        showRecordingWarning = true
+                        acceptedCallRecording = true
+                    },
+                    text = "Continue",
+                    size = StreamButtonSize.Large,
+                )
+                StreamTextButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        showRecordingWarning = false
+                        acceptedCallRecording = false
+                        call.leave()
+                    },
+                    text = "Leave",
+                    style = StreamButtonStyleDefaults.secondaryOutline,
+                    size = StreamButtonSize.Large,
+                )
+            }
         }
         if (showEndRecordingDialog) {
-            StreamDialogPositiveNegative(
+            StreamDialog(
+                onDismissRequest = { showEndRecordingDialog = false },
                 title = "End recording",
-                contentText = "Are you sure you want to end the recording?",
-                positiveButton = Triple(
-                    "End",
-                    VideoTheme.styles.buttonStyles.alertButtonStyle(),
-                ) {
-                    scope.launch {
-                        call.stopRecording()
-                    }
-                    showEndRecordingDialog = false
-                },
-                negativeButton = Triple(
-                    "Cancel",
-                    VideoTheme.styles.buttonStyles.tertiaryButtonStyle(),
-                ) {
-                    showEndRecordingDialog = false
-                },
-            )
+                message = "Are you sure you want to end the recording?",
+            ) {
+                StreamTextButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        scope.launch {
+                            call.stopRecording()
+                        }
+                        showEndRecordingDialog = false
+                    },
+                    text = "End",
+                    style = StreamButtonStyleDefaults.destructiveSolid,
+                    size = StreamButtonSize.Large,
+                )
+                StreamTextButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { showEndRecordingDialog = false },
+                    text = "Cancel",
+                    style = StreamButtonStyleDefaults.secondaryOutline,
+                    size = StreamButtonSize.Large,
+                )
+            }
         }
     }
-}
-
-@Deprecated(
-    "Use CallScreen with pictureInPictureConfiguration argument",
-    ReplaceWith(
-        "CallScreen(call, showDebugOptions, pictureInPictureConfiguration, onCallDisconnected, onUserLeaveCall)",
-    ),
-)
-@OptIn(FlowPreview::class)
-@Composable
-fun CallScreen(
-    call: Call,
-    showDebugOptions: Boolean = false,
-    onCallDisconnected: () -> Unit = {},
-    onUserLeaveCall: () -> Unit = {},
-) {
-    CallScreen(
-        call,
-        showDebugOptions,
-        PictureInPictureConfiguration(true),
-        onCallDisconnected,
-        onUserLeaveCall,
-    )
 }
 
 /**
@@ -872,10 +855,10 @@ private fun BadNetworkLabel(
         Row(
             modifier = modifier
                 .align(Alignment.BottomCenter)
-                .padding(vertical = 90.dp, horizontal = 16.dp)
+                .padding(vertical = 90.dp, horizontal = StreamTokens.spacingMd)
                 .background(
-                    color = VideoTheme.colors.baseSheetQuarternary,
-                    shape = VideoTheme.shapes.sheet,
+                    color = VideoTheme.colors.backgroundCoreOverlayDarkStrong,
+                    shape = RoundedCornerShape(StreamTokens.radiusXl),
                 )
                 .testTag("video_renderer_fallback_bad_network"),
             horizontalArrangement = Arrangement.Center,
@@ -883,20 +866,20 @@ private fun BadNetworkLabel(
         ) {
             Icon(
                 modifier = Modifier
-                    .padding(12.dp)
+                    .padding(StreamTokens.spacingSm)
                     .align(CenterVertically),
                 imageVector = Icons.Default.SignalWifiBad,
                 contentDescription = null,
-                tint = VideoTheme.colors.basePrimary,
+                tint = VideoTheme.colors.textOnAccent,
             )
             Text(
-                modifier = Modifier.padding(12.dp),
+                modifier = Modifier.padding(StreamTokens.spacingSm),
                 text = stringResource(
                     id = io.getstream.video.android.ui.common.R.string.stream_video_call_bad_network,
                 ),
-                color = VideoTheme.colors.basePrimary,
+                style = VideoTheme.typography.captionDefault,
+                color = VideoTheme.colors.textOnAccent,
                 textAlign = TextAlign.Center,
-                fontSize = 14.sp,
             )
         }
     }

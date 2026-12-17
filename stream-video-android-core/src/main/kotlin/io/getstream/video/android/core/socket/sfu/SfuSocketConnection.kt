@@ -24,7 +24,7 @@ import io.getstream.video.android.core.events.JoinCallResponseEvent
 import io.getstream.video.android.core.events.SfuDataEvent
 import io.getstream.video.android.core.events.SfuDataRequest
 import io.getstream.video.android.core.internal.network.NetworkStateProvider
-import io.getstream.video.android.core.lifecycle.StreamLifecycleObserver
+import io.getstream.video.android.core.lifecycle.legacy.StreamLifecycleObserver
 import io.getstream.video.android.core.socket.common.SfuParser
 import io.getstream.video.android.core.socket.common.SocketActions
 import io.getstream.video.android.core.socket.common.SocketFactory
@@ -33,8 +33,8 @@ import io.getstream.video.android.core.socket.common.StreamWebSocketEvent
 import io.getstream.video.android.core.socket.common.scope.ClientScope
 import io.getstream.video.android.core.socket.common.scope.UserScope
 import io.getstream.video.android.core.socket.common.token.PersistingTokenProvider
+import io.getstream.video.android.core.socket.common.token.TokenLoader
 import io.getstream.video.android.core.socket.common.token.TokenManagerImpl
-import io.getstream.video.android.core.socket.common.token.TokenProvider
 import io.getstream.video.android.core.socket.common.token.TokenRepository
 import io.getstream.video.android.core.socket.sfu.state.SfuSocketState
 import io.getstream.video.android.core.utils.mapState
@@ -64,7 +64,7 @@ class SfuSocketConnection internal constructor(
     /** Lifecycle */
     private val lifecycle: Lifecycle,
     /** Token provider */
-    private val tokenProvider: TokenProvider,
+    private val tokenProvider: TokenLoader,
     private val tokenRepository: TokenRepository,
     private val sfuAnalytics: SfuAnalytics,
     /**
@@ -75,30 +75,6 @@ class SfuSocketConnection internal constructor(
 ) : SocketListener<SfuDataEvent, JoinCallResponseEvent>(),
     SocketActions<SfuDataRequest, SfuDataEvent, StreamWebSocketEvent.Error, SfuSocketState, SfuToken, JoinRequest> {
 
-    @Deprecated(
-        message = "Pass a SfuAnalytics which is needed to trace sfu join events. ",
-        level = DeprecationLevel.WARNING,
-    )
-    public constructor(
-        apiKey: ApiKey,
-        url: String,
-        httpClient: OkHttpClient,
-        networkStateProvider: NetworkStateProvider,
-        scope: CoroutineScope = UserScope(ClientScope()),
-        lifecycle: Lifecycle,
-        tokenProvider: TokenProvider,
-        tokenRepository: TokenRepository,
-    ) : this(
-        apiKey = apiKey,
-        url = url,
-        httpClient = httpClient,
-        networkStateProvider = networkStateProvider,
-        scope = scope,
-        lifecycle = lifecycle,
-        tokenProvider = tokenProvider,
-        tokenRepository = tokenRepository,
-        sfuAnalytics = SfuAnalytics.getFakeSfuAnalytics(),
-    )
     companion object {
         internal const val DEFAULT_SFU_SOCKET_TIMEOUT: Long = 10000L
     }

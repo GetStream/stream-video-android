@@ -26,10 +26,10 @@ import android.os.Build
 import android.os.ParcelUuid
 import androidx.core.telecom.CallAttributesCompat
 import androidx.core.telecom.CallEndpointCompat
-import com.twilio.audioswitch.AudioDevice
-import io.getstream.android.video.generated.models.AudioSettingsResponse
-import io.getstream.android.video.generated.models.CallSettingsResponse
-import io.getstream.android.video.generated.models.OwnCapability
+import io.getstream.android.video.api.generated.models.AudioSettingsResponse
+import io.getstream.android.video.api.generated.models.CallSettingsResponse
+import io.getstream.android.video.api.generated.models.OwnCapability
+import io.getstream.video.android.core.audio.AudioHandler
 import io.getstream.video.android.core.audio.AudioSwitchDecorator
 import io.getstream.video.android.core.audio.StreamAudioDevice
 import io.getstream.video.android.core.audio.UsbAudioInputDevice
@@ -38,6 +38,7 @@ import io.getstream.video.android.core.call.connection.StreamPeerConnectionFacto
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.JetpackTelecomRepository
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCall
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCallAction
+import io.getstream.webrtc.AudioTrack
 import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
@@ -61,15 +62,64 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.webrtc.AudioTrack
 import stream.video.sfu.models.AudioBitrateProfile
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.O_MR1])
 class MicrophoneManagerTest {
 
-    private val audioUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION
     private val audioUsageProvider = { AudioAttributes.USAGE_VOICE_COMMUNICATION }
+
+    @Test
+    fun `Ensure setup is called prior to any action onto the microphone manager`() = runTest {
+        // Given
+        val mediaManager = mockk<MediaManagerImpl>(relaxed = true)
+        val actual = MicrophoneManager(mediaManager, audioUsageProvider)
+        val context = mockk<Context>(relaxed = true)
+        every { mediaManager.context } returns context
+        every { context.getSystemService(any()) } returns mockk<AudioManager>(relaxed = true)
+
+        val speakerManager = mockk<SpeakerManager>(relaxed = true)
+        val isEnabledStateFlow = MutableStateFlow(true)
+        val speakerStatus = MutableStateFlow<DeviceStatus>(DeviceStatus.NotSelected)
+        every { speakerManager.isEnabled } returns isEnabledStateFlow
+        every { speakerManager._status } returns speakerStatus
+        every { mediaManager.speaker } returns speakerManager
+
+        val screenShareManager = mockk<ScreenShareManager>(relaxed = true)
+        val audioEnabledStateFlow = MutableStateFlow(false)
+        every { screenShareManager.audioEnabled } returns audioEnabledStateFlow
+        every { mediaManager.screenShare } returns screenShareManager
+
+        val microphoneManager = spyk(actual)
+        val slot = slot<() -> Unit>()
+        every { microphoneManager.setup(any(), capture(slot)) } answers { slot.captured.invoke() }
+        every {
+            microphoneManager["ifAudioHandlerInitialized"](
+                any<(AudioHandler) -> Unit>(),
+            )
+        } answers { true }
+
+        val mockCallState = mockk<CallState>(relaxed = true)
+        every { mediaManager.call.state } returns mockCallState
+        every { mockCallState.jetpackTelecomRepository } returns null
+        every { mockCallState.ownCapabilities.value } returns listOf(OwnCapability.SendAudio)
+
+        // When
+        microphoneManager.enable() // 1
+        microphoneManager.select(null) // does not call setup
+        microphoneManager.resume() // 2 (no prior pause, so enable is not invoked internally)
+        microphoneManager.disable() // 3
+        microphoneManager.pause() // 4, 5 (pause calls disable internally)
+        microphoneManager.setEnabled(true) // 6
+        microphoneManager.setEnabled(false) // 7
+
+        // Then
+        verify(exactly = 7) {
+            // Setup will be called exactly 7 times
+            microphoneManager.setup(any(), any())
+        }
+    }
 
     @Test
     fun `Don't crash when accessing audioHandler prior to setup`() {
@@ -78,7 +128,6 @@ class MicrophoneManagerTest {
         val actual =
             MicrophoneManager(
                 mediaManager,
-                audioUsage = AudioAttributes.USAGE_VOICE_COMMUNICATION,
                 audioUsageProvider = { AudioAttributes.USAGE_VOICE_COMMUNICATION },
             )
         val context = mockk<Context>(relaxed = true)
@@ -101,7 +150,7 @@ class MicrophoneManagerTest {
         val mediaManager = mockk<MediaManagerImpl>(relaxed = true)
         val context = mockk<Context>(relaxed = true)
         val microphoneManager =
-            spyk(MicrophoneManager(mediaManager, audioUsage, audioUsageProvider))
+            spyk(MicrophoneManager(mediaManager, audioUsageProvider))
 
         every { mediaManager.context } returns context
         every { context.getSystemService(any()) } returns mockk<AudioManager>(relaxed = true)
@@ -125,7 +174,7 @@ class MicrophoneManagerTest {
     fun `Resume will call enable only if prior status was DeviceStatus#enabled`() {
         // Given
         val mediaManager = mockk<MediaManagerImpl>(relaxed = true)
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
         val spyMicrophoneManager = spyk(microphoneManager)
         val mockContext = mockk<Context>(relaxed = true)
         val mockCallState = mockk<CallState>(relaxed = true)
@@ -175,7 +224,7 @@ class MicrophoneManagerTest {
     fun `disableWithoutSetup updates status and disables existing track without running setup`() {
         val mediaManager = mockMediaManager()
         val microphoneManager =
-            spyk(MicrophoneManager(mediaManager, audioUsage, audioUsageProvider))
+            spyk(MicrophoneManager(mediaManager, audioUsageProvider))
 
         microphoneManager.disableWithoutSetup(fromUser = true)
 
@@ -197,9 +246,11 @@ class MicrophoneManagerTest {
         )
         val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
         val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
-        microphoneManager.select(StreamAudioDevice.BluetoothHeadset(audio = mockk<AudioDevice>()))
+        microphoneManager.select(
+            StreamAudioDevice.BluetoothHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
         runCurrent()
 
         microphoneManager.stopAudioRouting()
@@ -225,9 +276,11 @@ class MicrophoneManagerTest {
         )
         val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
         val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
-        microphoneManager.select(StreamAudioDevice.BluetoothHeadset(audio = mockk<AudioDevice>()))
+        microphoneManager.select(
+            StreamAudioDevice.BluetoothHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
         runCurrent()
 
         microphoneManager.cleanup(releaseAudioRouting = false)
@@ -254,7 +307,7 @@ class MicrophoneManagerTest {
             every { context.getSystemServiceName(AudioManager::class.java) } returns
                 Context.AUDIO_SERVICE
 
-            val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+            val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
             microphoneManager.setup()
             verify(exactly = 1) { anyConstructed<AudioSwitchDecorator>().start() }
@@ -287,7 +340,7 @@ class MicrophoneManagerTest {
             every { context.getSystemServiceName(AudioManager::class.java) } returns
                 Context.AUDIO_SERVICE
 
-            val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+            val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
             microphoneManager.setup()
             microphoneManager.cleanup(releaseAudioRouting = false)
@@ -376,8 +429,8 @@ class MicrophoneManagerTest {
         val mediaManager = mockMediaManager()
         val speakerManager = mockSpeakerManager(isEnabled = false)
         every { mediaManager.speaker } returns speakerManager
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
-        val selectedDevice = StreamAudioDevice.Earpiece(audio = mockk<AudioDevice>())
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+        val selectedDevice = StreamAudioDevice.Earpiece(audioDeviceInfo = mockk<AudioDeviceInfo>())
 
         microphoneManager.select(selectedDevice)
 
@@ -390,9 +443,11 @@ class MicrophoneManagerTest {
         val speakerStatus = MutableStateFlow<DeviceStatus>(DeviceStatus.NotSelected)
         val speakerManager = mockSpeakerManager(isEnabled = false, status = speakerStatus)
         every { mediaManager.speaker } returns speakerManager
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
-        microphoneManager.select(StreamAudioDevice.Speakerphone(audio = mockk<AudioDevice>()))
+        microphoneManager.select(
+            StreamAudioDevice.Speakerphone(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
 
         assertEquals(DeviceStatus.Enabled, speakerStatus.value)
     }
@@ -402,8 +457,8 @@ class MicrophoneManagerTest {
         val mediaManager = mockMediaManager()
         val speakerManager = mockSpeakerManager(isEnabled = false)
         every { mediaManager.speaker } returns speakerManager
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
-        val earpiece = StreamAudioDevice.Earpiece(audio = mockk<AudioDevice>())
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+        val earpiece = StreamAudioDevice.Earpiece(audioDeviceInfo = mockk<AudioDeviceInfo>())
 
         microphoneManager.select(earpiece)
 
@@ -426,9 +481,11 @@ class MicrophoneManagerTest {
                 ),
             )
         val mediaManager = mockMediaManagerWithTelecom(telecomCall)
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
-        microphoneManager.select(StreamAudioDevice.Speakerphone(audio = mockk<AudioDevice>()))
+        microphoneManager.select(
+            StreamAudioDevice.Speakerphone(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
 
         verify(exactly = 1) {
             telecomCall.processAction(TelecomCallAction.SwitchAudioEndpoint(endpointId))
@@ -448,9 +505,11 @@ class MicrophoneManagerTest {
             availableEndpoints = listOf(earpieceEndpoint),
         )
         val mediaManager = mockMediaManagerWithTelecom(telecomCall)
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
-        microphoneManager.select(StreamAudioDevice.Earpiece(audio = mockk<AudioDevice>()))
+        microphoneManager.select(
+            StreamAudioDevice.Earpiece(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
 
         assertNull(telecomCall.actionSource.tryReceive().getOrNull())
     }
@@ -468,8 +527,9 @@ class MicrophoneManagerTest {
         )
         val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
         val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
-        val bluetoothHeadset = StreamAudioDevice.BluetoothHeadset(audio = mockk<AudioDevice>())
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+        val bluetoothHeadset =
+            StreamAudioDevice.BluetoothHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>())
 
         microphoneManager.select(bluetoothHeadset)
 
@@ -499,9 +559,11 @@ class MicrophoneManagerTest {
         )
         val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
         val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
-        microphoneManager.select(StreamAudioDevice.WiredHeadset(audio = mockk<AudioDevice>()))
+        microphoneManager.select(
+            StreamAudioDevice.WiredHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
         runCurrent()
         advanceTimeBy(2_000)
         runCurrent()
@@ -530,14 +592,16 @@ class MicrophoneManagerTest {
         )
         val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
         val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
         microphoneManager.select(
-            StreamAudioDevice.BluetoothHeadset(audio = mockk<AudioDevice>()),
+            StreamAudioDevice.BluetoothHeadset(audioDeviceInfo = mockk<AudioDeviceInfo>()),
         )
         runCurrent()
 
-        microphoneManager.select(StreamAudioDevice.Speakerphone(audio = mockk<AudioDevice>()))
+        microphoneManager.select(
+            StreamAudioDevice.Speakerphone(audioDeviceInfo = mockk<AudioDeviceInfo>()),
+        )
         runCurrent()
 
         currentCall.value = telecomCall.copy(
@@ -570,9 +634,13 @@ class MicrophoneManagerTest {
         )
         val currentCall = MutableStateFlow<TelecomCall>(telecomCall)
         val mediaManager = mockMediaManagerWithTelecom(currentCall, this)
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
-        val bluetoothHeadset = StreamAudioDevice.BluetoothHeadset(audio = mockk<AudioDevice>())
-        val speakerphone = StreamAudioDevice.Speakerphone(audio = mockk<AudioDevice>())
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
+        val bluetoothHeadset = StreamAudioDevice.BluetoothHeadset(
+            audioDeviceInfo = mockk<AudioDeviceInfo>(),
+        )
+        val speakerphone = StreamAudioDevice.Speakerphone(
+            audioDeviceInfo = mockk<AudioDeviceInfo>(),
+        )
 
         microphoneManager.select(bluetoothHeadset)
         runCurrent()
@@ -604,7 +672,7 @@ class MicrophoneManagerTest {
         every { call.peerConnectionFactory } returns peerConnectionFactory
         every { peerConnectionFactory.setPreferredAudioInputDevice(deviceInfo) } returns true
 
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
         val result = microphoneManager.selectUsbDevice(usbDevice)
 
@@ -623,7 +691,7 @@ class MicrophoneManagerTest {
         every { call.peerConnectionFactory } returns peerConnectionFactory
         every { peerConnectionFactory.setPreferredAudioInputDevice(deviceInfo) } returns false
 
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
         val result = microphoneManager.selectUsbDevice(usbDevice)
 
@@ -637,7 +705,7 @@ class MicrophoneManagerTest {
             connection = MutableStateFlow(RealtimeConnection.PreJoin),
             settings = MutableStateFlow(mockCallSettings(hifiAudioEnabled = false)),
         )
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
         val result = microphoneManager.setAudioBitrateProfile(
             AudioBitrateProfile.AUDIO_BITRATE_PROFILE_MUSIC_HIGH_QUALITY,
@@ -658,7 +726,7 @@ class MicrophoneManagerTest {
             settings = MutableStateFlow(mockCallSettings(hifiAudioEnabled = false)),
             call = call,
         )
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
         // The profiles mean the same thing whenever they are set, so they answer to the same
         // dashboard setting; joining is not a way around it.
@@ -682,7 +750,7 @@ class MicrophoneManagerTest {
             settings = MutableStateFlow(mockCallSettings(hifiAudioEnabled = true)),
             call = call,
         )
-        val microphoneManager = MicrophoneManager(mediaManager, audioUsage, audioUsageProvider)
+        val microphoneManager = MicrophoneManager(mediaManager, audioUsageProvider)
 
         val result = microphoneManager.setAudioBitrateProfile(
             AudioBitrateProfile.AUDIO_BITRATE_PROFILE_MUSIC_HIGH_QUALITY,
@@ -932,7 +1000,7 @@ class MicrophoneManagerTest {
     @Test
     fun `communication audio mode should be on by default`() {
         val microphoneManager =
-            MicrophoneManager(mockMediaManager(), audioUsage, audioUsageProvider)
+            MicrophoneManager(mockMediaManager(), audioUsageProvider)
 
         assertTrue(microphoneManager.communicationAudioModeEnabled.value)
     }
@@ -940,7 +1008,7 @@ class MicrophoneManagerTest {
     @Test
     fun `setCommunicationAudioModeEnabled should report the requested state when refused`() {
         val microphoneManager =
-            MicrophoneManager(mockMediaManager(), audioUsage, audioUsageProvider)
+            MicrophoneManager(mockMediaManager(), audioUsageProvider)
 
         // No audio handler: this call does not manage routing, so the mode is left alone.
         assertFalse(microphoneManager.setCommunicationAudioModeEnabled(false))
@@ -1166,7 +1234,6 @@ class MicrophoneManagerTest {
             settings = MutableStateFlow(mockCallSettings(hifiAudioEnabled = true)),
             call = call,
         ),
-        audioUsage,
         audioUsageProvider,
     )
 
@@ -1236,7 +1303,7 @@ class MicrophoneManagerTest {
         every { mediaManager.speaker } returns mockSpeakerManager(isEnabled = false)
 
         val microphoneManager =
-            spyk(MicrophoneManager(mediaManager, audioUsage, audioUsageProvider))
+            spyk(MicrophoneManager(mediaManager, audioUsageProvider))
         every { microphoneManager.setup(any(), any()) } answers {
             secondArg<(() -> Unit)?>()?.invoke()
         }
