@@ -57,7 +57,9 @@ android {
 
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
-        consumerProguardFiles(rootProject.file("stream-video-android-core/consumer-proguard-rules.pro"))
+        consumerProguardFiles(
+            rootProject.file("stream-video-android-core/consumer-proguard-rules.pro"),
+        )
 
         val versionParts =
             version.toString()
