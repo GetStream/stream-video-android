@@ -20,6 +20,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Bundle
 import android.util.Log
+import androidx.core.content.edit
 import io.getstream.android.push.firebase.FirebasePushDeviceGenerator
 import io.getstream.chat.android.client.ChatClient
 import io.getstream.chat.android.client.logger.ChatLogLevel
@@ -47,9 +48,9 @@ import io.getstream.video.android.core.notifications.internal.service.DefaultCal
 import io.getstream.video.android.core.notifications.internal.telecom.TelecomConfig
 import io.getstream.video.android.core.socket.common.token.TokenProvider
 import io.getstream.video.android.core.sounds.enableRingingCallVibrationConfig
-import io.getstream.video.android.data.services.stream.GetAuthDataResponse
 import io.getstream.video.android.data.services.stream.StreamService
 import io.getstream.video.android.datastore.delegate.StreamUserDataStore
+import io.getstream.video.android.datastore.model.StreamUserPreferences
 import io.getstream.video.android.hls.ExoHlsPlayerFactory
 import io.getstream.video.android.model.ApiKey
 import io.getstream.video.android.model.StreamCallId
@@ -129,6 +130,10 @@ data class LocalDevConfig(
 @SuppressLint("StaticFieldLeak")
 object StreamVideoInitHelper {
 
+    private const val AUTH_CACHE_PREF_NAME = "stream_demo_auth_cache"
+    private const val KEY_CACHED_AUTH_ENV = "cached_auth_env"
+    private const val KEY_CACHED_AUTH_USER_ID = "cached_auth_user_id"
+
     private var isInitialising = false
     private lateinit var context: Context
     private val _initState = MutableStateFlow(InitializedState.NOT_STARTED)
@@ -155,6 +160,47 @@ object StreamVideoInitHelper {
         this.testNotificationConfig = testNotificationConfig
     }
 
+    /**
+     * Persists [user], [apiKey], and [token] in [dataStore] together with the [environment] they
+     * belong to so cold starts (including background FCM wakes) can build [StreamVideo] without
+     * making a network call first.
+     */
+    suspend fun cacheCredentials(
+        dataStore: StreamUserDataStore,
+        user: User,
+        apiKey: ApiKey,
+        token: String,
+        environment: String,
+    ) {
+        dataStore.updateData { preferences ->
+            (preferences ?: StreamUserPreferences()).copy(
+                user = user,
+                apiKey = apiKey,
+                userToken = token,
+            )
+        }
+        if (::context.isInitialized) {
+            context.getSharedPreferences(AUTH_CACHE_PREF_NAME, Context.MODE_PRIVATE).edit {
+                putString(KEY_CACHED_AUTH_ENV, environment)
+                putString(KEY_CACHED_AUTH_USER_ID, user.id)
+            }
+        }
+    }
+
+    private fun hasCachedCredentialsFor(userId: String, environment: String): Boolean {
+        if (!::context.isInitialized) return false
+        val prefs = context.getSharedPreferences(AUTH_CACHE_PREF_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_CACHED_AUTH_ENV, null) == environment &&
+            prefs.getString(KEY_CACHED_AUTH_USER_ID, null) == userId
+    }
+
+    private fun clearCachedCredentialMetadata() {
+        if (!::context.isInitialized) return
+        context.getSharedPreferences(AUTH_CACHE_PREF_NAME, Context.MODE_PRIVATE).edit {
+            clear()
+        }
+    }
+
     suspend fun reloadSdk(
         dataStore: StreamUserDataStore,
         useRandomUserAsFallback: Boolean = true,
@@ -169,11 +215,14 @@ object StreamVideoInitHelper {
      * Set [useRandomUserAsFallback] to true if you want to use a guest fallback if the user is not
      * logged in.
      * Pass [localDevConfig] to bypass cloud auth and connect to a local coordinator instead.
+     * Set [awaitConnect] to false when called from [android.app.Application.onCreate] so a blocked
+     * background network does not stall startup or drop an incoming push notification.
      */
     suspend fun loadSdk(
         dataStore: StreamUserDataStore,
         useRandomUserAsFallback: Boolean = true,
         localDevConfig: LocalDevConfig? = null,
+        awaitConnect: Boolean = true,
     ) = AppConfig.load(context) {
         if (StreamVideo.isInstalled) {
             _initState.value = InitializedState.FINISHED
@@ -195,6 +244,7 @@ object StreamVideoInitHelper {
                 val localCfg = localDevConfig
                 val loggedInUser = User(id = localCfg.userId, role = "admin")
                 dataStore.updateUser(loggedInUser)
+                clearCachedCredentialMetadata()
 
                 ChatClient.Builder(localCfg.apiKey, context)
                     .logLevel(if (BuildConfig.DEBUG) ChatLogLevel.ALL else ChatLogLevel.NOTHING)
@@ -206,6 +256,7 @@ object StreamVideoInitHelper {
                     user = loggedInUser,
                     token = localCfg.resolveToken(),
                     loggingLevel = LoggingLevel(priority = Priority.VERBOSE),
+                    dataStore = dataStore,
                     localCoordinatorAddress = localCfg.coordinatorAddress,
                     sfuId = localCfg.sfuId,
                     localTokenProvider = object : TokenProvider {
@@ -213,53 +264,86 @@ object StreamVideoInitHelper {
                     },
                 )
             } else {
-                // Load the signed-in user (can be null)
-                var loggedInUser = dataStore.data.firstOrNull()?.user
-                var authData: GetAuthDataResponse? = null
+                val currentEnv = AppConfig.currentEnvironment.value!!.env
+                // Load the signed-in user and any cached credentials (can be null/blank)
+                val preferences = dataStore.data.firstOrNull()
+                var loggedInUser = preferences?.user
+                var apiKey = preferences?.apiKey.orEmpty()
+                var token = preferences?.userToken.orEmpty()
+                var credentialsReady = loggedInUser != null &&
+                    apiKey.isNotBlank() &&
+                    (loggedInUser.type == UserType.Guest || token.isNotBlank()) &&
+                    hasCachedCredentialsFor(loggedInUser.id, currentEnv)
 
                 // Create and login a random new user if user is null and we allow a random user login
                 if (loggedInUser == null && useRandomUserAsFallback) {
                     val userId = UserHelper.generateRandomString()
 
-                    authData = StreamService.instance.getAuthData(
-                        environment = AppConfig.currentEnvironment.value!!.env,
+                    val authData = StreamService.instance.getAuthData(
+                        environment = currentEnv,
                         userId = userId,
                         StreamService.TOKEN_EXPIRY_TIME,
                     )
 
                     loggedInUser = User(id = authData.userId, role = "admin")
+                    apiKey = authData.apiKey
+                    token = authData.token
+                    credentialsReady = true
 
                     // Store the data (note that this datastore belongs to the client - it's not
                     // used by the SDK directly in any way)
-                    dataStore.updateUser(loggedInUser)
+                    cacheCredentials(
+                        dataStore = dataStore,
+                        user = loggedInUser,
+                        apiKey = apiKey,
+                        token = token,
+                        environment = currentEnv,
+                    )
                 }
 
                 // If we have a logged in user (from the data store or randomly created above)
                 // then we can initialise the SDK
                 if (loggedInUser != null) {
-                    if (authData == null) {
-                        authData = StreamService.instance.getAuthData(
-                            environment = AppConfig.currentEnvironment.value!!.env,
+                    if (!credentialsReady) {
+                        val authData = StreamService.instance.getAuthData(
+                            environment = currentEnv,
                             userId = loggedInUser.id,
                             StreamService.TOKEN_EXPIRY_TIME,
                         )
+                        apiKey = authData.apiKey
+                        token = if (loggedInUser.type == UserType.Guest) "" else authData.token
+                        cacheCredentials(
+                            dataStore = dataStore,
+                            user = loggedInUser,
+                            apiKey = apiKey,
+                            token = token,
+                            environment = currentEnv,
+                        )
+                    } else {
+                        Log.d(
+                            "StreamVideoInitHelper",
+                            "Initialising SDK with cached credentials for user=${loggedInUser.id}, env=$currentEnv",
+                        )
                     }
 
-                    initializeStreamChat(
-                        context = context,
-                        apiKey = authData.apiKey,
-                        user = loggedInUser,
-                    )
+                    if (loggedInUser.type != UserType.Guest) {
+                        initializeStreamChat(
+                            context = context,
+                            apiKey = apiKey,
+                            user = loggedInUser,
+                        )
+                    }
 
                     initializeStreamVideo(
                         context = context,
-                        apiKey = authData.apiKey,
+                        apiKey = apiKey,
                         user = loggedInUser,
-                        token = authData.token,
+                        token = token,
                         loggingLevel = LoggingLevel(
                             priority = Priority.VERBOSE,
                             webRtcLoggingLevel = Logging.Severity.LS_WARNING,
                         ),
+                        dataStore = dataStore,
                     )
                 }
             }
@@ -267,19 +351,23 @@ object StreamVideoInitHelper {
              * The `connectOnInit` flag in `StreamVideoInitHelper` is set to `false` to give us
              * manual control over the connection.
              *
-             * We explicitly call `connect()` here to establish a WebSocket connection at startup.
+             * We explicitly connect here to establish a WebSocket connection at startup.
              * This is required for end-to-end (E2E) tests, which rely on WebSocket events
              * to receive calls instead of Push Notifications (PN).
              */
-            StreamVideo.instanceOrNull()?.connect()
+            if (awaitConnect) {
+                StreamVideo.instanceOrNull()?.connect()
+            } else {
+                StreamVideo.instanceOrNull()?.connectAsync()
+            }
             Log.i("StreamVideoInitHelper", "Init successful.")
             _initState.value = InitializedState.FINISHED
         } catch (e: Exception) {
             _initState.value = InitializedState.FAILED
             Log.e("StreamVideoInitHelper", "Init failed.", e)
+        } finally {
+            isInitialising = false
         }
-
-        isInitialising = false
     }
 
     /**
@@ -300,13 +388,20 @@ object StreamVideoInitHelper {
         _initState.value = InitializedState.RUNNING
 
         try {
+            val currentEnv = AppConfig.currentEnvironment.value!!.env
             // Fetch the apiKey from the backend; the returned token is intentionally discarded.
             val authData = StreamService.instance.getAuthData(
-                environment = AppConfig.currentEnvironment.value!!.env,
+                environment = currentEnv,
                 userId = guestUser.id,
                 StreamService.TOKEN_EXPIRY_TIME,
             )
-            dataStore.updateUser(guestUser)
+            cacheCredentials(
+                dataStore = dataStore,
+                user = guestUser,
+                apiKey = authData.apiKey,
+                token = "",
+                environment = currentEnv,
+            )
 
             // Pass an empty token — the fixed StreamVideoBuilder will call /video/guest
             // automatically because user.type == UserType.Guest.
@@ -319,6 +414,7 @@ object StreamVideoInitHelper {
                     priority = Priority.VERBOSE,
                     webRtcLoggingLevel = Logging.Severity.LS_WARNING,
                 ),
+                dataStore = dataStore,
             )
 
             StreamVideo.instanceOrNull()?.connect()
@@ -327,9 +423,9 @@ object StreamVideoInitHelper {
             _initState.value = InitializedState.FAILED
             Log.e("StreamVideoInitHelper", "Guest init failed.", e)
             throw e
+        } finally {
+            isInitialising = false
         }
-
-        isInitialising = false
     }
 
     private fun initializeStreamChat(
@@ -383,6 +479,7 @@ object StreamVideoInitHelper {
         user: User,
         token: String,
         loggingLevel: LoggingLevel,
+        dataStore: StreamUserDataStore,
         localCoordinatorAddress: String? = null,
         sfuId: String? = null,
         localTokenProvider: TokenProvider? = null,
@@ -498,10 +595,18 @@ object StreamVideoInitHelper {
             ),
             tokenProvider = localTokenProvider ?: object : TokenProvider {
                 override suspend fun loadToken(): String {
+                    val env = AppConfig.currentEnvironment.value!!.env
                     val authData = StreamService.instance.getAuthData(
-                        environment = AppConfig.currentEnvironment.value!!.env,
+                        environment = env,
                         userId = user.id,
                         StreamService.TOKEN_EXPIRY_TIME,
+                    )
+                    cacheCredentials(
+                        dataStore = dataStore,
+                        user = user,
+                        apiKey = authData.apiKey,
+                        token = authData.token,
+                        environment = env,
                     )
                     return authData.token
                 }

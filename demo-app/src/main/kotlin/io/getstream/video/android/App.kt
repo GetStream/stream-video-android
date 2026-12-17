@@ -75,6 +75,7 @@ class App : Application() {
             StreamVideoInitHelper.loadSdk(
                 dataStore = StreamUserDataStore.instance(),
                 useRandomUserAsFallback = false,
+                awaitConnect = false,
             )
         }
 
