@@ -36,11 +36,11 @@ wire {
     }
 
     sourcePath {
-        srcDir(coreMain.resolve("proto"))
+        srcDir(coreMain.resolve("proto").path)
     }
 
     protoPath {
-        srcDir(coreMain.resolve("proto"))
+        srcDir(coreMain.resolve("proto").path)
     }
 }
 
