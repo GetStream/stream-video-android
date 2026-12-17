@@ -166,11 +166,12 @@ baselineProfile {
 // Core and core-audioonly ship the same classes, so a classpath can hold only one of them.
 val coreCapability = "io.getstream:stream-video-android-core-capability:$version"
 val ownCapability = "$group:$name:$version"
-configurations.configureEach {
-    if (isCanBeConsumed) {
-        outgoing.capability(ownCapability)
-        outgoing.capability(coreCapability)
-    }
+configurations.matching {
+    (it.name.startsWith("release") || it.name.startsWith("debug")) &&
+        (it.name.endsWith("Elements") || it.name.endsWith("Publication"))
+}.configureEach {
+    outgoing.capability(ownCapability)
+    outgoing.capability(coreCapability)
 }
 
 dependencies {

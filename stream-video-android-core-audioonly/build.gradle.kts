@@ -47,8 +47,8 @@ wire {
 generateRPCServices {}
 
 apiValidation {
-    ignoredClasses.add("io.getstream.video.android.core.BuildConfig")
-    nonPublicMarkers.add("io.getstream.video.android.core.internal.InternalStreamVideoApi")
+    // Same sources as stream-video-android-core, whose dump covers this API.
+    validationDisabled = true
 }
 
 android {
@@ -110,11 +110,12 @@ android {
 // Core and core-audioonly ship the same classes, so a classpath can hold only one of them.
 val coreCapability = "io.getstream:stream-video-android-core-capability:$version"
 val ownCapability = "$group:$name:$version"
-configurations.configureEach {
-    if (isCanBeConsumed) {
-        outgoing.capability(ownCapability)
-        outgoing.capability(coreCapability)
-    }
+configurations.matching {
+    (it.name.startsWith("release") || it.name.startsWith("debug")) &&
+        (it.name.endsWith("Elements") || it.name.endsWith("Publication"))
+}.configureEach {
+    outgoing.capability(ownCapability)
+    outgoing.capability(coreCapability)
 }
 
 // Same as stream-video-android-core, except the WebRTC artifact.
