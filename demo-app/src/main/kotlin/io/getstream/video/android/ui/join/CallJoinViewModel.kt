@@ -140,6 +140,7 @@ class CallJoinViewModel @Inject constructor(
         viewModelScope.launch {
             ChatClient.instance().disconnect(true).enqueue()
             dataStore.clear() // Demo App DataStore
+            StreamVideoInitHelper.clearCachedCredentialMetadata()
             googleSignInClient.signOut()
 
             StreamVideo.instanceOrNull()?.let { streamVideo ->

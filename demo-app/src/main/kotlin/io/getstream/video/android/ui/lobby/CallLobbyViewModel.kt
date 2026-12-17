@@ -32,6 +32,7 @@ import io.getstream.video.android.datastore.delegate.StreamUserDataStore
 import io.getstream.video.android.model.StreamCallId
 import io.getstream.video.android.model.User
 import io.getstream.video.android.util.DemoE2eeKeys
+import io.getstream.video.android.util.StreamVideoInitHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -263,6 +264,7 @@ class CallLobbyViewModel @Inject constructor(
         viewModelScope.launch {
             googleSignInClient.signOut()
             dataStore.clear()
+            StreamVideoInitHelper.clearCachedCredentialMetadata()
             StreamVideo.instance().logOut()
             ChatClient.instance().disconnect(true).enqueue()
             delay(200)

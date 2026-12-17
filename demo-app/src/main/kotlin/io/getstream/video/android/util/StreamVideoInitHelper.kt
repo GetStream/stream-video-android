@@ -28,6 +28,7 @@ import io.getstream.chat.android.offline.plugin.factory.StreamOfflinePluginFacto
 import io.getstream.chat.android.state.plugin.config.StatePluginConfig
 import io.getstream.chat.android.state.plugin.factory.StreamStatePluginFactory
 import io.getstream.log.Priority
+import io.getstream.result.Result
 import io.getstream.video.android.BuildConfig
 import io.getstream.video.android.app
 import io.getstream.video.android.core.StreamVideo
@@ -62,9 +63,13 @@ import io.getstream.video.android.notification.PausePlayMediaSessionCallback
 import io.getstream.video.android.ui.common.StreamCallActivity
 import io.getstream.video.android.ui.common.StreamCallActivityConfiguration
 import io.getstream.video.android.util.config.AppConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.webrtc.Logging
 
@@ -135,6 +140,10 @@ object StreamVideoInitHelper {
     private const val KEY_CACHED_AUTH_USER_ID = "cached_auth_user_id"
 
     private var isInitialising = false
+
+    /** Observes the deferred connect started by `loadSdk(awaitConnect = false)`. */
+    private val connectObserverScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     private lateinit var context: Context
     private val _initState = MutableStateFlow(InitializedState.NOT_STARTED)
     public val initializedState: StateFlow<InitializedState> = _initState
@@ -194,7 +203,11 @@ object StreamVideoInitHelper {
             prefs.getString(KEY_CACHED_AUTH_USER_ID, null) == userId
     }
 
-    private fun clearCachedCredentialMetadata() {
+    /**
+     * Removes the environment and user id that mark the cached credentials as valid. Call this on
+     * sign-out next to clearing the data store, so no user metadata stays on disk.
+     */
+    fun clearCachedCredentialMetadata() {
         if (!::context.isInitialized) return
         context.getSharedPreferences(AUTH_CACHE_PREF_NAME, Context.MODE_PRIVATE).edit {
             clear()
@@ -326,13 +339,11 @@ object StreamVideoInitHelper {
                         )
                     }
 
-                    if (loggedInUser.type != UserType.Guest) {
-                        initializeStreamChat(
-                            context = context,
-                            apiKey = apiKey,
-                            user = loggedInUser,
-                        )
-                    }
+                    initializeStreamChat(
+                        context = context,
+                        apiKey = apiKey,
+                        user = loggedInUser,
+                    )
 
                     initializeStreamVideo(
                         context = context,
@@ -358,7 +369,20 @@ object StreamVideoInitHelper {
             if (awaitConnect) {
                 StreamVideo.instanceOrNull()?.connect()
             } else {
-                StreamVideo.instanceOrNull()?.connectAsync()
+                // Observe the result so a failed guest setup or socket connect is logged and
+                // reported as FAILED instead of being dropped with the Deferred.
+                StreamVideo.instanceOrNull()?.let { streamVideo ->
+                    connectObserverScope.launch {
+                        val result = streamVideo.connectAsync().await()
+                        if (result is Result.Failure) {
+                            Log.e(
+                                "StreamVideoInitHelper",
+                                "Background connect failed: ${result.value}",
+                            )
+                            _initState.value = InitializedState.FAILED
+                        }
+                    }
+                }
             }
             Log.i("StreamVideoInitHelper", "Init successful.")
             _initState.value = InitializedState.FINISHED
