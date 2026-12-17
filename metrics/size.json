@@ -2,11 +2,11 @@
   "debug": {
     "stream-video-android-core": 14860,
     "stream-video-android-ui-xml": 7376,
-    "stream-video-android-ui-compose": 9380
+    "stream-video-android-ui-compose": 9396
   },
   "release": {
     "stream-video-android-core": 13168,
     "stream-video-android-ui-xml": 5800,
-    "stream-video-android-ui-compose": 5936
+    "stream-video-android-ui-compose": 5920
   }
 }
