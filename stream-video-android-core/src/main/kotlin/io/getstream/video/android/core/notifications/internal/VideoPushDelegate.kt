@@ -22,6 +22,7 @@ import io.getstream.android.push.delegate.AndroidPushDelegateProvider
 import io.getstream.android.push.delegate.PushDelegate
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.StreamVideo
+import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.dispatchers.DispatcherProvider
 import io.getstream.video.android.model.StreamCallId
 import io.getstream.video.android.model.mapper.toTypeAndId
@@ -62,7 +63,15 @@ internal class VideoPushDelegate : PushDelegate() {
 
     private fun handleRingType(callId: StreamCallId, payload: Map<String, Any?>) {
         val callDisplayName = getCallDisplayName(payload)
-        getStreamVideo("ring-type-notification")?.onRingingCall(callId, callDisplayName, payload)
+        val streamVideo = getStreamVideo("ring-type-notification") ?: return
+        // Kept on the call before any handler runs, so an accept or decline from the
+        // notification, Telecom or the call screen can name the ring it answers. A push
+        // without an id leaves the known one alone: the backend can send `ring_id` on the
+        // `call.ring` event but not in the push, and the push usually arrives after the event.
+        payload.getStringValue(KEY_RING_ID)?.takeIf { it.isNotBlank() }?.let { ringId ->
+            (streamVideo as? StreamVideoClient)?.recordRingId(callId.cid, ringId)
+        }
+        streamVideo.onRingingCall(callId, callDisplayName, payload)
     }
 
     private fun handleMissedType(callId: StreamCallId, payload: Map<String, Any?>) {
@@ -217,6 +226,7 @@ internal class VideoPushDelegate : PushDelegate() {
         private const val KEY_TYPE_NOTIFICATION = "call.notification"
         private const val KEY_TYPE_LIVE_STARTED = "call.live_started"
         private const val KEY_CALL_CID = "call_cid"
+        internal const val KEY_RING_ID = "ring_id"
         internal const val KEY_CALL_DISPLAY_NAME = "call_display_name"
         internal const val KEY_CREATED_BY_DISPLAY_NAME = "created_by_display_name"
         private const val VALUE_STREAM_SENDER = "stream.video"

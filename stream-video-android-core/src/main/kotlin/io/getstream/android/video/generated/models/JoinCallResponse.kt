@@ -66,5 +66,8 @@ data class JoinCallResponse (
     val membership: io.getstream.android.video.generated.models.MemberResponse? = null,
 
     @Json(name = "playback")
-    val playback: io.getstream.android.video.generated.models.PlaybackResponse? = null
+    val playback: io.getstream.android.video.generated.models.PlaybackResponse? = null,
+
+    @Json(name = "ring_id")
+    val ringId: kotlin.String? = null
 )

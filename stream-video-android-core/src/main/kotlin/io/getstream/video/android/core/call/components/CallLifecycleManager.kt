@@ -118,6 +118,8 @@ internal class CallLifecycleManager(
         sessionMonitor().cancelSfuObservers()
         state._connection.value = RealtimeConnection.Disconnected
         clearPlayback()
+        // The ring this call answered is over once the call is left; a later ring brings its own id.
+        state.clearRingId()
         logger.v { "[leave] #ringing; call_id = $id" }
         if (isDestroyed) {
             logger.w { "[leave] #ringing; Call already destroyed, ignoring" }

@@ -57,5 +57,8 @@ data class GetOrCreateCallResponse (
     val call: io.getstream.android.video.generated.models.CallResponse,
 
     @Json(name = "membership")
-    val membership: io.getstream.android.video.generated.models.MemberResponse? = null
+    val membership: io.getstream.android.video.generated.models.MemberResponse? = null,
+
+    @Json(name = "ring_id")
+    val ringId: kotlin.String? = null
 )

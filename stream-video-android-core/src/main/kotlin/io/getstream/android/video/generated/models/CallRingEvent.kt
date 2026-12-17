@@ -63,7 +63,10 @@ data class CallRingEvent (
     val user: io.getstream.android.video.generated.models.UserResponse,
 
     @Json(name = "type")
-    val type: kotlin.String
+    val type: kotlin.String,
+
+    @Json(name = "ring_id")
+    val ringId: kotlin.String? = null
 )
 : io.getstream.android.video.generated.models.VideoEvent(), io.getstream.android.video.generated.models.WSCallEvent
 {

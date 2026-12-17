@@ -326,4 +326,11 @@ class CallLifecycleManagerTest {
         manager().cleanup()
         verify(exactly = 1) { media.cleanup(releaseAudioRouting = true) }
     }
+
+    @Test
+    fun `leave forgets the ring id`() = runTest(testDispatcher) {
+        manager().leave("user")
+
+        verify(exactly = 1) { state.clearRingId() }
+    }
 }
