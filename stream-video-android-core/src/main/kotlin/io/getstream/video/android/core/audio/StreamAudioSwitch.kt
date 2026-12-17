@@ -60,8 +60,28 @@ internal class StreamAudioSwitch(
 
     private var audioDeviceChangeListener: StreamAudioDeviceChangeListener? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
+
+    @Volatile
     private var isStarted = false
     private var previousAudioMode: Int? = null
+
+    /**
+     * Set by [stopKeepingAudioRouting] while the audio mode, this switch's focus request and the
+     * route are still held, until [stop] releases them. [deferredDeviceManager] is the manager that
+     * made the route and is the only one able to clear it.
+     */
+    private var hasDeferredRouting = false
+    private var deferredDeviceManager: AudioDeviceManager? = null
+
+    // Listener notifications are ordered by generation, so one queued before a stop is dropped.
+    @Volatile
+    private var callbackGeneration = 0
+    private var lastNotifiedState: DeviceState? = null
+
+    private data class DeviceState(
+        val devices: List<StreamAudioDevice>,
+        val selected: StreamAudioDevice?,
+    )
 
     // Device manager - selected based on SDK version in start()
     private var deviceManager: AudioDeviceManager? = null
@@ -96,55 +116,87 @@ internal class StreamAudioSwitch(
      * @param listener Callback that receives device updates
      */
     public fun start(listener: StreamAudioDeviceChangeListener? = null) {
-        synchronized(this) {
+        val notification = synchronized(this) {
             if (isStarted) {
                 logger.w { "[start] AudioSwitch already started" }
                 return
             }
 
+            // A switch stopped with stopKeepingAudioRouting still holds its mode, focus and route.
+            if (hasDeferredRouting) {
+                releaseDeferredRoutingLocked()
+            }
+
             audioDeviceChangeListener = listener
+            lastNotifiedState = null
             isStarted = true
 
             logger.d { "[start] Starting AudioSwitch" }
 
-            // Create appropriate device manager based on SDK version
-            deviceManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                logger.d { "[start] Using ModernAudioDeviceManager (API 31+)" }
-                ModernAudioDeviceManager(audioManager)
-            } else {
-                logger.d { "[start] Using LegacyAudioDeviceManager (API 24-30)" }
-                LegacyAudioDeviceManager(
-                    context = context,
-                    audioManager = audioManager,
-                    onDeviceChange = { enumerateDevices() },
-                    onBluetoothConnectionFailure = { handleBluetoothConnectionFailure() },
-                )
+            try {
+                // Create appropriate device manager based on SDK version
+                deviceManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    logger.d { "[start] Using ModernAudioDeviceManager (API 31+)" }
+                    ModernAudioDeviceManager(
+                        audioManager = audioManager,
+                        onDeviceChange = { enumerateDevices() },
+                    )
+                } else {
+                    logger.d { "[start] Using LegacyAudioDeviceManager (API 24-30)" }
+                    LegacyAudioDeviceManager(
+                        context = context,
+                        audioManager = audioManager,
+                        onDeviceChange = { enumerateDevices() },
+                        onBluetoothConnectionFailure = { handleBluetoothConnectionFailure() },
+                    )
+                }
+
+                // Set audio mode to communication for call audio
+                setAudioModeInCommunication()
+
+                // Request audio focus for voice communication
+                requestAudioFocus()
+
+                // Start the device manager
+                deviceManager?.start()
+
+                // Register device callback (always available since minSdk is 24)
+                registerDeviceCallback()
+
+                // Initial device enumeration
+                enumerateDevicesLocked()
+            } catch (t: Throwable) {
+                // Leave nothing registered or changed behind, so that a later start() begins clean.
+                logger.e(t) { "[start] Failed to start AudioSwitch, rolling back" }
+                val manager = deviceManager
+                deviceManager = null
+                unregisterDeviceCallback()
+                try {
+                    releaseRouting(manager)
+                } finally {
+                    resetTrackingLocked()
+                }
+                throw t
             }
-
-            // Set audio mode to communication for call audio
-            setAudioModeInCommunication()
-
-            // Request audio focus for voice communication
-            requestAudioFocus()
-
-            // Start the device manager
-            deviceManager?.start()
-
-            // Register device callback (always available since minSdk is 24)
-            registerDeviceCallback()
-
-            // Initial device enumeration
-            enumerateDevices()
         }
+        // Outside the lock so a listener cannot re-enter this switch while it is held.
+        notification?.invoke()
     }
 
     /**
-     * Stops monitoring audio devices and releases resources.
+     * Stops monitoring audio devices and releases resources: the route is cleared, the audio mode
+     * is restored and audio focus is abandoned. Also releases what a previous
+     * [stopKeepingAudioRouting] left held.
      */
     public fun stop() {
         synchronized(this) {
             if (!isStarted) {
-                logger.w { "[stop] AudioSwitch not started" }
+                if (hasDeferredRouting) {
+                    logger.d { "[stop] Releasing the audio routing deferred by stopKeepingAudioRouting" }
+                    releaseDeferredRoutingLocked()
+                } else {
+                    logger.w { "[stop] AudioSwitch not started" }
+                }
                 return
             }
 
@@ -153,34 +205,29 @@ internal class StreamAudioSwitch(
             // Deactivate audio routing
             deactivate()
 
-            // Abandon audio focus
-            abandonAudioFocus()
-
-            // Restore previous audio mode
-            restoreAudioMode()
-
-            // Unregister device callback
+            // No callback may re-select a device while the route is being released.
             unregisterDeviceCallback()
 
-            // Stop and clear device manager
-            deviceManager?.stop()
+            val manager = deviceManager
             deviceManager = null
-
-            audioDeviceChangeListener = null
-            isStarted = false
-            _availableDevices.value = emptyList()
-            _selectedDeviceState.value = null
-            previousDeviceBeforeBluetooth = null
+            try {
+                releaseRouting(manager)
+            } finally {
+                resetTrackingLocked()
+            }
         }
     }
 
     /**
-     * Stops monitoring audio devices without touching the process-wide audio route.
+     * Stops monitoring audio devices without touching the process-wide audio route yet.
      *
-     * Unlike [stop], the audio mode is not restored and the device manager's route (communication
-     * device, Bluetooth SCO, speakerphone) is not cleared, so another call that owns audio routing
-     * keeps its mode and output. The device callback, the device manager's listeners and this
-     * switch's own audio focus request are released.
+     * Unlike [stop], the audio mode is not restored, this switch's audio focus request is not
+     * abandoned and the device manager's route (communication device, Bluetooth SCO,
+     * speakerphone) is not cleared, so another call that owns audio routing keeps its mode and
+     * output. The device callback and the device manager's listeners are released.
+     *
+     * What is held is released by a later [stop], which restores the audio state this switch saved
+     * when it started.
      */
     public fun stopKeepingAudioRouting() {
         synchronized(this) {
@@ -191,22 +238,57 @@ internal class StreamAudioSwitch(
 
             logger.d { "[stopKeepingAudioRouting] Stopping AudioSwitch, audio route left as is" }
 
-            // Only this switch's request: the call that owns routing keeps its own.
-            abandonAudioFocus()
-
             unregisterDeviceCallback()
 
-            deviceManager?.release()
+            val manager = deviceManager
             deviceManager = null
-
-            // The owning call's mode stays; a later stop() must not restore this snapshot.
-            previousAudioMode = null
-            audioDeviceChangeListener = null
-            isStarted = false
-            _availableDevices.value = emptyList()
-            _selectedDeviceState.value = null
-            previousDeviceBeforeBluetooth = null
+            try {
+                manager?.release()
+            } finally {
+                deferredDeviceManager = manager
+                hasDeferredRouting = true
+                resetTrackingLocked()
+            }
         }
+    }
+
+    /** True while [stopKeepingAudioRouting] left routing held that only [stop] releases. */
+    internal fun hasDeferredRouting(): Boolean = synchronized(this) { hasDeferredRouting }
+
+    private fun releaseDeferredRoutingLocked() {
+        val manager = deferredDeviceManager
+        deferredDeviceManager = null
+        hasDeferredRouting = false
+        releaseRouting(manager)
+    }
+
+    /**
+     * Clears the route, then restores the audio mode, then abandons focus. The route goes first so
+     * that clearing the communication device is not undone by the mode change, and each later step
+     * still runs when an earlier one throws.
+     */
+    private fun releaseRouting(manager: AudioDeviceManager?) {
+        try {
+            manager?.stop()
+        } catch (e: Exception) {
+            logger.e(e) { "[releaseRouting] Failed to clear the audio route: ${e.message}" }
+        } finally {
+            try {
+                restoreAudioMode()
+            } finally {
+                abandonAudioFocus()
+            }
+        }
+    }
+
+    private fun resetTrackingLocked() {
+        audioDeviceChangeListener = null
+        isStarted = false
+        callbackGeneration++
+        lastNotifiedState = null
+        _availableDevices.value = emptyList()
+        _selectedDeviceState.value = null
+        previousDeviceBeforeBluetooth = null
     }
 
     /**
@@ -242,6 +324,18 @@ internal class StreamAudioSwitch(
      * @param device The device to select, or null for automatic selection
      */
     public fun selectStreamAudioDevice(device: StreamAudioDevice?) {
+        selectStreamAudioDevice(device, allowFallback = true)
+    }
+
+    /**
+     * @param allowFallback whether a rejected [device] may fall back to another one. The fallback
+     * itself is not allowed to fall back again, so two devices that both fail cannot hand the
+     * request back and forth.
+     */
+    private fun selectStreamAudioDevice(
+        device: StreamAudioDevice?,
+        allowFallback: Boolean,
+    ) {
         synchronized(this) {
             if (!isStarted) {
                 logger.w { "[selectStreamAudioDevice] AudioSwitch not started" }
@@ -274,10 +368,12 @@ internal class StreamAudioSwitch(
                         traceDeviceSelected(deviceToSelect)
                     } else {
                         logger.w { "[selectNativeDevice] Failed to select native device: $deviceToSelect" }
-                        // Fallback to automatic selection if the requested device is not available
-                        val autoSelected = selectCustomDeviceByPriority()
-                        if (autoSelected != null && autoSelected != deviceToSelect) {
-                            selectStreamAudioDevice(autoSelected)
+                        // Fall back to the next device by priority if the requested one is rejected
+                        if (allowFallback) {
+                            val autoSelected = selectCustomDeviceByPriority { it != deviceToSelect }
+                            if (autoSelected != null) {
+                                selectStreamAudioDevice(autoSelected, allowFallback = false)
+                            }
                         }
                     }
                 } else {
@@ -294,8 +390,10 @@ internal class StreamAudioSwitch(
     /**
      * Selects a device by priority from available native devices.
      */
-    private fun selectCustomDeviceByPriority(): StreamAudioDevice? {
-        val availableDevices = _availableDevices.value
+    private fun selectCustomDeviceByPriority(
+        candidate: (StreamAudioDevice) -> Boolean = { true },
+    ): StreamAudioDevice? {
+        val availableDevices = _availableDevices.value.filter(candidate)
         if (availableDevices.isEmpty()) {
             return null
         }
@@ -343,10 +441,25 @@ internal class StreamAudioSwitch(
         }
     }
 
+    /**
+     * Re-reads the devices and notifies the listener when the state changed. The listener runs
+     * after the lock is released, so it can call back into this switch.
+     */
     private fun enumerateDevices() {
+        val notification = synchronized(this) { enumerateDevicesLocked() }
+        notification?.invoke()
+    }
+
+    /**
+     * @return the listener notification to run once the lock is released, or null when this switch
+     * is stopped or the devices and the selection are the same as the listener last saw.
+     */
+    private fun enumerateDevicesLocked(): (() -> Unit)? {
+        if (!isStarted) return null
+
         // Enumerate devices using the device manager (which works with NativeStreamAudioDevice)
         val manager = deviceManager
-        val nativeDevices = manager?.enumerateDevices() ?: emptyList()
+        val nativeDevices = manager?.enumerateDevices()?.toList() ?: emptyList()
 
         _availableDevices.value = nativeDevices
 
@@ -363,17 +476,38 @@ internal class StreamAudioSwitch(
             // Update from manager
             val managerSelected = manager?.getSelectedDevice()
             if (managerSelected != null) {
-                val hasChanged = currentSelected == null ||
-                    !isSameAudioDevice(managerSelected, currentSelected, nativeDevices)
-                _selectedDeviceState.value = managerSelected
-                if (hasChanged) {
-                    traceDeviceSelected(managerSelected)
+                if (currentSelected is StreamAudioDevice.BluetoothHeadset &&
+                    managerSelected !is StreamAudioDevice.BluetoothHeadset
+                ) {
+                    // The platform can report the earpiece or nothing while it pauses an idle
+                    // Bluetooth route. The headset is still connected, so keep it selected and
+                    // let the platform resume it instead of overwriting the route.
+                    logger.d {
+                        "[enumerateDevices] Bluetooth headset still available, keeping the Bluetooth route"
+                    }
+                } else {
+                    val hasChanged = currentSelected == null ||
+                        !isSameAudioDevice(managerSelected, currentSelected, nativeDevices)
+                    _selectedDeviceState.value = managerSelected
+                    if (hasChanged) {
+                        traceDeviceSelected(managerSelected)
+                    }
                 }
             }
         }
 
-        // Notify listener
-        audioDeviceChangeListener?.invoke(nativeDevices, _selectedDeviceState.value)
+        val newState = DeviceState(nativeDevices, _selectedDeviceState.value)
+        if (newState == lastNotifiedState) return null
+        lastNotifiedState = newState
+
+        val listener = audioDeviceChangeListener ?: return null
+        val generation = ++callbackGeneration
+        val selected = newState.selected
+        return {
+            if (isStarted && callbackGeneration == generation) {
+                listener.invoke(nativeDevices, selected)
+            }
+        }
     }
 
     private fun isSameAudioDevice(
@@ -425,11 +559,15 @@ internal class StreamAudioSwitch(
             }
         }
 
-        // Fallback to automatic selection by priority if no previous device
+        // Fallback to automatic selection by priority if no previous device. The headset that just
+        // failed is skipped, otherwise a sole failing headset is selected and retried endlessly.
         logger.d { "[handleBluetoothConnectionFailure] No previous device, using automatic selection" }
-        val autoSelected = selectCustomDeviceByPriority()
+        val autoSelected =
+            selectCustomDeviceByPriority { it !is StreamAudioDevice.BluetoothHeadset }
         if (autoSelected != null) {
             selectStreamAudioDevice(autoSelected)
+        } else {
+            logger.w { "[handleBluetoothConnectionFailure] No other device to fall back to" }
         }
     }
 
@@ -542,8 +680,17 @@ internal class StreamAudioSwitch(
     }
 
     private fun restoreAudioMode() {
-        val modeToRestore = previousAudioMode ?: return
+        val savedMode = previousAudioMode ?: return
         try {
+            // A call or ringtone mode seen at start belongs to a session that has since ended, and
+            // restoring it would leave the device stuck in it.
+            val modeToRestore = when (savedMode) {
+                AudioManager.MODE_RINGTONE,
+                AudioManager.MODE_IN_COMMUNICATION,
+                AudioManager.MODE_IN_CALL,
+                -> AudioManager.MODE_NORMAL
+                else -> savedMode
+            }
             audioManager.mode = modeToRestore
             logger.d { "[restoreAudioMode] mode=${audioManager.mode}" }
         } catch (e: Exception) {

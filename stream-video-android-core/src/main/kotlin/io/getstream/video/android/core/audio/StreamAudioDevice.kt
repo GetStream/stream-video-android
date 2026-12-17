@@ -16,6 +16,7 @@
 
 package io.getstream.video.android.core.audio
 
+import android.annotation.SuppressLint
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -70,29 +71,33 @@ sealed class StreamAudioDevice {
          * Available from API 23+ (always available since minSdk is 24).
          */
         @JvmStatic
+        @SuppressLint("InlinedApi")
         fun fromAudioDeviceInfo(deviceInfo: AudioDeviceInfo): StreamAudioDevice? {
-            return when (deviceInfo.type) {
-                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            val type = deviceInfo.type
+            return when {
+                type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    isBluetoothCommunicationType(type)
                 -> {
                     BluetoothHeadset(
                         audioDeviceInfo = deviceInfo,
                     )
                 }
-                AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                AudioDeviceInfo.TYPE_USB_HEADSET,
+                type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    isUsbCommunicationType(type)
                 -> {
                     WiredHeadset(
                         audioDeviceInfo = deviceInfo,
                     )
                 }
-                AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> {
+                type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> {
                     Earpiece(
                         audioDeviceInfo = deviceInfo,
                     )
                 }
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> {
+                type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> {
                     Speakerphone(
                         audioDeviceInfo = deviceInfo,
                     )
@@ -100,6 +105,25 @@ sealed class StreamAudioDevice {
                 else -> null
             }
         }
+
+        /**
+         * LE Audio headsets and hearing aids are only communication devices from API 31, where the
+         * platform routes them without the Bluetooth connect permission.
+         */
+        @SuppressLint("InlinedApi")
+        private fun isBluetoothCommunicationType(type: Int): Boolean =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (
+                    type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                        type == AudioDeviceInfo.TYPE_HEARING_AID
+                    )
+
+        /**
+         * A generic USB audio device is only treated as a wired headset from API 31, where the
+         * platform lists the ones it accepts as communication devices.
+         */
+        private fun isUsbCommunicationType(type: Int): Boolean =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && type == AudioDeviceInfo.TYPE_USB_DEVICE
 
         /**
          * Converts a StreamAudioDevice to an AudioDeviceInfo by finding a matching device
@@ -136,14 +160,16 @@ sealed class StreamAudioDevice {
                 is BluetoothHeadset -> {
                     availableDevices.firstOrNull {
                         it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                            isBluetoothCommunicationType(it.type)
                     }
                 }
                 is WiredHeadset -> {
                     availableDevices.firstOrNull {
                         it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
                             it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                            isUsbCommunicationType(it.type)
                     }
                 }
                 is Earpiece -> {
