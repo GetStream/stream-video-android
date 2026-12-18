@@ -141,6 +141,7 @@ import io.getstream.video.android.model.ApiKey
 import io.getstream.video.android.model.Device
 import io.getstream.video.android.model.User
 import io.getstream.video.android.model.UserType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -565,13 +566,16 @@ internal class StreamVideoClient internal constructor(
 
     override suspend fun connectAsync(): Deferred<Result<Long>> {
         return scope.async {
-            // wait for the guest user setup if we're using guest users
-            guestUserJob?.await()
             try {
+                // A failed guest setup completes guestUserJob exceptionally. Awaiting it
+                // inside this try returns Result.Failure instead of failing the Deferred.
+                guestUserJob?.await()
                 val startTime = System.currentTimeMillis()
                 socketImpl.connect(user)
                 val duration = System.currentTimeMillis() - startTime
                 Success(duration)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: ErrorResponse) {
                 if (e.code == VideoErrorCode.TOKEN_EXPIRED.code) {
                     refreshToken(e)

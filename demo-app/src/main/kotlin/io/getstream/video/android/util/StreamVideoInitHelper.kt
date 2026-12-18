@@ -28,7 +28,6 @@ import io.getstream.chat.android.offline.plugin.factory.StreamOfflinePluginFacto
 import io.getstream.chat.android.state.plugin.config.StatePluginConfig
 import io.getstream.chat.android.state.plugin.factory.StreamStatePluginFactory
 import io.getstream.log.Priority
-import io.getstream.result.Result
 import io.getstream.video.android.BuildConfig
 import io.getstream.video.android.app
 import io.getstream.video.android.core.StreamVideo
@@ -144,6 +143,8 @@ object StreamVideoInitHelper {
     /** Observes the deferred connect started by `loadSdk(awaitConnect = false)`. */
     private val connectObserverScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    private val credentialCacheGate = CredentialCacheGate()
+
     private lateinit var context: Context
     private val _initState = MutableStateFlow(InitializedState.NOT_STARTED)
     public val initializedState: StateFlow<InitializedState> = _initState
@@ -180,18 +181,21 @@ object StreamVideoInitHelper {
         apiKey: ApiKey,
         token: String,
         environment: String,
+        writeGeneration: Int = credentialCacheGate.currentGeneration(),
     ) {
-        dataStore.updateData { preferences ->
-            (preferences ?: StreamUserPreferences()).copy(
-                user = user,
-                apiKey = apiKey,
-                userToken = token,
-            )
-        }
-        if (::context.isInitialized) {
-            context.getSharedPreferences(AUTH_CACHE_PREF_NAME, Context.MODE_PRIVATE).edit {
-                putString(KEY_CACHED_AUTH_ENV, environment)
-                putString(KEY_CACHED_AUTH_USER_ID, user.id)
+        credentialCacheGate.writeIfCurrent(writeGeneration) {
+            dataStore.updateData { preferences ->
+                (preferences ?: StreamUserPreferences()).copy(
+                    user = user,
+                    apiKey = apiKey,
+                    userToken = token,
+                )
+            }
+            if (::context.isInitialized) {
+                context.getSharedPreferences(AUTH_CACHE_PREF_NAME, Context.MODE_PRIVATE).edit {
+                    putString(KEY_CACHED_AUTH_ENV, environment)
+                    putString(KEY_CACHED_AUTH_USER_ID, user.id)
+                }
             }
         }
     }
@@ -204,13 +208,27 @@ object StreamVideoInitHelper {
     }
 
     /**
-     * Removes the environment and user id that mark the cached credentials as valid. Call this on
-     * sign-out next to clearing the data store, so no user metadata stays on disk.
+     * Removes the environment and user id that mark the cached credentials as valid.
+     * Sign-out should call [discardCachedCredentials] so this clear cannot race a token refresh.
      */
     fun clearCachedCredentialMetadata() {
         if (!::context.isInitialized) return
         context.getSharedPreferences(AUTH_CACHE_PREF_NAME, Context.MODE_PRIVATE).edit {
             clear()
+        }
+    }
+
+    /**
+     * Forgets the signed-in user after [io.getstream.video.android.core.StreamVideo.removeClient].
+     *
+     * The generation captured by the live token provider is closed first, under the same lock as
+     * [cacheCredentials], and only then is storage cleared. A refresh that already entered
+     * [cacheCredentials] either finishes before this clear or is dropped.
+     */
+    suspend fun discardCachedCredentials(dataStore: StreamUserDataStore) {
+        credentialCacheGate.invalidate {
+            dataStore.clear()
+            clearCachedCredentialMetadata()
         }
     }
 
@@ -366,26 +384,20 @@ object StreamVideoInitHelper {
              * This is required for end-to-end (E2E) tests, which rely on WebSocket events
              * to receive calls instead of Push Notifications (PN).
              */
-            if (awaitConnect) {
-                StreamVideo.instanceOrNull()?.connect()
+            val streamVideo = StreamVideo.instanceOrNull()
+            if (streamVideo == null) {
+                publishConnectOutcome(ConnectOutcome.Succeeded)
+            } else if (awaitConnect) {
+                publishConnectOutcome(awaitConnectOutcome { streamVideo.connect() })
             } else {
-                // Observe the result so a failed guest setup or socket connect is logged and
-                // reported as FAILED instead of being dropped with the Deferred.
-                StreamVideo.instanceOrNull()?.let { streamVideo ->
-                    connectObserverScope.launch {
-                        val result = streamVideo.connectAsync().await()
-                        if (result is Result.Failure) {
-                            Log.e(
-                                "StreamVideoInitHelper",
-                                "Background connect failed: ${result.value}",
-                            )
-                            _initState.value = InitializedState.FAILED
-                        }
-                    }
+                // Stay RUNNING until this connect settles. Writing FINISHED here would overwrite
+                // a fast failure, and writing FAILED afterwards would emit a second terminal state.
+                connectObserverScope.launch {
+                    val outcome = awaitConnectOutcome { streamVideo.connectAsync().await() }
+                    if (StreamVideo.instanceOrNull() !== streamVideo) return@launch
+                    publishConnectOutcome(outcome)
                 }
             }
-            Log.i("StreamVideoInitHelper", "Init successful.")
-            _initState.value = InitializedState.FINISHED
         } catch (e: Exception) {
             _initState.value = InitializedState.FAILED
             Log.e("StreamVideoInitHelper", "Init failed.", e)
@@ -441,14 +453,33 @@ object StreamVideoInitHelper {
                 dataStore = dataStore,
             )
 
-            StreamVideo.instanceOrNull()?.connect()
-            _initState.value = InitializedState.FINISHED
+            val streamVideo = StreamVideo.instanceOrNull()
+            val outcome = if (streamVideo == null) {
+                ConnectOutcome.Succeeded
+            } else {
+                awaitConnectOutcome { streamVideo.connect() }
+            }
+            publishConnectOutcome(outcome)
+            if (outcome is ConnectOutcome.Failed) throw outcome.error
         } catch (e: Exception) {
             _initState.value = InitializedState.FAILED
             Log.e("StreamVideoInitHelper", "Guest init failed.", e)
             throw e
         } finally {
             isInitialising = false
+        }
+    }
+
+    private fun publishConnectOutcome(outcome: ConnectOutcome) {
+        when (outcome) {
+            ConnectOutcome.Succeeded -> {
+                Log.i("StreamVideoInitHelper", "Init successful.")
+                _initState.value = InitializedState.FINISHED
+            }
+            is ConnectOutcome.Failed -> {
+                Log.e("StreamVideoInitHelper", "Connect failed.", outcome.error)
+                _initState.value = InitializedState.FAILED
+            }
         }
     }
 
@@ -617,22 +648,25 @@ object StreamVideoInitHelper {
                     ),
                 ),
             ),
-            tokenProvider = localTokenProvider ?: object : TokenProvider {
-                override suspend fun loadToken(): String {
-                    val env = AppConfig.currentEnvironment.value!!.env
-                    val authData = StreamService.instance.getAuthData(
-                        environment = env,
-                        userId = user.id,
-                        StreamService.TOKEN_EXPIRY_TIME,
-                    )
-                    cacheCredentials(
-                        dataStore = dataStore,
-                        user = user,
-                        apiKey = authData.apiKey,
-                        token = authData.token,
-                        environment = env,
-                    )
-                    return authData.token
+            tokenProvider = localTokenProvider ?: credentialCacheGate.currentGeneration().let { generation ->
+                object : TokenProvider {
+                    override suspend fun loadToken(): String {
+                        val env = AppConfig.currentEnvironment.value!!.env
+                        val authData = StreamService.instance.getAuthData(
+                            environment = env,
+                            userId = user.id,
+                            StreamService.TOKEN_EXPIRY_TIME,
+                        )
+                        cacheCredentials(
+                            dataStore = dataStore,
+                            user = user,
+                            apiKey = authData.apiKey,
+                            token = authData.token,
+                            environment = env,
+                            writeGeneration = generation,
+                        )
+                        return authData.token
+                    }
                 }
             },
             callUpdatesAfterLeave = true,
