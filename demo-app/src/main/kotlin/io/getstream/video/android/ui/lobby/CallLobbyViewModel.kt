@@ -32,7 +32,9 @@ import io.getstream.video.android.datastore.delegate.StreamUserDataStore
 import io.getstream.video.android.model.StreamCallId
 import io.getstream.video.android.model.User
 import io.getstream.video.android.util.DemoE2eeKeys
+import io.getstream.video.android.util.StreamVideoInitHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -262,11 +264,16 @@ class CallLobbyViewModel @Inject constructor(
     fun signOut() {
         viewModelScope.launch {
             googleSignInClient.signOut()
-            dataStore.clear()
-            StreamVideo.instance().logOut()
-            ChatClient.instance().disconnect(true).enqueue()
-            delay(200)
-            StreamVideo.removeClient()
+            try {
+                StreamVideo.instance().logOut()
+                ChatClient.instance().disconnect(true).enqueue()
+                delay(200)
+            } finally {
+                StreamVideo.removeClient()
+                withContext(NonCancellable) {
+                    StreamVideoInitHelper.discardCachedCredentials(dataStore)
+                }
+            }
         }
     }
 
