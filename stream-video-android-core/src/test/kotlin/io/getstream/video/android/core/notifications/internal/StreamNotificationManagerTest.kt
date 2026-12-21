@@ -33,6 +33,8 @@ import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -166,6 +168,7 @@ class StreamNotificationManagerTest {
                 storage.updateUserDevice(Device("fid1", "firebase", "firebase"))
                 api.deleteDevice("fid1:APA91b-old")
             }
+            assertEquals(Device("fid1", "firebase", "firebase"), storage.userDevice.first())
         }
 
     @Test
@@ -237,10 +240,13 @@ class StreamNotificationManagerTest {
         assertEquals(Result.Success(Device("fid1", "firebase", "firebase")), result)
     }
 
-    private fun storageWith(storedDevice: Device?): DeviceTokenStorage =
-        mockk(relaxed = true) {
-            every { userDevice } returns flowOf(storedDevice)
+    private fun storageWith(storedDevice: Device?): DeviceTokenStorage {
+        val userDevice = MutableStateFlow(storedDevice)
+        return mockk(relaxed = true) {
+            every { this@mockk.userDevice } returns userDevice
+            coEvery { updateUserDevice(any()) } answers { userDevice.value = firstArg() }
         }
+    }
 
     private fun makeManager(
         api: ProductvideoApi,
