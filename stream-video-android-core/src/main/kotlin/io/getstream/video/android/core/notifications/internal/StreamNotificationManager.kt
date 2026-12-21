@@ -20,6 +20,7 @@ import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
 import io.getstream.android.push.PushDevice
+import io.getstream.android.push.PushDeviceIdType
 import io.getstream.android.push.PushProvider
 import io.getstream.android.push.permissions.NotificationPermissionManager
 import io.getstream.android.push.permissions.NotificationPermissionStatus
@@ -34,6 +35,7 @@ import io.getstream.log.taggedLogger
 import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.result.flatMapSuspend
+import io.getstream.result.onErrorSuspend
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.notifications.DefaultNotificationUpdateComparator
 import io.getstream.video.android.core.notifications.NotificationConfig
@@ -101,7 +103,9 @@ internal class StreamNotificationManager private constructor(
             ?.flatMapSuspend { createDeviceRequest ->
                 try {
                     val result = api.createDevice(createDeviceRequest)
+                    val replacedDevice = pushDevice.replacedTokenDevice()
                     updateDevice(pushDevice.toDevice())
+                    replacedDevice?.let { deleteReplacedTokenDevice(it) }
                     Result.Success(newDevice)
                 } catch (e: Exception) {
                     e.printStackTrace()
@@ -162,6 +166,21 @@ internal class StreamNotificationManager private constructor(
         return result
     }
 
+    /**
+     * Returns the stored token device that this Firebase Installation ID device replaces, or null.
+     * A Firebase registration token starts with the installation ID of its app instance, followed by `:`.
+     */
+    private suspend fun PushDevice.replacedTokenDevice(): Device? =
+        takeIf { idType == PushDeviceIdType.FID }
+            ?.let { getDevice().firstOrNull() }
+            ?.takeIf { it.pushProvider == pushProvider.key && it.id.startsWith("$token:") }
+
+    private suspend fun deleteReplacedTokenDevice(device: Device) {
+        deleteDevice(device).onErrorSuspend {
+            logger.e { "[deleteReplacedTokenDevice] Failed to delete device ${device.id}: $it" }
+        }
+    }
+
     private fun PushDevice.toDevice(): Device =
         Device(
             id = this.token,
@@ -180,6 +199,7 @@ internal class StreamNotificationManager private constructor(
                 id = token,
                 pushProvider = it,
                 pushProviderName = providerName,
+                idType = idType?.let { CreateDeviceRequest.IdType.fromString(it.value) },
             )
         }
 
