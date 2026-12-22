@@ -297,6 +297,10 @@ dependencies {
 
     // Also Leak Canary added in the previous block
 
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlin.test.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+
     // Instrumentation tests
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.uiautomator)

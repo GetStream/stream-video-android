@@ -375,6 +375,22 @@ class StreamVideoClientTest {
         )
     }
 
+    // Guest setup throws inside its own job. connectAsync must turn that into Result.Failure.
+    // Failing the Deferred instead escapes the caller, which then reports init as successful.
+    @Test
+    fun `connectAsync returns failure when guest setup failed`() = runTest {
+        client.guestUserJob = CompletableDeferred<Unit>().apply {
+            completeExceptionally(IllegalStateException("Failed to create guest user"))
+        }
+
+        val result = client.connectAsync().await()
+
+        assertTrue(
+            result is io.getstream.result.Result.Failure,
+            "expected Result.Failure, got $result",
+        )
+    }
+
     @Test
     fun `apiCall includes endpoint from interceptor error when OkHttp reports call timeout`() = runTest {
         val intercepted = InterruptedIOException(
