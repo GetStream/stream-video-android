@@ -20,20 +20,17 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import com.google.firebase.FirebaseApp
-import com.google.firebase.messaging.FirebaseMessaging
-import io.getstream.android.push.PushProvider
 import io.getstream.android.push.firebase.FirebasePushDeviceGenerator
 import io.getstream.video.android.core.GEO
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoBuilder
 import io.getstream.video.android.core.notifications.NotificationConfig
-import io.getstream.video.android.model.Device
 import io.getstream.video.android.model.User
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -57,17 +54,6 @@ class RingingApp : Application() {
         val callees get() = currentUser?.let { loggedInUser ->
             TutorialUser.builtIn.filter { it.id != loggedInUser.id }
         } ?: error("#callees; user not logged in")
-
-        // Use a more robust approach in a production app
-        val fcmToken: String?
-            get() = runBlocking {
-                try {
-                    FirebaseMessaging.getInstance().token.await()
-                } catch (e: Exception) {
-                    Log.e("FCM Token", "Failed to retrieve FCM token", e)
-                    null
-                }
-            }
 
         suspend fun login(context: Context, user: TutorialUser) {
             if (!StreamVideo.isInstalled) {
@@ -117,15 +103,14 @@ class RingingApp : Application() {
         suspend fun logout() {
             if (StreamVideo.isInstalled) {
                 with(StreamVideo.instance()) {
-                    fcmToken?.let {
-                        deleteDevice(
-                            Device(
-                                id = it,
-                                pushProvider = PushProvider.FIREBASE.key,
-                                pushProviderName = "firebase",
-                            ),
-                        )
+                    // Delete the device the SDK registered, so this user gets no more calls on this phone.
+                    val device = try {
+                        getDevice().firstOrNull()
+                    } catch (e: IOException) {
+                        Log.e("RingingApp", "Failed to read the push device", e)
+                        null
                     }
+                    device?.let { deleteDevice(it) }
                     logOut()
                 }
 
