@@ -366,6 +366,8 @@ internal class StreamVideoClient internal constructor(
             val contextual = e.restoreCoordinatorRequestContextFromCause()
             logger.e(contextual) { "[apiCall] IO error: ${contextual.message}" }
             Failure(Error.ThrowableError("Safe call failed with ${contextual.message}", contextual))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.e(e) { "[apiCall] Exception occurred: ${e.message}" }
             Failure(Error.ThrowableError("Safe call failed with ${e.message}", e))

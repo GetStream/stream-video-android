@@ -107,6 +107,7 @@ import io.getstream.video.android.model.User
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -116,6 +117,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.threeten.bp.OffsetDateTime
 import org.webrtc.EglBase
 import org.webrtc.audio.JavaAudioDeviceModule.AudioSamples
@@ -676,7 +678,12 @@ public class Call(
     /** Basic crud operations */
     suspend fun get(): Result<GetCallResponse> = apiClient.get()
 
-    /** Create a call. You can create a call client side, many apps prefer to do this server side though */
+    /**
+     * Create a call. You can create a call client side, many apps prefer to do this server side though.
+     *
+     * Cancelling the caller does not abort create. When [ring] is true, outgoing ring
+     * registration and the Telecom wait still finish after the caller is gone.
+     */
     suspend fun create(
         memberIds: List<String>? = null,
         members: List<MemberRequest>? = null,
@@ -687,17 +694,19 @@ public class Call(
         ring: Boolean = false,
         notify: Boolean = false,
         video: Boolean? = null,
-    ): Result<GetOrCreateCallResponse> = apiClient.create(
-        memberIds = memberIds,
-        members = members,
-        custom = custom,
-        settings = settings,
-        startsAt = startsAt,
-        team = team,
-        ring = ring,
-        notify = notify,
-        video = video,
-    )
+    ): Result<GetOrCreateCallResponse> = runIgnoringCallerCancel {
+        apiClient.create(
+            memberIds = memberIds,
+            members = members,
+            custom = custom,
+            settings = settings,
+            startsAt = startsAt,
+            team = team,
+            ring = ring,
+            notify = notify,
+            video = video,
+        )
+    }
 
     /** Update a call */
     suspend fun update(
@@ -804,6 +813,28 @@ public class Call(
         video,
         callJoinInterceptor,
     )
+
+    /**
+     * Accepts an incoming ring and joins the call.
+     *
+     * Cancelling the caller does not abort accept or join. After a successful join this also
+     * answers the Telecom connection, so a recreated [android.app.Activity] is not required
+     * to finish incoming-call setup.
+     */
+    suspend fun acceptAndJoin(
+        callJoinInterceptor: CallJoinInterceptor? = null,
+    ): Result<RtcSession> = runIgnoringCallerCancel {
+        when (val acceptResult = apiClient.accept()) {
+            is Result.Failure -> acceptResult
+            is Result.Success -> {
+                val joinResult = join(callJoinInterceptor = callJoinInterceptor)
+                if (joinResult is Result.Success) {
+                    TelecomCallController(clientImpl.context).onAnswer(this@Call)
+                }
+                joinResult
+            }
+        }
+    }
 
     // region End-to-end encryption
 
@@ -913,8 +944,12 @@ public class Call(
         lifecycle.leave(reason)
     }
 
-    /** ends the call for yourself as well as other users */
-    suspend fun end(): Result<Unit> = lifecycle.end()
+    /**
+     * Ends the call for yourself as well as other users.
+     *
+     * Cancelling the caller does not abort the end request or the following [leave].
+     */
+    suspend fun end(): Result<Unit> = runIgnoringCallerCancel { lifecycle.end() }
 
     suspend fun pinForEveryone(sessionId: String, userId: String): Result<PinResponse> =
         apiClient.pinForEveryone(sessionId, userId)
@@ -1166,7 +1201,16 @@ public class Call(
 
     suspend fun notify(): Result<GetCallResponse> = apiClient.notify()
 
-    suspend fun accept(): Result<AcceptCallResponse> = apiClient.accept()
+    /**
+     * Accepts an incoming ring.
+     *
+     * Cancelling the caller does not abort the accept request.
+     */
+    suspend fun accept(): Result<AcceptCallResponse> = runIgnoringCallerCancel { apiClient.accept() }
+
+    /** Runs [block] to completion even if the caller is cancelled. */
+    private suspend fun <T> runIgnoringCallerCancel(block: suspend () -> T): T =
+        withContext(NonCancellable) { block() }
 
     /**
      * Should outlive both the call scope and the service scope and needs to be executed in the client-level scope.
