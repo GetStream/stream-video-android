@@ -105,7 +105,9 @@ internal class StreamNotificationManager private constructor(
                 if (!skipIfRegistered || !notificationConfig.autoRegisterPushDevice) {
                     false
                 } else {
-                    val equal = newDevice == getDevice().firstOrNull()
+                    // An older SDK stored an FID without its id type, so it is registered as a token. Send it again.
+                    val equal = newDevice == getDevice().firstOrNull() &&
+                        pushDevice.idType?.value == deviceTokenStorage.userDeviceIdType.firstOrNull()
                     logger.d { "[createDevice] Device equal to stored: $equal" }
                     equal
                 }
@@ -115,7 +117,7 @@ internal class StreamNotificationManager private constructor(
                 try {
                     val result = api.createDevice(createDeviceRequest)
                     val replacedDevice = pushDevice.replacedTokenDevice()
-                    updateDevice(pushDevice.toDevice())
+                    updateDevice(pushDevice.toDevice(), pushDevice.idType?.value)
                     replacedDevice?.let { deleteReplacedTokenDevice(it) }
                     Result.Success(newDevice)
                 } catch (e: Exception) {
@@ -145,9 +147,9 @@ internal class StreamNotificationManager private constructor(
 
     fun getDevice(): Flow<Device?> = deviceTokenStorage.userDevice
 
-    suspend fun updateDevice(device: Device?) {
-        logger.d { "[updateUserDevice] device: $device" }
-        deviceTokenStorage.updateUserDevice(device)
+    suspend fun updateDevice(device: Device?, idType: String? = null) {
+        logger.d { "[updateUserDevice] device: $device, idType: $idType" }
+        deviceTokenStorage.updateUserDevice(device, idType)
     }
 
     /**

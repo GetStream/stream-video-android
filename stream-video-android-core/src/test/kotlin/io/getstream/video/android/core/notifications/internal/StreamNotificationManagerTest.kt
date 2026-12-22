@@ -165,7 +165,7 @@ class StreamNotificationManagerTest {
             assertEquals(Result.Success(Device("fid1", "firebase", "firebase")), result)
             coVerifyOrder {
                 api.createDevice(any())
-                storage.updateUserDevice(Device("fid1", "firebase", "firebase"))
+                storage.updateUserDevice(Device("fid1", "firebase", "firebase"), "fid")
                 api.deleteDevice("fid1:APA91b-old")
             }
             assertEquals(Device("fid1", "firebase", "firebase"), storage.userDevice.first())
@@ -245,7 +245,7 @@ class StreamNotificationManagerTest {
         val api = mockk<ProductvideoApi>(relaxed = true)
         val manager = makeManager(
             api = api,
-            storage = storageWith(storedDevice = Device("fid1", "firebase", "firebase")),
+            storage = storageWith(Device("fid1", "firebase", "firebase"), storedIdType = "fid"),
             autoRegisterPushDevice = true,
         )
 
@@ -254,6 +254,39 @@ class StreamNotificationManagerTest {
         )
 
         coVerify(exactly = 0) { api.createDevice(any()) }
+    }
+
+    @Test
+    fun `createDevice skips the request when the token device is already stored`() = runTest {
+        val api = mockk<ProductvideoApi>(relaxed = true)
+        val manager = makeManager(
+            api = api,
+            storage = storageWith(Device("token", "firebase", "firebase")),
+            autoRegisterPushDevice = true,
+        )
+
+        manager.createDevice(PushDevice("token", PushProvider.FIREBASE, "firebase"))
+
+        coVerify(exactly = 0) { api.createDevice(any()) }
+    }
+
+    @Test
+    fun `createDevice registers an FID that was stored without its id type once more`() = runTest {
+        val api = mockk<ProductvideoApi>(relaxed = true)
+        val manager = makeManager(
+            api = api,
+            storage = storageWith(Device("fid1", "firebase", "firebase"), storedIdType = null),
+            autoRegisterPushDevice = true,
+        )
+        val fidDevice =
+            PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID)
+
+        manager.createDevice(fidDevice)
+        manager.createDevice(fidDevice)
+
+        coVerify(exactly = 1) {
+            api.createDevice(match { it.idType == CreateDeviceRequest.IdType.Fid })
+        }
     }
 
     @Test
@@ -278,11 +311,19 @@ class StreamNotificationManagerTest {
         assertEquals(Device("fid1", "firebase", "firebase"), storage.userDevice.first())
     }
 
-    private fun storageWith(storedDevice: Device?): DeviceTokenStorage {
+    private fun storageWith(
+        storedDevice: Device?,
+        storedIdType: String? = null,
+    ): DeviceTokenStorage {
         val userDevice = MutableStateFlow(storedDevice)
+        val userDeviceIdType = MutableStateFlow(storedIdType)
         return mockk(relaxed = true) {
             every { this@mockk.userDevice } returns userDevice
-            coEvery { updateUserDevice(any()) } answers { userDevice.value = firstArg() }
+            every { this@mockk.userDeviceIdType } returns userDeviceIdType
+            coEvery { updateUserDevice(any(), any()) } answers {
+                userDevice.value = firstArg()
+                userDeviceIdType.value = secondArg()
+            }
         }
     }
 
