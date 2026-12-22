@@ -529,6 +529,24 @@ class StreamVideoClientTest {
         coVerify(exactly = 0) { notificationManager.createDevice(any(), any()) }
     }
 
+    @Test
+    fun `createDevice stays cancelled when it is cancelled during the guest setup`() = runTest {
+        client.guestUserJob = CompletableDeferred()
+        var continued = false
+        val createJob = launch {
+            client.createDevice(
+                PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID),
+            )
+            continued = true
+        }
+        runCurrent()
+
+        createJob.cancel()
+        createJob.join()
+
+        assertFalse(continued, "a cancelled createDevice must not return a result")
+    }
+
     // userId used to be captured at construction. After AND-1202 it reads through the
     // UserRepository so the server-issued guest identity (adopted on createGuest success)
     // is reflected everywhere the SDK reads client.userId.

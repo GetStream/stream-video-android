@@ -88,7 +88,6 @@ import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.result.Result.Failure
 import io.getstream.result.Result.Success
-import io.getstream.result.flatMap
 import io.getstream.video.android.core.analytics.AnalyticsModule
 import io.getstream.video.android.core.audio.AudioExecutionContext
 import io.getstream.video.android.core.call.CallBusyHandler
@@ -311,10 +310,15 @@ internal class StreamVideoClient internal constructor(
         // The SDK can register an installation ID before Firebase Messaging knows it, and a push sent in that window
         // makes the backend disable the device. Firebase delivers the installation ID here once it knows it.
         val skipIfRegistered = pushDevice.idType != PushDeviceIdType.FID
-        // apiCall waits for the guest setup, so the device is registered for the guest user.
-        return apiCall {
-            streamNotificationManager.createDevice(pushDevice, skipIfRegistered)
-        }.flatMap { it }
+        // Wait for the guest setup, so the device is registered for the guest user.
+        try {
+            guestUserJob?.await()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            return Failure(Error.ThrowableError("Guest user setup failed", e))
+        }
+        return streamNotificationManager.createDevice(pushDevice, skipIfRegistered)
     }
 
     /**
