@@ -1598,6 +1598,132 @@ class CallJoinCoordinatorTest {
         }
 
     @Test
+    fun `cancelling joinAndRing during join still rings and initializes media`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            val joinGate = CompletableDeferred<Unit>()
+            coEvery {
+                apiClient.joinRequest(
+                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                )
+            } coAnswers {
+                joinGate.await()
+                Success(mockJoinResponse)
+            }
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Success(mockk<RingCallResponse>(relaxed = true))
+
+            val ringJoin = async { coordinator().joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            ringJoin.cancel()
+            runCurrent()
+            assertFailsWith<CancellationException> { ringJoin.await() }
+
+            joinGate.complete(Unit)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { apiClient.ring(any<RingCallRequest>()) }
+            verify(exactly = 1) { callRegistry.registerOutgoingRing() }
+            verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+            verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+        }
+
+    @Test
+    fun `cancelling joinAndRing during ring does not leave the call`() = runTest(testDispatcher) {
+        val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+        every { state.settings } returns MutableStateFlow(callSettings)
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        val ringGate = CompletableDeferred<Unit>()
+        coEvery { apiClient.ring(any<RingCallRequest>()) } coAnswers {
+            ringGate.await()
+            Success(mockk<RingCallResponse>(relaxed = true))
+        }
+
+        val subject = coordinator()
+        val ringJoin = async { subject.joinAndRing(members = listOf("u1")) }
+        runCurrent()
+        ringJoin.cancel()
+        runCurrent()
+        assertFailsWith<CancellationException> { ringJoin.await() }
+
+        ringGate.complete(Unit)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { apiClient.ring(any<RingCallRequest>()) }
+        verify(exactly = 1) { callRegistry.registerOutgoingRing() }
+        verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+    }
+
+    @Test
+    fun `cancelling joinAndRing during Telecom wait still initializes media`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Success(mockk<RingCallResponse>(relaxed = true))
+            val telecomGate = CompletableDeferred<Unit>()
+            coEvery { callRegistry.awaitOutgoingTelecomRegistration() } coAnswers {
+                telecomGate.await()
+            }
+
+            val ringJoin = async { coordinator().joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            ringJoin.cancel()
+            runCurrent()
+            assertFailsWith<CancellationException> { ringJoin.await() }
+
+            telecomGate.complete(Unit)
+            advanceUntilIdle()
+
+            verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+            verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+        }
+
+    @Test
+    fun `ring cancellation is not treated as ring failure`() = runTest(testDispatcher) {
+        val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+        every { state.settings } returns MutableStateFlow(callSettings)
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        coEvery { apiClient.ring(any<RingCallRequest>()) } throws CancellationException("Job was cancelled")
+
+        assertFailsWith<CancellationException> {
+            coordinator().joinAndRing(members = listOf("u1"))
+        }
+        advanceUntilIdle()
+
+        verify(exactly = 0) { lifecycle.leave(any<CallLeaveReason>()) }
+        verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+        verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
+    }
+
+    @Test
+    fun `a completed joinAndRing does not ring again`() = runTest(testDispatcher) {
+        val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+        every { state.settings } returns MutableStateFlow(callSettings)
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+            Success(mockk<RingCallResponse>(relaxed = true))
+
+        val subject = coordinator()
+        assertThat(subject.joinAndRing(members = listOf("u1"))).isInstanceOf(Success::class.java)
+        advanceUntilIdle()
+        assertThat(subject.joinAndRing(members = listOf("u1"))).isInstanceOf(Success::class.java)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { apiClient.ring(any<RingCallRequest>()) }
+        verify(exactly = 1) { callRegistry.registerOutgoingRing() }
+        verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+    }
+
+    @Test
     fun `joinAndRing coalesced onto an in-flight join still rings members and registers outgoing call`() =
         runTest(testDispatcher) {
             val callSettings = mockk<CallSettingsResponse>(relaxed = true)
@@ -1720,13 +1846,11 @@ class CallJoinCoordinatorTest {
         }
 
     @Test
-    fun `coalesced join cancelled while awaiting Telecom preserves deferred media init for a later join`() =
+    fun `cancelled joinAndRing waiter still rings and initializes media for a coalesced join`() =
         runTest(testDispatcher) {
             val callSettings = mockk<CallSettingsResponse>(relaxed = true)
             every { state.settings } returns MutableStateFlow(callSettings)
             val joinGate = CompletableDeferred<Unit>()
-            val telecomGate = CompletableDeferred<Unit>()
-            var telecomWaits = 0
             coEvery {
                 apiClient.joinRequest(
                     any(),
@@ -1745,12 +1869,8 @@ class CallJoinCoordinatorTest {
                 Success(mockJoinResponse)
             }
             coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
-            coEvery { callRegistry.awaitOutgoingTelecomRegistration() } coAnswers {
-                telecomWaits += 1
-                if (telecomWaits == 1) {
-                    telecomGate.await()
-                }
-            }
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Success(mockk<RingCallResponse>(relaxed = true))
 
             val subject = coordinator()
             val ringJoin = async { subject.joinAndRing(members = listOf("u1")) }
@@ -1758,24 +1878,15 @@ class CallJoinCoordinatorTest {
             val firstPlainJoin = async { subject.join() }
             runCurrent()
 
-            // Cancel joinAndRing before the shared join finishes so firstPlainJoin takes over
-            // deferred media initialization.
+            // Cancelling the joinAndRing waiter must not abort the call-scoped flight.
             ringJoin.cancel()
             runCurrent()
             joinGate.complete(Unit)
-            runCurrent()
-
-            // Cancel firstPlainJoin while it is suspended in awaitOutgoingTelecomRegistration().
-            firstPlainJoin.cancel()
-            runCurrent()
-            assertFailsWith<CancellationException> { firstPlainJoin.await() }
-            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
-
-            // A subsequent join must still initialize media once Telecom settles.
-            val recoveryJoin = subject.join()
             advanceUntilIdle()
 
-            assertThat(recoveryJoin).isInstanceOf(Success::class.java)
+            assertThat(firstPlainJoin.await()).isInstanceOf(Success::class.java)
+            coVerify(exactly = 1) { apiClient.ring(any<RingCallRequest>()) }
+            verify(exactly = 1) { callRegistry.registerOutgoingRing() }
             verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
         }
 

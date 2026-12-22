@@ -1428,10 +1428,20 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
                     val result = what(call)
                     result.onOutcome(call, onSuccess, onError)
                 } else {
-                    // Already accepted and joined
-                    logger.d { "Already joined, ${call.cid}" }
-                    withContext(Dispatchers.Main) {
-                        onSuccess?.invoke(call)
+                    val joinAndRing = intent.getBooleanExtra(EXTRA_JOIN_AND_RING, false)
+                    if (joinAndRing) {
+                        // Join marks the call active before ring/media finish. A recreated
+                        // activity must re-enter joinAndRing so it can await the call-scoped
+                        // flight instead of treating the call as a completed meeting join.
+                        logger.d { "[joinAndRing] Already joined, awaiting join-and-ring, ${call.cid}" }
+                        val result = what(call)
+                        result.onOutcome(call, onSuccess, onError)
+                    } else {
+                        // Already accepted and joined
+                        logger.d { "Already joined, ${call.cid}" }
+                        withContext(Dispatchers.Main) {
+                            onSuccess?.invoke(call)
+                        }
                     }
                 }
             } else {

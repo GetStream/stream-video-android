@@ -107,6 +107,7 @@ internal class CallJoinCoordinator(
 ) {
     private companion object {
         const val JOIN_FLIGHT_KEY = "join"
+        const val JOIN_AND_RING_FLIGHT_KEY = "joinAndRing"
     }
 
     private val logger by taggedLogger("Call:JoinCoordinator:$type:$id")
@@ -137,11 +138,24 @@ internal class CallJoinCoordinator(
     private val joinFlight = StreamRefCountedSingleFlightProcessor(scope)
 
     /**
+     * Coalesces concurrent [joinAndRing] calls into one attempt on the call [scope].
+     *
+     * Join already survives waiter cancellation. Ring, outgoing registration, the Telecom
+     * wait, and media setup used to run on the caller, so Activity death after [markActive]
+     * left a joined call with no ring and no media. The whole join-and-ring sequence now
+     * runs here with [cancelIfLastWaiter] false; only [scope] cancellation aborts it.
+     */
+    private val joinAndRingFlight = StreamRefCountedSingleFlightProcessor(scope)
+
+    /**
      * Set when a join flight succeeded with `initializeMedia = false` (from [joinAndRing]) so
      * either [completeJoinAndRing] initializes media after Telecom registration or a coalesced
      * [join] can recover media setup if the [joinAndRing] caller was cancelled.
      */
     private val pendingDeferredMediaInit = AtomicBoolean(false)
+
+    /** True after a [joinAndRing] flight finished ring, Telecom, and media setup. */
+    private val joinAndRingCompleted = AtomicBoolean(false)
 
     private fun isVideoEnabled(): Boolean = state.settings.value?.video?.enabled ?: false
 
@@ -531,6 +545,36 @@ internal class CallJoinCoordinator(
         callJoinInterceptor: CallJoinInterceptor? = null,
     ): Result<RtcSession> {
         logger.d { "[joinAndRing] #ringing; #track; members: $members, video: $video" }
+        return joinAndRingFlight.run(
+            JOIN_AND_RING_FLIGHT_KEY,
+            attachment = callJoinInterceptor,
+            cancelIfLastWaiter = false,
+        ) {
+            executeJoinAndRing(members, createOptions, callJoinInterceptor)
+        }.fold(
+            onSuccess = { it },
+            onFailure = { error ->
+                Failure(
+                    Error.ThrowableError(
+                        message = error.message ?: "Join-and-ring single-flight failed",
+                        cause = error,
+                    ),
+                )
+            },
+        )
+    }
+
+    private suspend fun executeJoinAndRing(
+        members: List<String>,
+        createOptions: CreateCallOptions?,
+        callJoinInterceptor: CallJoinInterceptor?,
+    ): Result<RtcSession> {
+        if (joinAndRingCompleted.get()) {
+            joinedSession()?.let { existing ->
+                logger.d { "[joinAndRing] Already completed — returning existing session" }
+                return Success(existing)
+            }
+        }
         state.toggleJoinAndRingProgress(true)
         var succeeded = false
         return try {
@@ -549,7 +593,12 @@ internal class CallJoinCoordinator(
                 is Failure -> joinResult
             }
             succeeded = result is Success
+            if (succeeded) {
+                joinAndRingCompleted.set(true)
+            }
             result
+        } catch (ce: CancellationException) {
+            throw ce
         } finally {
             if (!succeeded) {
                 state.toggleJoinAndRingProgress(false)
@@ -563,6 +612,8 @@ internal class CallJoinCoordinator(
     ): Result<RtcSession> {
         logger.d { "[joinAndRing] Joined #ringing; #track; ring: $members" }
         val ringResult = apiClient.ring(RingCallRequest(isVideoEnabled(), members))
+        // Cancellation must propagate. Treating it as ring failure would leave the call.
+        currentCoroutineContext().ensureActive()
         if (ringResult !is Success) {
             val error = (ringResult as Failure).value
             logger.e { "[joinAndRing] Ring failed #ringing; #track; error: $error" }
