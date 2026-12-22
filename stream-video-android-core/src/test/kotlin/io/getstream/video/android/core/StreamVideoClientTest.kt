@@ -18,6 +18,9 @@ package io.getstream.video.android.core
 
 import android.content.Context
 import androidx.lifecycle.Lifecycle
+import io.getstream.android.push.PushDevice
+import io.getstream.android.push.PushDeviceIdType
+import io.getstream.android.push.PushProvider
 import io.getstream.android.video.generated.apis.ProductvideoApi
 import io.getstream.android.video.generated.models.CallAcceptedEvent
 import io.getstream.android.video.generated.models.CallRingEvent
@@ -25,6 +28,7 @@ import io.getstream.android.video.generated.models.CallSessionStartedEvent
 import io.getstream.android.video.generated.models.CreateGuestResponse
 import io.getstream.android.video.generated.models.UserResponse
 import io.getstream.android.video.generated.models.VideoEvent
+import io.getstream.result.Result
 import io.getstream.video.android.core.call.CallBusyHandler
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.errors.VideoErrorCode
@@ -35,6 +39,7 @@ import io.getstream.video.android.core.notifications.internal.StreamNotification
 import io.getstream.video.android.core.socket.common.token.TokenRepository
 import io.getstream.video.android.core.sounds.RingingCallVibrationConfig
 import io.getstream.video.android.core.sounds.Sounds
+import io.getstream.video.android.model.Device
 import io.getstream.video.android.model.User
 import io.getstream.video.android.model.UserType
 import io.mockk.coEvery
@@ -444,6 +449,68 @@ class StreamVideoClientTest {
         guestJob.complete(Unit)
         registerJob.join()
         coVerify(exactly = 1) { notificationManager.registerPushDevice() }
+    }
+
+    @Test
+    fun `createDevice does not let an FID device be skipped`() = runTest {
+        val notificationManager = client.streamNotificationManager
+        val fidDevice = PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID)
+        val registered = Result.Success(Device("fid1", "firebase", "firebase"))
+        coEvery { notificationManager.createDevice(any(), any()) } returns registered
+
+        val result = client.createDevice(fidDevice)
+
+        assertEquals(registered, result)
+        coVerify { notificationManager.createDevice(fidDevice, skipIfRegistered = false) }
+    }
+
+    @Test
+    fun `createDevice lets a token device be skipped`() = runTest {
+        val notificationManager = client.streamNotificationManager
+        val tokenDevice = PushDevice("token", PushProvider.FIREBASE, "firebase")
+        coEvery { notificationManager.createDevice(any(), any()) } returns
+            Result.Success(Device("token", "firebase", "firebase"))
+
+        client.createDevice(tokenDevice)
+
+        coVerify { notificationManager.createDevice(tokenDevice, skipIfRegistered = true) }
+    }
+
+    @Test
+    fun `createDevice waits for guestUserJob to complete before registering`() = runTest {
+        val notificationManager = client.streamNotificationManager
+        coEvery { notificationManager.createDevice(any(), any()) } returns
+            Result.Success(Device("fid1", "firebase", "firebase"))
+        val guestJob = CompletableDeferred<Unit>()
+        client.guestUserJob = guestJob
+
+        val createJob = launch {
+            client.createDevice(
+                PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID),
+            )
+        }
+
+        runCurrent()
+        coVerify(exactly = 0) { notificationManager.createDevice(any(), any()) }
+
+        guestJob.complete(Unit)
+        createJob.join()
+        coVerify(exactly = 1) { notificationManager.createDevice(any(), any()) }
+    }
+
+    @Test
+    fun `createDevice returns a failure without registering when the guest setup failed`() = runTest {
+        val notificationManager = client.streamNotificationManager
+        client.guestUserJob = CompletableDeferred<Unit>().apply {
+            completeExceptionally(IllegalStateException("Failed to create guest user"))
+        }
+
+        val result = client.createDevice(
+            PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID),
+        )
+
+        assertTrue(result is Result.Failure, "expected Failure, got $result")
+        coVerify(exactly = 0) { notificationManager.createDevice(any(), any()) }
     }
 
     // userId used to be captured at construction. After AND-1202 it reads through the

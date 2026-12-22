@@ -86,12 +86,23 @@ internal class StreamNotificationManager private constructor(
             }
     }
 
-    suspend fun createDevice(pushDevice: PushDevice): Result<Device> {
+    /**
+     * Registers [pushDevice] for the current user.
+     *
+     * @param pushDevice The push device to register.
+     * @param skipIfRegistered Whether to skip the request when the device equals the stored one. Pass `false` to
+     * register a known device again, which enables it again if the backend disabled it. Without
+     * [NotificationConfig.autoRegisterPushDevice] the request is never skipped.
+     */
+    suspend fun createDevice(
+        pushDevice: PushDevice,
+        skipIfRegistered: Boolean = true,
+    ): Result<Device> {
         logger.d { "[createDevice] pushDevice: $pushDevice" }
         val newDevice = pushDevice.toDevice()
         return pushDevice
             .takeUnless {
-                if (!notificationConfig.autoRegisterPushDevice) {
+                if (!skipIfRegistered || !notificationConfig.autoRegisterPushDevice) {
                     false
                 } else {
                     val equal = newDevice == getDevice().firstOrNull()

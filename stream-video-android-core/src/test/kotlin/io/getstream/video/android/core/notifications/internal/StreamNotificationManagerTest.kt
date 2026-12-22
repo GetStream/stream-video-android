@@ -240,6 +240,44 @@ class StreamNotificationManagerTest {
         assertEquals(Result.Success(Device("fid1", "firebase", "firebase")), result)
     }
 
+    @Test
+    fun `createDevice skips the request when the device is already stored`() = runTest {
+        val api = mockk<ProductvideoApi>(relaxed = true)
+        val manager = makeManager(
+            api = api,
+            storage = storageWith(storedDevice = Device("fid1", "firebase", "firebase")),
+            autoRegisterPushDevice = true,
+        )
+
+        manager.createDevice(
+            PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID),
+        )
+
+        coVerify(exactly = 0) { api.createDevice(any()) }
+    }
+
+    @Test
+    fun `createDevice registers a stored device again when skipIfRegistered is false`() = runTest {
+        val api = mockk<ProductvideoApi>(relaxed = true)
+        val storage = storageWith(storedDevice = Device("fid1", "firebase", "firebase"))
+        val manager = makeManager(api = api, storage = storage, autoRegisterPushDevice = true)
+
+        val result = manager.createDevice(
+            pushDevice = PushDevice(
+                "fid1",
+                PushProvider.FIREBASE,
+                "firebase",
+                PushDeviceIdType.FID,
+            ),
+            skipIfRegistered = false,
+        )
+
+        assertEquals(Result.Success(Device("fid1", "firebase", "firebase")), result)
+        coVerify(exactly = 1) { api.createDevice(any()) }
+        coVerify(exactly = 0) { api.deleteDevice(any()) }
+        assertEquals(Device("fid1", "firebase", "firebase"), storage.userDevice.first())
+    }
+
     private fun storageWith(storedDevice: Device?): DeviceTokenStorage {
         val userDevice = MutableStateFlow(storedDevice)
         return mockk(relaxed = true) {
@@ -251,10 +289,12 @@ class StreamNotificationManagerTest {
     private fun makeManager(
         api: ProductvideoApi,
         storage: DeviceTokenStorage,
+        autoRegisterPushDevice: Boolean = false,
     ): StreamNotificationManager {
         val notificationHandler = mockk<NotificationHandler>(relaxed = true)
         val notificationConfig = mockk<NotificationConfig>(relaxed = true) {
             every { this@mockk.notificationHandler } returns notificationHandler
+            every { this@mockk.autoRegisterPushDevice } returns autoRegisterPushDevice
         }
         // Private primary constructor — instantiate via reflection. Pick the 6-arg
         // overload (Kotlin emits extra synthetic constructors for default values).
