@@ -215,7 +215,9 @@ internal class CallApiClient(
                     callRegistry.markRinging()
                 }
                 state.updateFromResponse(it)
-                if (ring) {
+                // updateFromResponse can leave() synchronously when the session is already
+                // rejected. The leave lock is reentrant, so re-check before ringing again.
+                if (ring && !hasLeaveStarted()) {
                     callRegistry.registerOutgoingRing()
                     shouldAwaitOutgoingTelecom = true
                 }
