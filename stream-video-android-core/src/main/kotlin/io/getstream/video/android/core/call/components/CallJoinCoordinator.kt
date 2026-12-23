@@ -341,14 +341,11 @@ internal class CallJoinCoordinator(
         val live = interceptorWaiters.filter {
             interceptorWaiterStillActive(it) && it.seq > afterSeq
         }
-        // Completed waiters only compete while this attempt is still running. After it
-        // finishes, a later re-entry must be free to install a new interceptor.
-        val completed = if (attemptStillRunning()) {
-            completedInterceptorWaiters.filter {
-                interceptorWaiterStillActive(it) && it.seq > afterSeq
-            }
-        } else {
-            emptyList()
+        // Completed waiters from this attempt still compete after the flights end, so a
+        // delayed cancel of the frozen owner can transfer to them. A new attempt clears
+        // the list before selection, so a previous attempt cannot win.
+        val completed = completedInterceptorWaiters.filter {
+            interceptorWaiterStillActive(it) && it.seq > afterSeq
         }
         return (live + completed).minByOrNull { it.seq }
     }
@@ -367,7 +364,9 @@ internal class CallJoinCoordinator(
         // Keep completed waiters only while this attempt can still transfer or hold
         // their interceptor. After the attempt ends, Active falls back to the state field.
         if (attemptStillRunning()) return
-        if (interceptorWaiters.any { !it.job.isCancelled }) return
+        // A cancelled waiter can still be in the live list until finally runs. Keep
+        // completed successors until that transfer finishes.
+        if (interceptorWaiters.isNotEmpty()) return
         completedInterceptorWaiters.clear()
     }
 
@@ -480,6 +479,11 @@ internal class CallJoinCoordinator(
             interceptor = interceptor,
         )
         synchronized(interceptorLock) {
+            // A new attempt starts when no flight is running and no live waiter remains.
+            // Drop completed waiters from the previous attempt so they cannot win later.
+            if (!attemptStillRunning() && interceptorWaiters.isEmpty()) {
+                completedInterceptorWaiters.clear()
+            }
             interceptorWaiters.add(waiter)
         }
         syncCallJoinInterceptor()
