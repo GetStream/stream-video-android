@@ -87,6 +87,9 @@ internal class CallApiClient(
     // Leave detaches the registry before the call job is cancelled. A create(ring=true)
     // response that lands in that window must not re-register the outgoing ring.
     private val hasLeaveStarted: () -> Boolean = { false },
+    // Create's post-response writes do not suspend, so cancelling the call job cannot
+    // stop them. The lock keeps leave from landing between the leave check and those writes.
+    private val withLeaveLock: (() -> Unit) -> Unit = { it() },
 ) {
     private val logger by taggedLogger("Call:ApiClient:$type:$id")
 
@@ -197,18 +200,28 @@ internal class CallApiClient(
             )
         }
 
+        var shouldAwaitOutgoingTelecom = false
         response.onSuccess {
-            // Ordering matters: updateFromResponse reads the client's ringing call, so this
-            // call has to occupy that slot before the update and join the registry after it.
-            if (ring && !hasLeaveStarted()) {
-                callRegistry.markRinging()
-            }
-            state.updateFromResponse(it)
-            if (ring && !hasLeaveStarted()) {
-                callRegistry.registerOutgoingRing()
+            withLeaveLock {
+                if (hasLeaveStarted()) {
+                    logger.w {
+                        "[create] Leave already started — skipping create state and ring registration"
+                    }
+                    return@withLeaveLock
+                }
+                // Ordering matters: updateFromResponse reads the client's ringing call, so this
+                // call has to occupy that slot before the update and join the registry after it.
+                if (ring) {
+                    callRegistry.markRinging()
+                }
+                state.updateFromResponse(it)
+                if (ring) {
+                    callRegistry.registerOutgoingRing()
+                    shouldAwaitOutgoingTelecom = true
+                }
             }
         }
-        if (ring && response is Result.Success && !hasLeaveStarted()) {
+        if (shouldAwaitOutgoingTelecom && !hasLeaveStarted()) {
             callRegistry.awaitOutgoingTelecomRegistration()
         }
         return response
