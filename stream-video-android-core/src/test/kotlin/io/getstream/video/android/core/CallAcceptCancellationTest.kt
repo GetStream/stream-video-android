@@ -20,6 +20,8 @@ import com.google.common.truth.Truth.assertThat
 import io.getstream.android.video.generated.models.AcceptCallResponse
 import io.getstream.result.Error
 import io.getstream.result.Result
+import io.getstream.video.android.core.call.RtcSession
+import io.getstream.video.android.core.call.components.CallSessionManager
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
 import io.getstream.video.android.core.internal.network.NetworkStateProvider
 import io.getstream.video.android.core.notifications.internal.telecom.TelecomCallController
@@ -108,6 +110,9 @@ class CallAcceptCancellationTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { mockClientImpl.accept("default", "test-call", any()) }
+        val replay = call.accept()
+        assertThat(replay).isInstanceOf(Result.Success::class.java)
+        coVerify(exactly = 1) { mockClientImpl.accept("default", "test-call", any()) }
     }
 
     @Test
@@ -169,6 +174,48 @@ class CallAcceptCancellationTest {
 
         coVerify(exactly = 1) { mockClientImpl.accept("default", "test-call", any()) }
         verify(atLeast = 1) { mockClientImpl.permissionCheck }
+        call.acceptAndJoin()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { mockClientImpl.accept("default", "test-call", any()) }
+    }
+
+    @Test
+    fun `acceptAndJoin after accept completes does not send a second accept`() = runTest(
+        testDispatcher,
+    ) {
+        coEvery { mockClientImpl.accept(any(), any(), any()) } returns
+            Result.Success(mockk<AcceptCallResponse>(relaxed = true))
+
+        val first = call.acceptAndJoin()
+        advanceUntilIdle()
+        val second = call.acceptAndJoin()
+        advanceUntilIdle()
+
+        assertThat(first).isInstanceOf(Result.Failure::class.java)
+        assertThat(second).isInstanceOf(Result.Failure::class.java)
+        coVerify(exactly = 1) { mockClientImpl.accept("default", "test-call", any()) }
+    }
+
+    @Test
+    fun `successful acceptAndJoin answers Telecom`() = runTest(testDispatcher) {
+        coEvery { mockClientImpl.accept(any(), any(), any()) } returns
+            Result.Success(mockk<AcceptCallResponse>(relaxed = true))
+        val sessionManager = Call::class.java.getDeclaredField("sessionManager").apply {
+            isAccessible = true
+        }.get(call) as CallSessionManager
+        sessionManager.setActiveSession(mockk<RtcSession>(relaxed = true))
+
+        val result = call.acceptAndJoin()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Result.Success::class.java)
+        verify(exactly = 1) { anyConstructed<TelecomCallController>().onAnswer(call) }
+
+        val again = call.acceptAndJoin()
+        advanceUntilIdle()
+        assertThat(again).isInstanceOf(Result.Success::class.java)
+        coVerify(exactly = 1) { mockClientImpl.accept("default", "test-call", any()) }
+        verify(exactly = 1) { anyConstructed<TelecomCallController>().onAnswer(call) }
     }
 
     @Test
