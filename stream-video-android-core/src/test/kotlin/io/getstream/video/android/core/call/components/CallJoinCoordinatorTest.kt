@@ -1246,7 +1246,7 @@ class CallJoinCoordinatorTest {
         val join = async { coordinator.join(callJoinInterceptor = interceptor) }
         runCurrent()
 
-        verify(exactly = 1) { state.callJoinInterceptor = interceptor }
+        verify(atLeast = 1) { state.callJoinInterceptor = interceptor }
         coVerify(exactly = 0) {
             apiClient.joinRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
@@ -1786,6 +1786,96 @@ class CallJoinCoordinatorTest {
 
         connectGate.complete(Unit)
         assertThat(second.await()).isInstanceOf(Success::class.java)
+    }
+
+    @Test
+    fun `cancelled joinAndRing waiter yields a coalesced join interceptor`() = runTest(
+        testDispatcher,
+    ) {
+        val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+        every { state.settings } returns MutableStateFlow(callSettings)
+        stubJoinCall(Success(mockJoinResponse))
+        val connectGate = CompletableDeferred<Unit>()
+        coEvery { mockSession.connectInternal() } coAnswers {
+            connectGate.await()
+            SfuConnectionResult.Success
+        }
+        coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+            Success(mockk<RingCallResponse>(relaxed = true))
+        val coordinator = coordinator()
+        val firstInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+        val joinInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+        val first = async {
+            coordinator.joinAndRing(members = listOf("u1"), callJoinInterceptor = firstInterceptor)
+        }
+        runCurrent()
+        first.cancel()
+        runCurrent()
+        assertFailsWith<CancellationException> { first.await() }
+
+        val coalescedJoin = async { coordinator.join(callJoinInterceptor = joinInterceptor) }
+        runCurrent()
+        verify { state.callJoinInterceptor = joinInterceptor }
+
+        connectGate.complete(Unit)
+        assertThat(coalescedJoin.await()).isInstanceOf(Success::class.java)
+    }
+
+    @Test
+    fun `completed joinAndRing re-entry installs the new interceptor`() = runTest(testDispatcher) {
+        val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+        every { state.settings } returns MutableStateFlow(callSettings)
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+            Success(mockk<RingCallResponse>(relaxed = true))
+        val coordinator = coordinator()
+        val firstInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+        val secondInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+        assertThat(
+            coordinator.joinAndRing(members = listOf("u1"), callJoinInterceptor = firstInterceptor),
+        ).isInstanceOf(Success::class.java)
+        advanceUntilIdle()
+
+        assertThat(
+            coordinator.joinAndRing(
+                members = listOf("u1"),
+                callJoinInterceptor = secondInterceptor,
+            ),
+        ).isInstanceOf(Success::class.java)
+        verify { state.callJoinInterceptor = secondInterceptor }
+    }
+
+    @Test
+    fun `live join keeps its interceptor when joinAndRing coalesces later`() = runTest(
+        testDispatcher,
+    ) {
+        stubJoinCall(Success(mockJoinResponse))
+        val connectGate = CompletableDeferred<Unit>()
+        coEvery { mockSession.connectInternal() } coAnswers {
+            connectGate.await()
+            SfuConnectionResult.Success
+        }
+        coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+            Success(mockk<RingCallResponse>(relaxed = true))
+        val coordinator = coordinator()
+        val joinInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+        val ringInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+        val first = async { coordinator.join(callJoinInterceptor = joinInterceptor) }
+        runCurrent()
+        val ringJoin = async {
+            coordinator.joinAndRing(members = listOf("u1"), callJoinInterceptor = ringInterceptor)
+        }
+        runCurrent()
+        verify { state.callJoinInterceptor = joinInterceptor }
+
+        connectGate.complete(Unit)
+        listOf(first, ringJoin).awaitAll()
+        advanceUntilIdle()
+        verify { state.callJoinInterceptor = joinInterceptor }
     }
 
     @Test

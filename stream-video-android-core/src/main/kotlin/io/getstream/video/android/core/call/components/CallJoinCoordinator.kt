@@ -66,7 +66,9 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.WebsocketReconnectStrategy
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Drives the join flow for a call: permission checks, the bounded retry loop, the
@@ -160,6 +162,20 @@ internal class CallJoinCoordinator(
     /** True after [completeJoinAndRing] successfully rang the members. */
     private val joinAndRingDidRing = AtomicBoolean(false)
 
+    /**
+     * Live [join] / [joinAndRing] waiters, in registration order. Interceptor selection uses
+     * the caller jobs here rather than the call-scoped joinAndRing flight job, which Activity
+     * death does not cancel.
+     */
+    private val interceptorWaiters = CopyOnWriteArrayList<InterceptorWaiter>()
+    private val interceptorWaiterSeq = AtomicLong(0)
+
+    private data class InterceptorWaiter(
+        val seq: Long,
+        val job: Job,
+        val interceptor: CallJoinInterceptor?,
+    )
+
     private fun isVideoEnabled(): Boolean = state.settings.value?.video?.enabled ?: false
 
     /**
@@ -197,7 +213,7 @@ internal class CallJoinCoordinator(
         hintHighScaleLivestreamPublisher: Boolean? = null,
         enableHlsPlayback: Boolean = false,
         callJoinInterceptor: CallJoinInterceptor? = null,
-    ): Result<RtcSession> {
+    ): Result<RtcSession> = withInterceptorWaiter(callJoinInterceptor) {
         val result = joinWithFlight(
             create = create,
             createOptions = createOptions,
@@ -221,7 +237,7 @@ internal class CallJoinCoordinator(
                 initializeMediaFromSettings()
             }
         }
-        return result
+        result
     }
 
     private suspend fun joinWithFlight(
@@ -298,30 +314,40 @@ internal class CallJoinCoordinator(
     }
 
     private fun selectedJoinInterceptor(): CallJoinInterceptor? {
-        // joinAndRing runs join on the call-scoped flight job, which Activity death does not
-        // cancel. Prefer a still-live joinAndRing waiter so a recreated Activity can take over.
-        val joinAndRingInterceptor =
-            joinAndRingFlight.firstNonCancelledAttachment(JOIN_AND_RING_FLIGHT_KEY)
-                as? CallJoinInterceptor
-        if (joinAndRingInterceptor != null) {
-            return joinAndRingInterceptor
-        }
-        return joinFlight.firstNonCancelledAttachment(JOIN_FLIGHT_KEY) as? CallJoinInterceptor
+        return interceptorWaiters
+            .filter { !it.job.isCancelled && it.interceptor != null }
+            .minByOrNull { it.seq }
+            ?.interceptor
     }
 
     private fun resolveCallJoinInterceptor(): CallJoinInterceptor? {
-        return if (joinFlight.has(JOIN_FLIGHT_KEY) ||
-            joinAndRingFlight.has(JOIN_AND_RING_FLIGHT_KEY)
-        ) {
-            selectedJoinInterceptor()
-        } else {
-            state.callJoinInterceptor
-        }
+        return selectedJoinInterceptor() ?: state.callJoinInterceptor
     }
 
     private fun syncCallJoinInterceptor() {
-        state.callJoinInterceptor = selectedJoinInterceptor()
+        // join(null) and a finished waiter list must not erase an interceptor that a live
+        // or already-completed waiter installed.
+        selectedJoinInterceptor()?.let { state.callJoinInterceptor = it }
         state.callJoinInterceptorProvider = { resolveCallJoinInterceptor() }
+    }
+
+    private suspend fun <T> withInterceptorWaiter(
+        interceptor: CallJoinInterceptor?,
+        block: suspend () -> T,
+    ): T {
+        val waiter = InterceptorWaiter(
+            seq = interceptorWaiterSeq.incrementAndGet(),
+            job = currentCoroutineContext()[Job]!!,
+            interceptor = interceptor,
+        )
+        interceptorWaiters.add(waiter)
+        syncCallJoinInterceptor()
+        return try {
+            block()
+        } finally {
+            interceptorWaiters.remove(waiter)
+            syncCallJoinInterceptor()
+        }
     }
 
     private suspend fun executeJoin(
@@ -557,12 +583,13 @@ internal class CallJoinCoordinator(
         createOptions: CreateCallOptions? = CreateCallOptions(members),
         video: Boolean = isVideoEnabled(),
         callJoinInterceptor: CallJoinInterceptor? = null,
-    ): Result<RtcSession> {
+    ): Result<RtcSession> = withInterceptorWaiter(callJoinInterceptor) {
         logger.d { "[joinAndRing] #ringing; #track; members: $members, video: $video" }
-        return joinAndRingFlight.run(
+        joinAndRingFlight.run(
             JOIN_AND_RING_FLIGHT_KEY,
             attachment = callJoinInterceptor,
             onCoalesced = { syncCallJoinInterceptor() },
+            onLeader = { syncCallJoinInterceptor() },
             cancelIfLastWaiter = false,
         ) {
             executeJoinAndRing(members, createOptions)
@@ -586,6 +613,7 @@ internal class CallJoinCoordinator(
         if (joinAndRingCompleted.get()) {
             joinedSession()?.let { existing ->
                 logger.d { "[joinAndRing] Already completed — returning existing session" }
+                syncCallJoinInterceptor()
                 return Success(existing)
             }
         }
@@ -599,7 +627,9 @@ internal class CallJoinCoordinator(
                 notify = false,
                 hintHighScaleLivestreamPublisher = null,
                 enableHlsPlayback = false,
-                callJoinInterceptor = selectedJoinInterceptor(),
+                // The call-scoped joinAndRing job is not cancelled with the Activity waiter.
+                // Interceptor ownership stays on the live join/joinAndRing caller jobs.
+                callJoinInterceptor = null,
                 initializeMedia = false,
             )
             val result = when (joinResult) {
