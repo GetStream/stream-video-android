@@ -190,7 +190,9 @@ public class CallParticipantView : CallCardView, VideoRenderer {
         if (this.track == track) return
 
         try {
-            this.track?.asVideoTrack()?.video?.removeSink(binding.participantVideoRenderer)
+            this.track?.asVideoTrack()?.video?.let { video ->
+                if (!video.isDisposed) video.removeSink(binding.participantVideoRenderer)
+            }
             this.track = track
         } catch (e: java.lang.Exception) {
             logger.e { "[setTrack] Failed to remove sink." }
@@ -280,7 +282,9 @@ public class CallParticipantView : CallCardView, VideoRenderer {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         binding.participantVideoRenderer.apply {
-            track?.asVideoTrack()?.video?.removeSink(this)
+            track?.asVideoTrack()?.video?.let { video ->
+                if (!video.isDisposed) video.removeSink(this)
+            }
         }
         track = null
     }

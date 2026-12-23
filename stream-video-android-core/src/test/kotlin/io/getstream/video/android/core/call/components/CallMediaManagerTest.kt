@@ -193,7 +193,7 @@ class CallMediaManagerTest {
     }
 
     @Test
-    fun `recreating the factory keeps one that holds the shared audio processor`() {
+    fun `recreating the factory disposes one that holds the shared audio processor`() {
         val factory = mockk<StreamPeerConnectionFactory>(relaxed = true)
         every { factory.hasAudioProcessingAttached() } returns true
         val manager = manager()
@@ -201,9 +201,7 @@ class CallMediaManagerTest {
 
         manager.recreatePeerConnectionFactory()
 
-        // Releasing it would tear the processor down for every later call, so it is dropped
-        // rather than disposed — the same way a factory is dropped when a call ends.
-        verify(exactly = 0) { factory.dispose() }
+        verify(exactly = 1) { factory.dispose() }
     }
 
     @Test

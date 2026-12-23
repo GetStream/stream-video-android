@@ -85,12 +85,16 @@ internal class CallLifecycleManager(
 
     /** Resets the leave guard so a fresh join can run after a previous leave. */
     fun resetLeaveGuard() {
-        synchronized(leaveLock) { atomicLeave = AtomicUnitCall() }
+        synchronized(leaveLock) {
+            atomicLeave = AtomicUnitCall()
+            isDestroyed = false
+        }
     }
 
     /**
      * True from the start of [leave] until the next [resetLeaveGuard]. [isDestroyed] cannot
-     * stand in for it: that flag is never cleared, so a later join would look left forever.
+     * stand in for it: join resets that flag, and leave still has to stay visible while a
+     * concurrent join is waiting.
      */
     fun hasLeaveStarted(): Boolean = atomicLeave.hasBeenCalled
 

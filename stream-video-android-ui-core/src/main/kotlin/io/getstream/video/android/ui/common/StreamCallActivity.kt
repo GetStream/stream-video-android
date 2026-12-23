@@ -535,6 +535,20 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
         }
     }
 
+    override fun onDestroy() {
+        // These collectors are launched with [supervisorJob], which replaces the lifecycle job.
+        // Destroying the activity does not cancel them, and a suspended collector keeps the
+        // destroyed activity reachable from the call.
+        cachedCallEventJob?.cancel()
+        cachedCallEventJob = null
+        callSocketConnectionMonitor?.cancel()
+        callSocketConnectionMonitor = null
+        participantCountJob?.cancel()
+        participantCountJob = null
+        supervisorJob.cancel()
+        super.onDestroy()
+    }
+
     // Lifecycle methods
 
     /**
