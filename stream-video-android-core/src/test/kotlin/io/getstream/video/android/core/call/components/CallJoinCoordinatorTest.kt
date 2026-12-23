@@ -1840,6 +1840,63 @@ class CallJoinCoordinatorTest {
             assertThat(ringJoin.await()).isInstanceOf(Success::class.java)
             assertThat(plainJoin.await()).isInstanceOf(Success::class.java)
             verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+            coVerify(exactly = 1) { callRegistry.awaitOutgoingTelecomRegistration() }
+        }
+
+    @Test
+    fun `deferred media recovery still initializes after the recovery waiter is cancelled`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Success(mockk<RingCallResponse>(relaxed = true))
+            val telecomGate = CompletableDeferred<Unit>()
+            coEvery { callRegistry.awaitOutgoingTelecomRegistration() } coAnswers {
+                telecomGate.await()
+            }
+
+            val subject = coordinator()
+            val ringJoin = async { subject.joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            ringJoin.cancel()
+            runCurrent()
+            val recoveryWaiter = async { subject.join() }
+            runCurrent()
+            recoveryWaiter.cancel()
+            runCurrent()
+            telecomGate.complete(Unit)
+            advanceUntilIdle()
+
+            verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+        }
+
+    @Test
+    fun `leave during deferred media recovery skips media initialization`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Success(mockk<RingCallResponse>(relaxed = true))
+            var leaveStarted = false
+            every { lifecycle.hasLeaveStarted() } answers { leaveStarted }
+            val telecomGate = CompletableDeferred<Unit>()
+            coEvery { callRegistry.awaitOutgoingTelecomRegistration() } coAnswers {
+                telecomGate.await()
+            }
+
+            val ringJoin = async { coordinator().joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            ringJoin.cancel()
+            runCurrent()
+            leaveStarted = true
+            telecomGate.complete(Unit)
+            advanceUntilIdle()
+
+            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
         }
 
     @Test
