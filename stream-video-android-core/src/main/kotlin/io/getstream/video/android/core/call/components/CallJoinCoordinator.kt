@@ -169,6 +169,7 @@ internal class CallJoinCoordinator(
      */
     private val interceptorWaiters = CopyOnWriteArrayList<InterceptorWaiter>()
     private val interceptorWaiterSeq = AtomicLong(0)
+    private val interceptorLock = Any()
 
     private data class InterceptorWaiter(
         val seq: Long,
@@ -324,11 +325,18 @@ internal class CallJoinCoordinator(
         return selectedJoinInterceptor() ?: state.callJoinInterceptor
     }
 
-    private fun syncCallJoinInterceptor() {
-        // join(null) and a finished waiter list must not erase an interceptor that a live
-        // or already-completed waiter installed.
-        selectedJoinInterceptor()?.let { state.callJoinInterceptor = it }
-        state.callJoinInterceptorProvider = { resolveCallJoinInterceptor() }
+    private fun syncCallJoinInterceptor(allowClear: Boolean = false) {
+        synchronized(interceptorLock) {
+            // A completed waiter must keep the interceptor it installed. join(null) and a
+            // finished waiter list must not erase that value. A cancelled waiter may clear
+            // it when no live waiter still supplies one.
+            val selected = selectedJoinInterceptor()
+            when {
+                selected != null -> state.callJoinInterceptor = selected
+                allowClear -> state.callJoinInterceptor = null
+            }
+            state.callJoinInterceptorProvider = { resolveCallJoinInterceptor() }
+        }
     }
 
     private suspend fun <T> withInterceptorWaiter(
@@ -340,13 +348,21 @@ internal class CallJoinCoordinator(
             job = currentCoroutineContext()[Job]!!,
             interceptor = interceptor,
         )
-        interceptorWaiters.add(waiter)
+        synchronized(interceptorLock) {
+            interceptorWaiters.add(waiter)
+        }
         syncCallJoinInterceptor()
         return try {
             block()
         } finally {
-            interceptorWaiters.remove(waiter)
-            syncCallJoinInterceptor()
+            synchronized(interceptorLock) {
+                interceptorWaiters.remove(waiter)
+            }
+            // Re-sync only when this waiter was cancelled. A completed waiter must not
+            // hand the interceptor to a later coalesced caller.
+            if (waiter.job.isCancelled) {
+                syncCallJoinInterceptor(allowClear = true)
+            }
         }
     }
 

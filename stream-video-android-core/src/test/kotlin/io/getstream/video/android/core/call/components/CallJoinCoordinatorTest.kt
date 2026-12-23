@@ -1876,6 +1876,31 @@ class CallJoinCoordinatorTest {
         listOf(first, ringJoin).awaitAll()
         advanceUntilIdle()
         verify { state.callJoinInterceptor = joinInterceptor }
+        verify(exactly = 0) { state.callJoinInterceptor = ringInterceptor }
+    }
+
+    @Test
+    fun `cancelled sole waiter clears its interceptor`() = runTest(testDispatcher) {
+        stubJoinCall(Success(mockJoinResponse))
+        val connectGate = CompletableDeferred<Unit>()
+        coEvery { mockSession.connectInternal() } coAnswers {
+            connectGate.await()
+            SfuConnectionResult.Success
+        }
+        val coordinator = coordinator()
+        val interceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+        val join = async { coordinator.join(callJoinInterceptor = interceptor) }
+        runCurrent()
+        verify { state.callJoinInterceptor = interceptor }
+
+        join.cancel()
+        runCurrent()
+        assertFailsWith<CancellationException> { join.await() }
+        verify { state.callJoinInterceptor = null }
+
+        connectGate.complete(Unit)
+        advanceUntilIdle()
     }
 
     @Test
