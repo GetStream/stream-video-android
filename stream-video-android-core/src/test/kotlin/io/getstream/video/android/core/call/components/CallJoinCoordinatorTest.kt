@@ -1726,13 +1726,11 @@ class CallJoinCoordinatorTest {
         }
 
     @Test
-    fun `coalesced join cancelled while awaiting Telecom preserves deferred media init for a later join`() =
+    fun `coalesced join after cancelled joinAndRing does not init media before ring`() =
         runTest(testDispatcher) {
             val callSettings = mockk<CallSettingsResponse>(relaxed = true)
             every { state.settings } returns MutableStateFlow(callSettings)
             val joinGate = CompletableDeferred<Unit>()
-            val telecomGate = CompletableDeferred<Unit>()
-            var telecomWaits = 0
             coEvery {
                 apiClient.joinRequest(
                     any(),
@@ -1751,12 +1749,6 @@ class CallJoinCoordinatorTest {
                 Success(mockJoinResponse)
             }
             coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
-            coEvery { callRegistry.awaitOutgoingTelecomRegistration() } coAnswers {
-                telecomWaits += 1
-                if (telecomWaits == 1) {
-                    telecomGate.await()
-                }
-            }
 
             val subject = coordinator()
             val ringJoin = async { subject.joinAndRing(members = listOf("u1")) }
@@ -1764,27 +1756,18 @@ class CallJoinCoordinatorTest {
             val firstPlainJoin = async { subject.join() }
             runCurrent()
 
-            // Cancel joinAndRing before the shared join finishes so firstPlainJoin takes over
-            // deferred media initialization.
             ringJoin.cancel()
             runCurrent()
             joinGate.complete(Unit)
-            runCurrent()
-
-            // Cancel firstPlainJoin while it is suspended in awaitOutgoingTelecomRegistration().
-            firstPlainJoin.cancel()
-            runCurrent()
-            assertFailsWith<CancellationException> { firstPlainJoin.await() }
-            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
-
-            telecomGate.complete(Unit)
             advanceUntilIdle()
 
-            verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+            assertThat(firstPlainJoin.await()).isInstanceOf(Success::class.java)
+            // Ring never ran, so recovering media would publish on an un-rung call.
+            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
         }
 
     @Test
-    fun `cancelling joinAndRing during ring still initializes deferred media`() =
+    fun `cancelling joinAndRing during ring does not initialize media before ring succeeds`() =
         runTest(testDispatcher) {
             val callSettings = mockk<CallSettingsResponse>(relaxed = true)
             every { state.settings } returns MutableStateFlow(callSettings)
@@ -1799,6 +1782,30 @@ class CallJoinCoordinatorTest {
             val ringJoin = async { coordinator().joinAndRing(members = listOf("u1")) }
             runCurrent()
             ringJoin.cancel()
+            advanceUntilIdle()
+
+            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
+        }
+
+    @Test
+    fun `cancelling joinAndRing after ring still initializes deferred media`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Success(mockk<RingCallResponse>(relaxed = true))
+            val telecomGate = CompletableDeferred<Unit>()
+            coEvery { callRegistry.awaitOutgoingTelecomRegistration() } coAnswers {
+                telecomGate.await()
+            }
+
+            val ringJoin = async { coordinator().joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            ringJoin.cancel()
+            runCurrent()
+            telecomGate.complete(Unit)
             advanceUntilIdle()
 
             verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }

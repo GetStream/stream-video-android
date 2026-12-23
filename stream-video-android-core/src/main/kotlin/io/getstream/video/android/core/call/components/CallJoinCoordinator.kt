@@ -157,6 +157,9 @@ internal class CallJoinCoordinator(
      */
     private val joinAndRingOwnsMediaInit = AtomicBoolean(false)
 
+    /** True after this coordinator's [joinAndRing] successfully rang the members. */
+    private val joinAndRingDidRing = AtomicBoolean(false)
+
     private fun isVideoEnabled(): Boolean = state.settings.value?.video?.enabled ?: false
 
     /**
@@ -214,14 +217,20 @@ internal class CallJoinCoordinator(
     }
 
     private suspend fun recoverDeferredMediaInit() {
-        if (joinAndRingOwnsMediaInit.get() || !pendingDeferredMediaInit.get()) {
+        if (joinAndRingOwnsMediaInit.get() ||
+            !joinAndRingDidRing.get() ||
+            !pendingDeferredMediaInit.get()
+        ) {
             return
         }
         val recovery = deferredMediaFlight.run(
             DEFERRED_MEDIA_FLIGHT_KEY,
             cancelIfLastWaiter = false,
         ) {
-            if (joinAndRingOwnsMediaInit.get() || !pendingDeferredMediaInit.get()) {
+            if (joinAndRingOwnsMediaInit.get() ||
+                !joinAndRingDidRing.get() ||
+                !pendingDeferredMediaInit.get()
+            ) {
                 return@run
             }
             callRegistry.awaitOutgoingTelecomRegistration()
@@ -592,7 +601,10 @@ internal class CallJoinCoordinator(
                 // Join already succeeded and the join-flight hook skipped recovery while this
                 // joinAndRing still owned setup. If the waiter is cancelled during ring or
                 // Telecom, finish media on the call scope so the live session is not left mute.
-                if (pendingDeferredMediaInit.get() && !lifecycle.hasLeaveStarted()) {
+                if (pendingDeferredMediaInit.get() &&
+                    joinAndRingDidRing.get() &&
+                    !lifecycle.hasLeaveStarted()
+                ) {
                     scope.launch { recoverDeferredMediaInit() }
                 }
             } else {
@@ -620,6 +632,7 @@ internal class CallJoinCoordinator(
             )
             return ringResult
         }
+        joinAndRingDidRing.set(true)
 
         if (lifecycle.hasLeaveStarted()) {
             pendingDeferredMediaInit.set(false)
