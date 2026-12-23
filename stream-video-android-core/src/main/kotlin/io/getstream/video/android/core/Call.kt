@@ -133,6 +133,7 @@ import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 @Deprecated(
@@ -173,6 +174,7 @@ public class Call(
     private val acceptJoinAnswerFlight = StreamRefCountedSingleFlightProcessor(scope)
     private val acceptedOnce = AtomicReference<Result.Success<AcceptCallResponse>?>(null)
     private val answeredJoin = AtomicReference<Result.Success<RtcSession>?>(null)
+    private val acceptAndJoinWaiters = AtomicInteger(0)
 
     /** Delegate that owns the live RTC session state and reconnect bookkeeping. */
     private val sessionManager = CallSessionManager()
@@ -843,6 +845,7 @@ public class Call(
     suspend fun acceptAndJoin(
         callJoinInterceptor: CallJoinInterceptor? = null,
     ): Result<RtcSession> {
+        acceptAndJoinWaiters.incrementAndGet()
         return try {
             // Own accept, join, and Telecom answer on the call job so a cancelled waiter
             // cannot stop the sequence after accept returns.
@@ -854,6 +857,8 @@ public class Call(
         } catch (ce: CancellationException) {
             currentCoroutineContext().ensureActive()
             Failure(Error.ThrowableError("Call was left before accept and join finished", ce))
+        } finally {
+            acceptAndJoinWaiters.decrementAndGet()
         }
     }
 
@@ -899,7 +904,13 @@ public class Call(
                         Error.GenericError(acceptResult.value.message),
                     )
                     is Result.Success -> {
-                        val joinResult = join(callJoinInterceptor = null)
+                        // The live acceptAndJoin waiter reports JOIN_INITIATED through join().
+                        // If every waiter has already cancelled, this call-scoped join is the
+                        // only remaining invocation and must report the attempt itself.
+                        val joinResult = joinCoordinator.join(
+                            callJoinInterceptor = null,
+                            reportJoinStart = acceptAndJoinWaiters.get() == 0,
+                        )
                         if (joinResult is Result.Success) {
                             TelecomCallController(clientImpl.context).onAnswer(this@Call)
                             answeredJoin.set(joinResult)

@@ -180,6 +180,7 @@ internal class CallJoinCoordinator(
         hintHighScaleLivestreamPublisher: Boolean? = null,
         enableHlsPlayback: Boolean = false,
         callJoinInterceptor: CallJoinInterceptor? = null,
+        reportJoinStart: Boolean = true,
     ): Result<RtcSession> {
         val result = joinWithFlight(
             create = create,
@@ -190,6 +191,7 @@ internal class CallJoinCoordinator(
             enableHlsPlayback = enableHlsPlayback,
             callJoinInterceptor = callJoinInterceptor,
             initializeMedia = true,
+            reportJoinStart = reportJoinStart,
         )
         // If this join coalesced onto a joinAndRing leader whose caller was cancelled before
         // completing ring/media setup, finish media initialization for this live session.
@@ -216,8 +218,11 @@ internal class CallJoinCoordinator(
         enableHlsPlayback: Boolean = false,
         callJoinInterceptor: CallJoinInterceptor? = null,
         initializeMedia: Boolean = true,
+        reportJoinStart: Boolean = true,
     ): Result<RtcSession> {
-        callAnalytics.joinAnalytics.onJoinFunctionStart()
+        if (reportJoinStart) {
+            callAnalytics.joinAnalytics.onJoinFunctionStart()
+        }
         var coalesced = false
         return joinFlight.run(
             JOIN_FLIGHT_KEY,

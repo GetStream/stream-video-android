@@ -549,6 +549,20 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `join can skip JoinInitiated for an internal call-scoped waiter`() = runTest(
+        testDispatcher,
+    ) {
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+
+        val result = coordinator().join(reportJoinStart = false)
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Success::class.java)
+        verify(exactly = 0) { callAnalytics.joinAnalytics.onJoinFunctionStart() }
+    }
+
+    @Test
     fun `joinInternal returns the existing session when the call is already joined`() = runTest(
         testDispatcher,
     ) {
