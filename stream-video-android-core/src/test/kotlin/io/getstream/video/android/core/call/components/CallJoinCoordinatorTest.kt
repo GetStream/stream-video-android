@@ -61,6 +61,7 @@ import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -1928,6 +1929,53 @@ class CallJoinCoordinatorTest {
         assertFailsWith<CancellationException> { join.await() }
         verify { state.callJoinInterceptor = null }
 
+        connectGate.complete(Unit)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `cancelled waiter interceptor is cleared when a later join syncs first`() = runTest(
+        testDispatcher,
+    ) {
+        stubJoinCall(Success(mockJoinResponse))
+        val connectGate = CompletableDeferred<Unit>()
+        coEvery { mockSession.connectInternal() } coAnswers {
+            connectGate.await()
+            SfuConnectionResult.Success
+        }
+        coEvery { mockSession.connectInternal(any(), any()) } coAnswers {
+            connectGate.await()
+            SfuConnectionResult.Success
+        }
+        var installedInterceptor: CallJoinInterceptor? = null
+        var installedProvider: (() -> CallJoinInterceptor?)? = null
+        every { state.callJoinInterceptor = any() } answers {
+            installedInterceptor = firstArg()
+        }
+        every { state.callJoinInterceptor } answers { installedInterceptor }
+        every { state.callJoinInterceptorProvider = any() } answers {
+            installedProvider = firstArg()
+        }
+        val coordinator = coordinator()
+        val interceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+        val first = async { coordinator.join(callJoinInterceptor = interceptor) }
+        runCurrent()
+        verify { state.callJoinInterceptor = interceptor }
+
+        first.cancel()
+        // The waiter job is cancelled, but finally has not run yet. A later bare join
+        // that registers now must not leave the cancelled interceptor on CallState.
+        val second = async(start = CoroutineStart.UNDISPATCHED) { coordinator.join() }
+        runCurrent()
+        assertFailsWith<CancellationException> { first.await() }
+
+        val resolved = installedProvider?.invoke() ?: installedInterceptor
+        assertThat(resolved).isNull()
+        verify { state.callJoinInterceptor = null }
+
+        second.cancel()
+        runCurrent()
         connectGate.complete(Unit)
         advanceUntilIdle()
     }

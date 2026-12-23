@@ -370,8 +370,18 @@ internal class CallJoinCoordinator(
                 else -> {
                     // Drop an expired freeze so a later bare join cannot revive it when
                     // that join installs its own flight.
+                    val droppedCancelledInterceptor =
+                        frozenJoin?.takeIf { it.owner.job.isCancelled }?.interceptor
                     frozenJoin = null
-                    if (allowClear) {
+                    // A concurrent sync can drop a cancelled owner's freeze before that
+                    // waiter's finally runs. Clear the matching interceptor here so Active
+                    // cannot fall back to the cancelled waiter's value.
+                    if (allowClear ||
+                        (
+                            droppedCancelledInterceptor != null &&
+                                state.callJoinInterceptor === droppedCancelledInterceptor
+                            )
+                    ) {
                         state.callJoinInterceptor = null
                     }
                 }
