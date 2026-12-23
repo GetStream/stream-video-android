@@ -1905,7 +1905,7 @@ class CallJoinCoordinatorTest {
         advanceUntilIdle()
         verify { state.callJoinInterceptor = joinInterceptor }
         verify(exactly = 0) { state.callJoinInterceptor = ringInterceptor }
-        assertThat(installedProvider?.invoke()).isSameInstanceAs(joinInterceptor)
+        assertThat(installedProvider?.invoke()).isNull()
     }
 
     @Test
@@ -1967,6 +1967,42 @@ class CallJoinCoordinatorTest {
 
         connectGate.complete(Unit)
         advanceUntilIdle()
+    }
+
+    @Test
+    fun `later bare join does not revive a completed waiter's interceptor`() = runTest(
+        testDispatcher,
+    ) {
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        coEvery { mockSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+        var installedInterceptor: CallJoinInterceptor? = null
+        var installedProvider: (() -> CallJoinInterceptor?)? = null
+        var interceptorInstalls = 0
+        val coordinator = coordinator()
+        val interceptor = mockk<CallJoinInterceptor>(relaxed = true)
+        every { state.callJoinInterceptor = any() } answers {
+            installedInterceptor = firstArg()
+            if (firstArg<CallJoinInterceptor>() === interceptor) {
+                interceptorInstalls += 1
+            }
+        }
+        every { state.callJoinInterceptor } answers { installedInterceptor }
+        every { state.callJoinInterceptorProvider = any() } answers {
+            installedProvider = firstArg()
+        }
+
+        assertThat(coordinator.join(callJoinInterceptor = interceptor))
+            .isInstanceOf(Success::class.java)
+        verify { state.callJoinInterceptor = interceptor }
+        val installsAfterCompletedJoin = interceptorInstalls
+
+        sessionFlow.value = null
+        assertThat(coordinator.join()).isInstanceOf(Success::class.java)
+        advanceUntilIdle()
+
+        assertThat(interceptorInstalls).isEqualTo(installsAfterCompletedJoin)
+        assertThat(installedProvider?.invoke()).isNull()
     }
 
     @Test
