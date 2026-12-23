@@ -169,7 +169,7 @@ class CallActivity : ComposeStreamCallActivity() {
     }
 
     /**
-     * An incoming call is accepted through [Call.acceptThenJoin], which never reaches [join], so
+     * An incoming call is accepted through [Call.acceptAndJoin], which never reaches [join], so
      * the codec chosen in Call Settings has to be applied here as well.
      */
     @StreamCallActivityDelicateApi

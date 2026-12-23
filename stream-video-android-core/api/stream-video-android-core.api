@@ -12402,6 +12402,8 @@ public final class io/getstream/video/android/core/Call {
 	public static final field Companion Lio/getstream/video/android/core/Call$Companion;
 	public fun <init> (Lio/getstream/video/android/core/StreamVideo;Ljava/lang/String;Ljava/lang/String;Lio/getstream/video/android/model/User;)V
 	public final fun accept (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun acceptAndJoin (Lio/getstream/video/android/core/CallJoinInterceptor;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun acceptAndJoin$default (Lio/getstream/video/android/core/Call;Lio/getstream/video/android/core/CallJoinInterceptor;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun blockUser (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun cleanup ()V
 	public final fun collectUserFeedback (ILjava/lang/String;Ljava/util/Map;)V

@@ -815,6 +815,28 @@ public class Call(
         callJoinInterceptor,
     )
 
+    /**
+     * Accepts an incoming ring and joins the call.
+     *
+     * Cancelling the caller does not abort accept or join. Only [leave] does. After a
+     * successful join this also answers the Telecom connection, so a recreated
+     * [android.app.Activity] is not required to finish incoming-call setup.
+     */
+    suspend fun acceptAndJoin(
+        callJoinInterceptor: CallJoinInterceptor? = null,
+    ): Result<RtcSession> = runOnCallScope {
+        when (val acceptResult = apiClient.accept()) {
+            is Result.Failure -> acceptResult
+            is Result.Success -> {
+                val joinResult = join(callJoinInterceptor = callJoinInterceptor)
+                if (joinResult is Result.Success) {
+                    TelecomCallController(clientImpl.context).onAnswer(this@Call)
+                }
+                joinResult
+            }
+        }
+    }
+
     // region End-to-end encryption
 
     @Volatile
@@ -1176,7 +1198,12 @@ public class Call(
 
     suspend fun notify(): Result<GetCallResponse> = apiClient.notify()
 
-    suspend fun accept(): Result<AcceptCallResponse> = apiClient.accept()
+    /**
+     * Accepts an incoming ring.
+     *
+     * Cancelling the caller does not abort the accept request. Only [leave] does.
+     */
+    suspend fun accept(): Result<AcceptCallResponse> = runOnCallScope { apiClient.accept() }
 
     /**
      * Runs [block] as a child of the call job. Cancelling the caller does not abort it;
