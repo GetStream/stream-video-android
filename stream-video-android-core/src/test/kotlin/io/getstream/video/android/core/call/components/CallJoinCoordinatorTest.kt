@@ -273,6 +273,7 @@ class CallJoinCoordinatorTest {
             connectivityMonitor = { mockk<CallConnectivityMonitor>(relaxed = true) },
             type = "default",
             id = "test-call",
+            teardownScope = testScope,
         )
         every { clientImpl.scope } returns testScope
         return sessions

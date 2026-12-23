@@ -98,6 +98,7 @@ class CallLifecycleManagerTest {
             connectivityMonitor = { mockk(relaxed = true) },
             type = type,
             id = id,
+            teardownScope = testScope,
         )
     }
 

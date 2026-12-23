@@ -26,10 +26,7 @@ import android.os.PowerManager.THERMAL_STATUS_NONE
 import android.os.PowerManager.THERMAL_STATUS_SEVERE
 import android.os.PowerManager.THERMAL_STATUS_SHUTDOWN
 import androidx.annotation.VisibleForTesting
-import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleObserver
-import androidx.lifecycle.LifecycleOwner
 import io.getstream.android.video.generated.models.OwnCapability
 import io.getstream.android.video.generated.models.VideoEvent
 import io.getstream.log.StreamLog
@@ -86,6 +83,8 @@ import io.getstream.video.android.core.model.MediaTrack
 import io.getstream.video.android.core.model.StreamPeerType
 import io.getstream.video.android.core.model.VideoTrack
 import io.getstream.video.android.core.model.toPeerType
+import io.getstream.video.android.core.socket.common.scope.ClientScope
+import io.getstream.video.android.core.socket.common.scope.UserScope
 import io.getstream.video.android.core.socket.common.token.TokenRepository
 import io.getstream.video.android.core.socket.sfu.state.SfuSocketState
 import io.getstream.video.android.core.toJson
@@ -102,10 +101,10 @@ import io.getstream.video.android.core.utils.debugOnly
 import io.getstream.video.android.core.utils.defaultConstraints
 import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.safeCallWithDefault
+import io.getstream.video.android.core.utils.safeSuspendingCall
 import io.getstream.video.android.core.utils.stringify
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -125,7 +124,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -712,8 +710,6 @@ public open class RtcSession internal constructor(
         MutableStateFlow<SfuSocketState>(SfuSocketState.Disconnected.Stopped)
     val sfuSocketState = _sfuSfuSocketState.asStateFlow()
 
-    private var lifecycleObserver: LifecycleObserver? = null
-
     /**
      * Check if the SDK is initialized.
      */
@@ -782,28 +778,6 @@ public open class RtcSession internal constructor(
                     "[streams] #sfu; #track; sessionId: $sessionId, trackType: $trackType, mediaStream: $track"
                 }
                 setTrack(sessionId, trackType, track)
-            }
-        }
-
-        coroutineScope.launch {
-            withContext(Dispatchers.Main) {
-                if (lifecycleObserver == null) {
-                    lifecycleObserver = object : DefaultLifecycleObserver {
-
-                        override fun onPause(owner: LifecycleOwner) {
-                            super.onPause(owner)
-                            sfuTracer.trace("onBackground", null)
-                        }
-
-                        override fun onResume(owner: LifecycleOwner) {
-                            super.onResume(owner)
-                            sfuTracer.trace("onForeground", null)
-                        }
-                    }
-                }
-                safeCall {
-                    lifecycle.addObserver(lifecycleObserver!!)
-                }
             }
         }
 
@@ -1432,12 +1406,13 @@ public open class RtcSession internal constructor(
         logger.i { "[cleanup] #sfu; #track; no args" }
 
         if (::sfuConnectionModule.isInitialized) {
-            coroutineScope.launch {
-                serialProcessor.submit("cleanupSfuConnections") {
-                    sfuConnectionModule.socketConnection.disconnect()
-                    sfuConnectionMigrationModule?.socketConnection?.disconnect()
-                    Unit
-                }
+            // Session cleanup cancels [supervisorJob] below. Disconnect on a scope that
+            // survives that cancel, otherwise the WebSocket and its observers stay up.
+            val socket = sfuConnectionModule.socketConnection
+            val migrationSocket = sfuConnectionMigrationModule?.socketConnection
+            UserScope(ClientScope()).launch {
+                safeSuspendingCall { socket.disconnect() }
+                safeSuspendingCall { migrationSocket?.disconnect() }
             }
         }
         sfuConnectionMigrationModule = null
@@ -1457,17 +1432,6 @@ public open class RtcSession internal constructor(
 
         subscriber.value = null
         publisher.value = null
-
-        coroutineScope.launch {
-            withContext(Dispatchers.Main) {
-                if (lifecycleObserver != null) {
-                    safeCall {
-                        lifecycle.removeObserver(lifecycleObserver!!)
-                    }
-                    lifecycleObserver = null
-                }
-            }
-        }
 
         mediaScope.cancel()
         hasJoinedSfu.set(false)

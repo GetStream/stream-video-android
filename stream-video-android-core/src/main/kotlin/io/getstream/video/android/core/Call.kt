@@ -522,6 +522,7 @@ public class Call(
         connectivityMonitor = { connectivityMonitor },
         type = type,
         id = id,
+        teardownScope = UserScope(ClientScope()),
     )
 
     @Volatile

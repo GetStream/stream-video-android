@@ -266,6 +266,19 @@ class SfuSocketTest {
         }
 
     @Test
+    fun `disconnect closes the websocket and stays disconnected by request`() = runTest {
+        val fixture = createFixture()
+        connectAndEstablish(fixture)
+
+        fixture.socket.disconnect()
+        runCurrent()
+
+        io.mockk.verify { fixture.webSocket.close(DISPOSE_SOCKET_RECONNECT, any()) }
+        assertThat(fixture.socket.state().value)
+            .isEqualTo(SfuSocketState.Disconnected.DisconnectedByRequest)
+    }
+
+    @Test
     fun `unexpected close after disconnect stays in DisconnectedByRequest`() = runTest {
         val fixture = createFixture()
         connectAndEstablish(fixture)

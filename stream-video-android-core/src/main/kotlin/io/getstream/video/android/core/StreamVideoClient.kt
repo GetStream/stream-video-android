@@ -18,8 +18,12 @@ package io.getstream.video.android.core
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.os.Handler
+import android.os.Looper
 import androidx.collection.LruCache
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import io.getstream.android.push.PushDevice
 import io.getstream.android.push.PushDeviceIdType
 import io.getstream.android.video.generated.models.AcceptCallRequest
@@ -274,13 +278,18 @@ internal class StreamVideoClient internal constructor(
     }
 
     override fun cleanup() {
+        cleanedUp = true
+        runOnMain { lifecycle.removeObserver(foregroundObserver) }
+        // Leave while the client scope is still alive so call teardown can run.
+        val activeCall = state.activeCall.value
+        activeCall?.leave(
+            CallLeaveReason.SdkDriven(cause = SdkCause.CLIENT_CLEANUP),
+        )
         // remove all cached calls
         calls.clear()
         destroyedCalls.evictAll()
         // stop all running coroutines
         scope.cancel()
-        // call cleanup on the active call
-        val activeCall = state.activeCall.value
         // Stop the call service if it was running
 
         val callConfig = callServiceConfigRegistry.get(activeCall?.type ?: ANY_MARKER)
@@ -296,11 +305,17 @@ internal class StreamVideoClient internal constructor(
                 }
             }
         }
-        activeCall?.leave(
-            CallLeaveReason.SdkDriven(cause = SdkCause.CLIENT_CLEANUP),
-        )
         audioExecutionContext.release()
         analytics.coordinatorAnalytics.endObserver()
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        val mainLooper = runCatching { Looper.getMainLooper() }.getOrNull() ?: return
+        if (Looper.myLooper() == mainLooper) {
+            block()
+        } else {
+            Handler(mainLooper).post(block)
+        }
     }
 
     /**
@@ -486,7 +501,33 @@ internal class StreamVideoClient internal constructor(
         coordinatorConnectionModule.socketConnection.connect(user)
     }
 
+    /**
+     * One process-lifecycle observer for the client. It records foreground and background traces
+     * on whichever call is active at that moment, and it does not hold a call session.
+     */
+    private val foregroundObserver = object : DefaultLifecycleObserver {
+        override fun onPause(owner: LifecycleOwner) {
+            state.activeCall.value?.session?.value?.sfuTracer?.trace("onBackground", null)
+        }
+
+        override fun onResume(owner: LifecycleOwner) {
+            state.activeCall.value?.session?.value?.sfuTracer?.trace("onForeground", null)
+        }
+    }
+
+    /** Set before the observer is removed, so a late main-thread add cannot re-register. */
+    @Volatile
+    private var cleanedUp = false
+
     init {
+        // Lifecycle registration has to run on the main thread. Unit tests without a main looper
+        // skip it; the observer only matters in a running app.
+        runOnMain {
+            if (!cleanedUp) {
+                lifecycle.addObserver(foregroundObserver)
+            }
+        }
+
         // listen to socket events and errors
         scope.launch(CoroutineName("init#coordinatorSocket.events.collect")) {
             coordinatorConnectionModule.socketConnection.events().collect {
