@@ -1924,6 +1924,43 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `cancelled bare join does not clear a completed waiter's interceptor`() = runTest(
+        testDispatcher,
+    ) {
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        coEvery { mockSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+        val coordinator = coordinator()
+        val interceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+        assertThat(coordinator.join(callJoinInterceptor = interceptor))
+            .isInstanceOf(Success::class.java)
+        verify { state.callJoinInterceptor = interceptor }
+
+        sessionFlow.value = null
+        val connectGate = CompletableDeferred<Unit>()
+        coEvery { mockSession.connectInternal() } coAnswers {
+            connectGate.await()
+            SfuConnectionResult.Success
+        }
+        coEvery { mockSession.connectInternal(any(), any()) } coAnswers {
+            connectGate.await()
+            SfuConnectionResult.Success
+        }
+
+        val bareJoin = async { coordinator.join() }
+        runCurrent()
+        bareJoin.cancel()
+        runCurrent()
+        assertFailsWith<CancellationException> { bareJoin.await() }
+        verify(exactly = 0) { state.callJoinInterceptor = null }
+        verify { state.callJoinInterceptor = interceptor }
+
+        connectGate.complete(Unit)
+        advanceUntilIdle()
+    }
+
+    @Test
     fun `joinAndRing coalesced onto an in-flight join still rings members and registers outgoing call`() =
         runTest(testDispatcher) {
             val callSettings = mockk<CallSettingsResponse>(relaxed = true)

@@ -170,6 +170,7 @@ internal class CallJoinCoordinator(
     private val interceptorWaiters = CopyOnWriteArrayList<InterceptorWaiter>()
     private val interceptorWaiterSeq = AtomicLong(0)
     private val interceptorLock = Any()
+    private var frozenJoinInterceptor: CallJoinInterceptor? = null
 
     private data class InterceptorWaiter(
         val seq: Long,
@@ -326,7 +327,7 @@ internal class CallJoinCoordinator(
         // waiter keeps its interceptor after it is removed and a later coalesced waiter is
         // still live. Live selection is already written into state on registration and on
         // cancelled-waiter removal.
-        return state.callJoinInterceptor ?: selectedJoinInterceptor()
+        return frozenJoinInterceptor ?: state.callJoinInterceptor ?: selectedJoinInterceptor()
     }
 
     private fun syncCallJoinInterceptor(allowClear: Boolean = false) {
@@ -336,8 +337,14 @@ internal class CallJoinCoordinator(
             // it when no live waiter still supplies one.
             val selected = selectedJoinInterceptor()
             when {
-                selected != null -> state.callJoinInterceptor = selected
-                allowClear -> state.callJoinInterceptor = null
+                selected != null -> {
+                    frozenJoinInterceptor = selected
+                    state.callJoinInterceptor = selected
+                }
+                allowClear -> {
+                    frozenJoinInterceptor = null
+                    state.callJoinInterceptor = null
+                }
             }
             state.callJoinInterceptorProvider = { resolveCallJoinInterceptor() }
         }
@@ -362,9 +369,12 @@ internal class CallJoinCoordinator(
             synchronized(interceptorLock) {
                 interceptorWaiters.remove(waiter)
             }
-            // Re-sync only when this waiter was cancelled. A completed waiter must not
-            // hand the interceptor to a later coalesced caller.
-            if (waiter.job.isCancelled) {
+            // Re-sync only when this cancelled waiter installed the stored interceptor.
+            // A cancelled bare join() must not erase an earlier completed waiter's value.
+            if (waiter.job.isCancelled &&
+                waiter.interceptor != null &&
+                frozenJoinInterceptor === waiter.interceptor
+            ) {
                 syncCallJoinInterceptor(allowClear = true)
             }
         }
