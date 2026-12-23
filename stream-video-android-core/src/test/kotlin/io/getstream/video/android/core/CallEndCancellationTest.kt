@@ -139,6 +139,32 @@ class CallEndCancellationTest {
         }
 
     @Test
+    fun `client cleanup after caller cancel still ends the call`() = runTest(testDispatcher) {
+        val endGate = CompletableDeferred<Unit>()
+        var endCalls = 0
+        coEvery { mockClientImpl.endCall(any(), any()) } coAnswers {
+            endCalls += 1
+            if (endCalls == 1) {
+                endGate.await()
+            }
+            Result.Success(Unit)
+        }
+
+        val ending = async { call.end() }
+        runCurrent()
+        ending.cancel()
+        runCurrent()
+        testScope.cancel()
+        runCurrent()
+        endGate.complete(Unit)
+        advanceUntilIdle()
+
+        coVerify(atLeast = 1) { mockClientImpl.endCall("default", "test-call") }
+        assertThat(call.state.connection.value)
+            .isEqualTo(RealtimeConnection.Disconnected)
+    }
+
+    @Test
     fun `client cleanup while endCall is suspended leaves once and retries the end request`() =
         runTest(testDispatcher) {
             val endGate = CompletableDeferred<Unit>()

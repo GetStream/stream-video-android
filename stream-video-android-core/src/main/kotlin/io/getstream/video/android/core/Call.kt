@@ -1052,8 +1052,6 @@ public class Call(
      * This runs on the client scope because [leave] cancels the call scope during teardown.
      */
     suspend fun end(): Result<Unit> {
-        val started = AtomicBoolean(false)
-
         suspend fun finishEndOnCaller(): Result<Unit> =
             withContext(NonCancellable) { lifecycle.end() }
 
@@ -1063,25 +1061,26 @@ public class Call(
             // never runs, so finish end + leave on the caller instead of dropping teardown.
             return finishEndOnCaller()
         }
+        val ending = clientImpl.scope.async { lifecycle.end() }
         return try {
-            clientImpl.scope.async {
-                started.set(true)
-                lifecycle.end()
-            }.await()
+            // Keep waiting after the caller is cancelled. Otherwise a later client cleanup
+            // can abort the orphaned end request with nobody left to retry it.
+            withContext(NonCancellable) { ending.await() }
         } catch (ce: CancellationException) {
             val clientInactive = clientImpl.scope.coroutineContext[Job]?.isActive == false
             if (clientInactive) {
                 // Client cleanup can cancel the scope after the isActive check and before the
                 // async body runs. Finish teardown even if the caller is also cancelled.
                 withContext(NonCancellable) {
-                    if (!started.get() || !lifecycle.hasLeaveStarted()) {
-                        lifecycle.end()
-                    } else {
-                        // The cancelled async already left locally. Retry only the end request
-                        // so this catch does not send a second endCall after a completed first
-                        // lifecycle.end(). If the first request was cancelled mid-flight, this
-                        // retry is what still ends the call on the server.
-                        clientImpl.endCall(type, id)
+                    val completed = lifecycle.endCallResult()
+                    when {
+                        completed != null -> completed
+                        !lifecycle.hasLeaveStarted() -> lifecycle.end()
+                        else -> {
+                            // The cancelled async already left locally. Retry only the end
+                            // request when the first endCall never returned.
+                            clientImpl.endCall(type, id)
+                        }
                     }
                 }
             } else {

@@ -95,6 +95,12 @@ internal class CallLifecycleManager(
      */
     fun hasLeaveStarted(): Boolean = atomicLeave.hasBeenCalled
 
+    /** Result of the in-flight or completed [end] request, or null if it never returned. */
+    @Volatile
+    private var completedEndCall: Result<Unit>? = null
+
+    fun endCallResult(): Result<Unit>? = completedEndCall
+
     /**
      * Runs [block] without interleaving it with [leave]. Playback install uses this: it does not
      * suspend, so cancelling the call scope cannot stop it from running after leave has started.
@@ -162,7 +168,9 @@ internal class CallLifecycleManager(
         // Local leave must still run if the end request is cancelled. apiCall rethrows
         // CancellationException, and skipping leave would keep capture and audio routing up.
         try {
-            return clientImpl.endCall(type, id)
+            val result = clientImpl.endCall(type, id)
+            completedEndCall = result
+            return result
         } finally {
             leave(
                 CallLeaveReason.SdkDriven(
