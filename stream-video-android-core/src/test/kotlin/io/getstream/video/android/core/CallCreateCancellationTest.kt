@@ -214,7 +214,7 @@ class CallCreateCancellationTest {
         createGate.complete(Unit)
         advanceUntilIdle()
 
-        creating.await()
+        assertThat(creating.await()).isInstanceOf(Result.Failure::class.java)
         assertThat(call.state.ringId()).isNull()
         assertThat(ringingCall.value).isNull()
         verify(exactly = 0) { clientState.addRingingCall(any(), any()) }
