@@ -47,6 +47,7 @@ import io.getstream.android.video.generated.models.UpdateCallRequest
 import io.getstream.android.video.generated.models.UpdateCallResponse
 import io.getstream.android.video.generated.models.UpdateUserPermissionsResponse
 import io.getstream.log.taggedLogger
+import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.CreateCallOptions
@@ -226,7 +227,13 @@ internal class CallApiClient(
         if (shouldAwaitOutgoingTelecom && !hasLeaveStarted()) {
             callRegistry.awaitOutgoingTelecomRegistration()
         }
-        return response
+        // A rejected-session response can leave() inside updateFromResponse. Returning the
+        // HTTP success would race cleanup cancelling the call job, so pin Failure instead.
+        return if (hasLeaveStarted()) {
+            Result.Failure(Error.GenericError("Call was left before create finished"))
+        } else {
+            response
+        }
     }
 
     suspend fun update(

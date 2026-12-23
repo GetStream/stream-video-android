@@ -122,7 +122,11 @@ internal class CallLifecycleManager(
     }
 
     private fun internalLeave(reason: CallLeaveReason) = atomicLeave {
-        onLeaveStarted()
+        // Clear accept caches under the same lock as the post-accept cache writes, so a
+        // finishing accept cannot repopulate them after leave has started.
+        synchronized(leaveLock) {
+            onLeaveStarted()
+        }
         // Barrier only, see [leaveLock]: waits out a grant that is mid-install.
         synchronized(leaveLock) { }
         stopConnectionMonitors()

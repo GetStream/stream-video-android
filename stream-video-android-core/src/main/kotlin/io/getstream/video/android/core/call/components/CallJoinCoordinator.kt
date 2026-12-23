@@ -181,6 +181,7 @@ internal class CallJoinCoordinator(
         enableHlsPlayback: Boolean = false,
         callJoinInterceptor: CallJoinInterceptor? = null,
         reportJoinStart: Boolean = true,
+        resetLeaveGuard: Boolean = true,
     ): Result<RtcSession> {
         val result = joinWithFlight(
             create = create,
@@ -192,6 +193,7 @@ internal class CallJoinCoordinator(
             callJoinInterceptor = callJoinInterceptor,
             initializeMedia = true,
             reportJoinStart = reportJoinStart,
+            resetLeaveGuard = resetLeaveGuard,
         )
         // If this join coalesced onto a joinAndRing leader whose caller was cancelled before
         // completing ring/media setup, finish media initialization for this live session.
@@ -219,6 +221,7 @@ internal class CallJoinCoordinator(
         callJoinInterceptor: CallJoinInterceptor? = null,
         initializeMedia: Boolean = true,
         reportJoinStart: Boolean = true,
+        resetLeaveGuard: Boolean = true,
     ): Result<RtcSession> {
         if (reportJoinStart) {
             callAnalytics.joinAnalytics.onJoinFunctionStart()
@@ -260,6 +263,7 @@ internal class CallJoinCoordinator(
                     hintHighScaleLivestreamPublisher,
                     enableHlsPlayback,
                     initializeMedia = initializeMedia,
+                    resetLeaveGuard = resetLeaveGuard,
                 )
             } finally {
                 // Freeze the live selection onto CallState before the flight is removed.
@@ -309,6 +313,7 @@ internal class CallJoinCoordinator(
         hintHighScaleLivestreamPublisher: Boolean?,
         enableHlsPlayback: Boolean,
         initializeMedia: Boolean,
+        resetLeaveGuard: Boolean = true,
     ): Result<RtcSession> {
         // Subsequent join() calls while a session is live return that session instead of
         // building a second one. [joinInternal] repeats the same check for direct callers.
@@ -318,9 +323,14 @@ internal class CallJoinCoordinator(
             return Success(existing)
         }
 
+        if (!resetLeaveGuard && lifecycle.hasLeaveStarted()) {
+            return Failure(Error.GenericError("Call was left before join started"))
+        }
         // Before any suspend: a leave that lands while this join waits (guest token, audio
         // factory, coordinator request) must stay visible to the checks below, not be reset.
-        lifecycle.resetLeaveGuard()
+        if (resetLeaveGuard) {
+            lifecycle.resetLeaveGuard()
+        }
         pendingDeferredMediaInit.set(false)
 
         // Live-select before any suspend so coalesced waiters and SFU observers see the
