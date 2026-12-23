@@ -28,6 +28,8 @@ import io.getstream.video.android.core.call.scope.ScopeProvider
 import io.getstream.video.android.core.model.PlaybackType
 import io.getstream.video.android.core.utils.AtomicUnitCall
 import io.getstream.video.android.core.utils.safeCall
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 
@@ -176,7 +178,11 @@ internal class CallLifecycleManager(
         // Local leave must still run if the end request is cancelled. apiCall rethrows
         // CancellationException, and skipping leave would keep capture and audio routing up.
         try {
+            completedEndCall = null
             val result = clientImpl.endCall(type, id)
+            // apiCall can turn cancellation into Result.Failure. Do not record that as a
+            // completed end request, or the client-side retry will skip the second endCall.
+            currentCoroutineContext().ensureActive()
             completedEndCall = result
             return result
         } finally {

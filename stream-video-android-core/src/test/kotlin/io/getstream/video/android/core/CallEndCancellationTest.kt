@@ -17,6 +17,7 @@
 package io.getstream.video.android.core
 
 import com.google.common.truth.Truth.assertThat
+import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
 import io.getstream.video.android.core.internal.network.NetworkStateProvider
@@ -148,7 +149,12 @@ class CallEndCancellationTest {
         coEvery { mockClientImpl.endCall(any(), any()) } coAnswers {
             endCalls += 1
             if (endCalls == 1) {
-                endGate.await()
+                try {
+                    endGate.await()
+                } catch (ce: CancellationException) {
+                    // Match apiCall: cancellation becomes Result.Failure instead of throwing.
+                    return@coAnswers Result.Failure(Error.GenericError("end cancelled"))
+                }
             }
             Result.Success(Unit)
         }
@@ -162,7 +168,7 @@ class CallEndCancellationTest {
         endGate.complete(Unit)
         advanceUntilIdle()
 
-        coVerify(atLeast = 1) { mockClientImpl.endCall("default", "test-call") }
+        coVerify(exactly = 2) { mockClientImpl.endCall("default", "test-call") }
         assertThat(call.state.connection.value)
             .isEqualTo(RealtimeConnection.Disconnected)
     }
@@ -175,7 +181,11 @@ class CallEndCancellationTest {
             coEvery { mockClientImpl.endCall(any(), any()) } coAnswers {
                 endCalls += 1
                 if (endCalls == 1) {
-                    endGate.await()
+                    try {
+                        endGate.await()
+                    } catch (ce: CancellationException) {
+                        return@coAnswers Result.Failure(Error.GenericError("end cancelled"))
+                    }
                 }
                 Result.Success(Unit)
             }
