@@ -625,6 +625,11 @@ internal class CallJoinCoordinator(
         members: List<String>,
     ): Result<RtcSession> {
         logger.d { "[joinAndRing] Joined #ringing; #track; ring: $members" }
+        if (lifecycle.hasLeaveStarted()) {
+            pendingDeferredMediaInit.set(false)
+            logger.i { "[joinAndRing] Leave started before ring — skipping ring" }
+            return Failure(Error.GenericError("Call left during joinAndRing"))
+        }
         if (!joinAndRingDidRing.get()) {
             val ringResult = apiClient.ring(RingCallRequest(isVideoEnabled(), members))
             // Cancellation must propagate. Treating it as ring failure would leave the call.

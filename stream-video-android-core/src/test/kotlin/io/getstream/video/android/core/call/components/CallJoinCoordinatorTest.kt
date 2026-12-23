@@ -1631,6 +1631,35 @@ class CallJoinCoordinatorTest {
         }
 
     @Test
+    fun `leave during join skips ring after the joinAndRing waiter is cancelled`() =
+        runTest(testDispatcher) {
+            val joinGate = CompletableDeferred<Unit>()
+            coEvery {
+                apiClient.joinRequest(
+                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                )
+            } coAnswers {
+                joinGate.await()
+                Success(mockJoinResponse)
+            }
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            var leaveStarted = false
+            every { lifecycle.hasLeaveStarted() } answers { leaveStarted }
+
+            val ringJoin = async { coordinator().joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            ringJoin.cancel()
+            runCurrent()
+            leaveStarted = true
+            joinGate.complete(Unit)
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { apiClient.ring(any<RingCallRequest>()) }
+            verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
+        }
+
+    @Test
     fun `cancelling joinAndRing during ring does not leave the call`() = runTest(testDispatcher) {
         val callSettings = mockk<CallSettingsResponse>(relaxed = true)
         every { state.settings } returns MutableStateFlow(callSettings)
