@@ -107,8 +107,11 @@ import io.getstream.video.android.model.User
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -676,7 +679,12 @@ public class Call(
     /** Basic crud operations */
     suspend fun get(): Result<GetCallResponse> = apiClient.get()
 
-    /** Create a call. You can create a call client side, many apps prefer to do this server side though */
+    /**
+     * Create a call. You can create a call client side, many apps prefer to do this server side though.
+     *
+     * Cancelling the caller does not abort create. Only [leave] does. When [ring] is true,
+     * outgoing ring registration and the Telecom wait still finish after the caller is gone.
+     */
     suspend fun create(
         memberIds: List<String>? = null,
         members: List<MemberRequest>? = null,
@@ -687,17 +695,19 @@ public class Call(
         ring: Boolean = false,
         notify: Boolean = false,
         video: Boolean? = null,
-    ): Result<GetOrCreateCallResponse> = apiClient.create(
-        memberIds = memberIds,
-        members = members,
-        custom = custom,
-        settings = settings,
-        startsAt = startsAt,
-        team = team,
-        ring = ring,
-        notify = notify,
-        video = video,
-    )
+    ): Result<GetOrCreateCallResponse> = runOnCallScope {
+        apiClient.create(
+            memberIds = memberIds,
+            members = members,
+            custom = custom,
+            settings = settings,
+            startsAt = startsAt,
+            team = team,
+            ring = ring,
+            notify = notify,
+            video = video,
+        )
+    }
 
     /** Update a call */
     suspend fun update(
@@ -1167,6 +1177,15 @@ public class Call(
     suspend fun notify(): Result<GetCallResponse> = apiClient.notify()
 
     suspend fun accept(): Result<AcceptCallResponse> = apiClient.accept()
+
+    /**
+     * Runs [block] as a child of the call job. Cancelling the caller does not abort it;
+     * [leave] does.
+     */
+    private suspend fun <T> runOnCallScope(block: suspend () -> T): T {
+        val workScope = CoroutineScope(currentCoroutineContext().minusKey(Job) + supervisorJob)
+        return workScope.async { block() }.await()
+    }
 
     /**
      * Should outlive both the call scope and the service scope and needs to be executed in the client-level scope.
