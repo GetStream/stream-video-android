@@ -388,6 +388,25 @@ class StreamVideoClientTest {
         )
     }
 
+    @Test
+    fun `apiCall rethrows cancellation while the request is suspended`() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val hold = CompletableDeferred<String>()
+        val running = async {
+            client.apiCall {
+                started.complete(Unit)
+                hold.await()
+            }
+        }
+        started.await()
+        running.cancel()
+        val thrown = runCatching { running.await() }.exceptionOrNull()
+        assertTrue(
+            thrown is kotlinx.coroutines.CancellationException,
+            "expected cancellation while suspended, got $thrown",
+        )
+    }
+
     // Guest setup throws inside its own job. connectAsync must turn that into Result.Failure.
     // Failing the Deferred instead escapes the caller, which then reports init as successful.
     @Test

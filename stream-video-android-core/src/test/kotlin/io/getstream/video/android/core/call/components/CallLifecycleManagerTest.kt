@@ -38,6 +38,7 @@ import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -57,6 +58,7 @@ class CallLifecycleManagerTest {
     private lateinit var activeCallFlow: MutableStateFlow<Call?>
     private lateinit var media: CallMediaManager
     private lateinit var callRegistry: ClientCallRegistry
+    private lateinit var clientImpl: StreamVideoClient
     private val hlsPlaybackStateFlow = MutableStateFlow<HlsPlaybackState?>(null)
     private val hlsPlaybackErrorFlow = MutableStateFlow<HlsPlaybackError?>(null)
 
@@ -80,7 +82,7 @@ class CallLifecycleManagerTest {
     ): CallLifecycleManager {
         val clientState = mockk<ClientState>(relaxed = true)
         every { clientState.activeCall } returns activeCallFlow
-        val clientImpl = mockk<StreamVideoClient>(relaxed = true)
+        clientImpl = mockk(relaxed = true)
         every { clientImpl.scope } returns testScope
         every { clientImpl.state } returns clientState
         return CallLifecycleManager(
@@ -332,5 +334,23 @@ class CallLifecycleManagerTest {
         manager().leave("user")
 
         verify(exactly = 1) { state.clearRingId() }
+    }
+
+    @Test
+    fun `cancelled end still leaves the call locally`() = runTest(testDispatcher) {
+        val lifecycle = manager()
+        val endGate = CompletableDeferred<Unit>()
+        coEvery { clientImpl.endCall(any(), any()) } coAnswers {
+            endGate.await()
+            io.getstream.result.Result.Success(Unit)
+        }
+
+        val ending = launch { lifecycle.end() }
+        runCurrent()
+        ending.cancel()
+        advanceUntilIdle()
+
+        verify(exactly = 1) { media.disableLocalCapture() }
+        verify(exactly = 1) { callRegistry.detach() }
     }
 }
