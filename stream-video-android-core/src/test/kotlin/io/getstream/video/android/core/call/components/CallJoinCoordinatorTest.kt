@@ -2125,6 +2125,115 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `cancelled owner yields the earliest completed interceptor`() = runTest(testDispatcher) {
+        val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+        every { state.settings } returns MutableStateFlow(callSettings)
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        coEvery { mockSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+        val ringGate = CompletableDeferred<Unit>()
+        coEvery { apiClient.ring(any<RingCallRequest>()) } coAnswers {
+            ringGate.await()
+            Success(mockk<RingCallResponse>(relaxed = true))
+        }
+        var installedInterceptor: CallJoinInterceptor? = null
+        var installedProvider: (() -> CallJoinInterceptor?)? = null
+        every { state.callJoinInterceptor = any() } answers {
+            installedInterceptor = firstArg()
+        }
+        every { state.callJoinInterceptor } answers { installedInterceptor }
+        every { state.callJoinInterceptorProvider = any() } answers {
+            installedProvider = firstArg()
+        }
+        val coordinator = coordinator()
+        val firstInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+        val secondInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+        val thirdInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+        val first = async {
+            coordinator.joinAndRing(
+                members = listOf("u1"),
+                callJoinInterceptor = firstInterceptor,
+            )
+        }
+        runCurrent()
+        assertThat(coordinator.join(callJoinInterceptor = secondInterceptor))
+            .isInstanceOf(Success::class.java)
+        assertThat(coordinator.join(callJoinInterceptor = thirdInterceptor))
+            .isInstanceOf(Success::class.java)
+        first.cancel()
+        val resolvedBeforeFinally = installedProvider?.invoke() ?: installedInterceptor
+        assertThat(resolvedBeforeFinally).isSameInstanceAs(secondInterceptor)
+        runCurrent()
+        assertFailsWith<CancellationException> { first.await() }
+
+        assertThat(installedInterceptor).isSameInstanceAs(secondInterceptor)
+        val resolved = installedProvider?.invoke() ?: installedInterceptor
+        assertThat(resolved).isSameInstanceAs(secondInterceptor)
+
+        ringGate.complete(Unit)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `cancelled owner keeps an earlier completed interceptor over a later live waiter`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { mockSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+            val ringGate = CompletableDeferred<Unit>()
+            coEvery { apiClient.ring(any<RingCallRequest>()) } coAnswers {
+                ringGate.await()
+                Success(mockk<RingCallResponse>(relaxed = true))
+            }
+            var installedInterceptor: CallJoinInterceptor? = null
+            var installedProvider: (() -> CallJoinInterceptor?)? = null
+            every { state.callJoinInterceptor = any() } answers {
+                installedInterceptor = firstArg()
+            }
+            every { state.callJoinInterceptor } answers { installedInterceptor }
+            every { state.callJoinInterceptorProvider = any() } answers {
+                installedProvider = firstArg()
+            }
+            val coordinator = coordinator()
+            val firstInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+            val secondInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+            val thirdInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+            val first = async {
+                coordinator.joinAndRing(
+                    members = listOf("u1"),
+                    callJoinInterceptor = firstInterceptor,
+                )
+            }
+            runCurrent()
+            assertThat(coordinator.join(callJoinInterceptor = secondInterceptor))
+                .isInstanceOf(Success::class.java)
+            val laterRing = async {
+                coordinator.joinAndRing(
+                    members = listOf("u1"),
+                    callJoinInterceptor = thirdInterceptor,
+                )
+            }
+            runCurrent()
+            first.cancel()
+            val resolvedBeforeFinally = installedProvider?.invoke() ?: installedInterceptor
+            assertThat(resolvedBeforeFinally).isSameInstanceAs(secondInterceptor)
+            runCurrent()
+            assertFailsWith<CancellationException> { first.await() }
+
+            assertThat(installedInterceptor).isSameInstanceAs(secondInterceptor)
+            val resolved = installedProvider?.invoke() ?: installedInterceptor
+            assertThat(resolved).isSameInstanceAs(secondInterceptor)
+
+            ringGate.complete(Unit)
+            laterRing.await()
+            advanceUntilIdle()
+        }
+
+    @Test
     fun `cancelled bare join does not clear a completed waiter's interceptor`() = runTest(
         testDispatcher,
     ) {
