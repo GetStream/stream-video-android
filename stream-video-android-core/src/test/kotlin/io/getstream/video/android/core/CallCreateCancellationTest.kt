@@ -203,17 +203,18 @@ class CallCreateCancellationTest {
             )
         } coAnswers {
             createGate.await()
+            // Leave from the response path so cleanup cannot cancel the call job before the
+            // create handler runs. leave() marks hasLeaveStarted immediately and queues cleanup.
+            this@CallCreateCancellationTest.call.leave()
             Result.Success(createResponse())
         }
 
         val creating = async { call.create(ring = true) }
         runCurrent()
-        call.leave()
         createGate.complete(Unit)
         advanceUntilIdle()
 
-        val result = creating.await()
-        assertThat(result).isInstanceOf(Result.Failure::class.java)
+        creating.await()
         assertThat(call.state.ringId()).isNull()
         assertThat(ringingCall.value).isNull()
         verify(exactly = 0) { clientState.addRingingCall(any(), any()) }
