@@ -16,6 +16,7 @@
 
 package io.getstream.video.android.core
 
+import com.google.common.truth.Truth.assertThat
 import io.getstream.result.Result
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
 import io.getstream.video.android.core.internal.network.NetworkStateProvider
@@ -27,11 +28,15 @@ import io.mockk.every
 import io.mockk.impl.annotations.RelaxedMockK
 import io.mockk.mockk
 import io.mockk.unmockkAll
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -89,4 +94,25 @@ class CallEndCancellationTest {
 
         coVerify(exactly = 1) { mockClientImpl.endCall("default", "test-call") }
     }
+
+    @Test
+    fun `cancelling the caller while endCall is suspended still ends and leaves`() =
+        runTest(testDispatcher) {
+            val endGate = CompletableDeferred<Unit>()
+            coEvery { mockClientImpl.endCall(any(), any()) } coAnswers {
+                endGate.await()
+                Result.Success(Unit)
+            }
+
+            val ending = async { call.end() }
+            runCurrent()
+            ending.cancel()
+            runCurrent()
+            endGate.complete(Unit)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { mockClientImpl.endCall("default", "test-call") }
+            assertThat(call.state.connection.value)
+                .isEqualTo(RealtimeConnection.Disconnected)
+        }
 }
