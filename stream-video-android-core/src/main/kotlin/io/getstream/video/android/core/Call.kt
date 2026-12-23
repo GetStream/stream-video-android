@@ -171,6 +171,8 @@ public class Call(
 
     private val acceptFlight = StreamRefCountedSingleFlightProcessor(scope)
     private val acceptJoinAnswerFlight = StreamRefCountedSingleFlightProcessor(scope)
+    private val acceptedOnce = AtomicReference<Result.Success<AcceptCallResponse>?>(null)
+    private val answeredJoin = AtomicReference<Result.Success<RtcSession>?>(null)
 
     /** Delegate that owns the live RTC session state and reconnect bookkeeping. */
     private val sessionManager = CallSessionManager()
@@ -855,11 +857,19 @@ public class Call(
     }
 
     private suspend fun acceptOnce(): Result<AcceptCallResponse> {
+        acceptedOnce.get()?.let { return it }
         return acceptFlight.run(
             key = "accept",
             cancelIfLastWaiter = false,
         ) {
-            apiClient.accept()
+            acceptedOnce.get()?.let { return@run it }
+            when (val result = apiClient.accept()) {
+                is Result.Success -> {
+                    acceptedOnce.set(result)
+                    result
+                }
+                else -> result
+            }
         }.fold(
             onSuccess = { it },
             onFailure = { error ->
@@ -874,6 +884,7 @@ public class Call(
     }
 
     private fun startAcceptJoinAndAnswer() {
+        if (answeredJoin.get() != null) return
         // UNDISPATCHED so accept starts before this waiter awaits it; otherwise a fast
         // accept can finish and drop the flight before the call-scoped job attaches.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -881,6 +892,7 @@ public class Call(
                 key = "acceptJoinAnswer",
                 cancelIfLastWaiter = false,
             ) {
+                answeredJoin.get()?.let { return@run it }
                 when (val acceptResult = acceptOnce()) {
                     is Result.Failure -> Failure(
                         Error.GenericError(acceptResult.value.message),
@@ -889,12 +901,18 @@ public class Call(
                         val joinResult = join(callJoinInterceptor = null)
                         if (joinResult is Result.Success) {
                             TelecomCallController(clientImpl.context).onAnswer(this@Call)
+                            answeredJoin.set(joinResult)
                         }
                         joinResult
                     }
                 }
             }
         }
+    }
+
+    private fun clearIncomingAcceptState() {
+        acceptedOnce.set(null)
+        answeredJoin.set(null)
     }
 
     // region End-to-end encryption
@@ -996,11 +1014,13 @@ public class Call(
 
     @InternalStreamVideoApi
     fun leave(reason: CallLeaveReason) {
+        clearIncomingAcceptState()
         detachE2EEManager()
         lifecycle.leave(reason)
     }
 
     fun leave(reason: String = "user") {
+        clearIncomingAcceptState()
         detachE2EEManager()
         lifecycle.leave(reason)
     }
@@ -1248,6 +1268,7 @@ public class Call(
     }
 
     fun cleanup() {
+        clearIncomingAcceptState()
         lifecycle.cleanup()
     }
 
