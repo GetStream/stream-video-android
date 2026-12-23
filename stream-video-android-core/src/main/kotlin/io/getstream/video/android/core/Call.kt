@@ -359,6 +359,7 @@ public class Call(
         sessionManager = sessionManager,
         e2eeRequested = { e2eeManager != null },
         hasLeaveStarted = { lifecycle.hasLeaveStarted() },
+        withLeaveLock = { block -> lifecycle.withLeaveLock(block) },
     )
 
     /**

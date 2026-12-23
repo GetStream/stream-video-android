@@ -191,4 +191,31 @@ class CallCreateCancellationTest {
         assertThat(ringingCall.value).isNull()
         verify(exactly = 0) { clientState.addRingingCall(any(), any()) }
     }
+
+    @Test
+    fun `leave during create does not restore ring id or re-register the ring`() = runTest(
+        testDispatcher,
+    ) {
+        val createGate = CompletableDeferred<Unit>()
+        coEvery {
+            mockClientImpl.getOrCreateCall(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            )
+        } coAnswers {
+            createGate.await()
+            Result.Success(createResponse())
+        }
+
+        val creating = async { call.create(ring = true) }
+        runCurrent()
+        call.leave()
+        createGate.complete(Unit)
+        advanceUntilIdle()
+
+        val result = creating.await()
+        assertThat(result).isInstanceOf(Result.Failure::class.java)
+        assertThat(call.state.ringId()).isNull()
+        assertThat(ringingCall.value).isNull()
+        verify(exactly = 0) { clientState.addRingingCall(any(), any()) }
+    }
 }
