@@ -534,6 +534,26 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `join that keeps the leave guard fails after leave even if the session is still live`() =
+        runTest(testDispatcher) {
+            val existing = mockk<RtcSession>(relaxed = true)
+            sessionFlow.value = existing
+            connectionFlow.value = RealtimeConnection.Connected
+            every { lifecycle.hasLeaveStarted() } returns true
+
+            val result = coordinator().join(resetLeaveGuard = false)
+            advanceUntilIdle()
+
+            assertThat(result).isInstanceOf(Failure::class.java)
+            assertThat(sessionFlow.value).isSameInstanceAs(existing)
+            coVerify(exactly = 0) {
+                apiClient.joinRequest(
+                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                )
+            }
+        }
+
+    @Test
     fun `join reports JoinInitiated even when the call scope is already cancelled`() = runTest(
         testDispatcher,
     ) {

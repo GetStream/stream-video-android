@@ -910,10 +910,10 @@ public class Call(
                         // A cancelled waiter that never reaches join leaves the claim open
                         // for this call-scoped join.
                         val joinResult = joinAfterAccept(callJoinInterceptor = null)
-                        if (joinResult is Result.Success && !lifecycle.hasLeaveStarted()) {
-                            TelecomCallController(clientImpl.context).onAnswer(this@Call)
+                        if (joinResult is Result.Success) {
                             lifecycle.withLeaveLock {
                                 if (!lifecycle.hasLeaveStarted()) {
+                                    TelecomCallController(clientImpl.context).onAnswer(this@Call)
                                     answeredJoin.set(joinResult)
                                 }
                             }
