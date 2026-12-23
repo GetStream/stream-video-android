@@ -107,6 +107,7 @@ internal class CallJoinCoordinator(
 ) {
     private companion object {
         const val JOIN_FLIGHT_KEY = "join"
+        const val DEFERRED_MEDIA_FLIGHT_KEY = "deferredMedia"
     }
 
     private val logger by taggedLogger("Call:JoinCoordinator:$type:$id")
@@ -135,6 +136,12 @@ internal class CallJoinCoordinator(
      * the first waiter whose job is not cancelled owns the interceptor (see [Call.join]).
      */
     private val joinFlight = StreamRefCountedSingleFlightProcessor(scope)
+
+    /**
+     * Recovers deferred media setup on the call [scope]. A cancelled [join] waiter must not
+     * skip Telecom wait / media init after a join-and-ring caller dropped before finishing.
+     */
+    private val deferredMediaFlight = StreamRefCountedSingleFlightProcessor(scope)
 
     /**
      * Set when a join flight succeeded with `initializeMedia = false` (from [joinAndRing]) so
@@ -193,10 +200,23 @@ internal class CallJoinCoordinator(
         )
         // If this join coalesced onto a joinAndRing leader whose caller was cancelled before
         // completing ring/media setup, finish media initialization for this live session.
-        if (result is Success &&
-            !state.isJoinAndRingInProgress.get() &&
-            pendingDeferredMediaInit.get()
+        if (result is Success) {
+            recoverDeferredMediaInit()
+        }
+        return result
+    }
+
+    private suspend fun recoverDeferredMediaInit() {
+        if (state.isJoinAndRingInProgress.get() || !pendingDeferredMediaInit.get()) {
+            return
+        }
+        deferredMediaFlight.run(
+            DEFERRED_MEDIA_FLIGHT_KEY,
+            cancelIfLastWaiter = false,
         ) {
+            if (state.isJoinAndRingInProgress.get() || !pendingDeferredMediaInit.get()) {
+                return@run
+            }
             callRegistry.awaitOutgoingTelecomRegistration()
             if (lifecycle.hasLeaveStarted() || state._playbackType.value is PlaybackType.Hls) {
                 pendingDeferredMediaInit.set(false)
@@ -204,7 +224,6 @@ internal class CallJoinCoordinator(
                 initializeMediaFromSettings()
             }
         }
-        return result
     }
 
     private suspend fun joinWithFlight(
@@ -247,7 +266,7 @@ internal class CallJoinCoordinator(
             cancelIfLastWaiter = false,
         ) {
             try {
-                executeJoin(
+                val result = executeJoin(
                     create,
                     createOptions,
                     ring,
@@ -256,6 +275,10 @@ internal class CallJoinCoordinator(
                     enableHlsPlayback,
                     initializeMedia = initializeMedia,
                 )
+                if (result is Success) {
+                    recoverDeferredMediaInit()
+                }
+                result
             } finally {
                 // Freeze the live selection onto CallState before the flight is removed.
                 syncCallJoinInterceptor()

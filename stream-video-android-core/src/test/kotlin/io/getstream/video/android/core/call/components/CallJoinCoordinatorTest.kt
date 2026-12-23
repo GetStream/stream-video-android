@@ -92,6 +92,7 @@ import retrofit2.Response
 import stream.video.sfu.models.PublishOption
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertFailsWith
 import okhttp3.Response as OkHttpResponse
 
@@ -171,6 +172,11 @@ class CallJoinCoordinatorTest {
         every { state.connection } returns connectionFlow
         every { state.settings } returns MutableStateFlow<CallSettingsResponse?>(null)
         every { state.e2eeEnabled } returns MutableStateFlow(false)
+        val joinAndRingProgress = AtomicBoolean(false)
+        every { state.isJoinAndRingInProgress } returns joinAndRingProgress
+        every { state.toggleJoinAndRingProgress(any()) } answers {
+            joinAndRingProgress.set(firstArg())
+        }
         coEvery { clientImpl.getCachedLocation() } returns Success("test-location")
 
         playbackTypeFlow = MutableStateFlow(PlaybackType.WebRtc)
@@ -1771,11 +1777,9 @@ class CallJoinCoordinatorTest {
             assertFailsWith<CancellationException> { firstPlainJoin.await() }
             verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
 
-            // A subsequent join must still initialize media once Telecom settles.
-            val recoveryJoin = subject.join()
+            telecomGate.complete(Unit)
             advanceUntilIdle()
 
-            assertThat(recoveryJoin).isInstanceOf(Success::class.java)
             verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
         }
 
