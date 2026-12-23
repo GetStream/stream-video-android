@@ -103,12 +103,14 @@ import io.getstream.video.android.core.socket.common.scope.UserScope
 import io.getstream.video.android.core.socket.sfu.state.SfuSocketState
 import io.getstream.video.android.core.trace.PeerConnectionTraceKey
 import io.getstream.video.android.core.utils.SerialProcessor
+import io.getstream.video.android.core.utils.StreamRefCountedSingleFlightProcessor
 import io.getstream.video.android.core.utils.debugOnly
 import io.getstream.video.android.core.utils.safeCallWithDefault
 import io.getstream.video.android.model.User
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -131,6 +133,7 @@ import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 @Deprecated(
@@ -166,6 +169,12 @@ public class Call(
     internal var powerManager: PowerManager? = null
 
     internal val scope = CoroutineScope(clientImpl.scope.coroutineContext + supervisorJob)
+
+    private val acceptFlight = StreamRefCountedSingleFlightProcessor(scope)
+    private val acceptJoinAnswerFlight = StreamRefCountedSingleFlightProcessor(scope)
+    private val acceptedOnce = AtomicReference<Result.Success<AcceptCallResponse>?>(null)
+    private val answeredJoin = AtomicReference<Result.Success<RtcSession>?>(null)
+    private val joinStartReported = AtomicBoolean(false)
 
     /** Delegate that owns the live RTC session state and reconnect bookkeeping. */
     private val sessionManager = CallSessionManager()
@@ -469,6 +478,7 @@ public class Call(
         connectivityMonitor = { connectivityMonitor },
         type = type,
         id = id,
+        onLeaveStarted = { clearIncomingAcceptState() },
     )
 
     @Volatile
@@ -821,6 +831,126 @@ public class Call(
         callJoinInterceptor,
     )
 
+    /**
+     * Accepts an incoming ring and joins the call.
+     *
+     * Cancelling the caller does not abort accept or join. [leave] or call cleanup does.
+     * Concurrent callers share one accept and one join. [callJoinInterceptor] follows the
+     * same first-non-cancelled-wins rule as [join]. After a successful join this also
+     * answers the Telecom connection, so a recreated [android.app.Activity] is not required
+     * to finish incoming-call setup.
+     *
+     * @param callJoinInterceptor interceptor supplied by this waiter. A cancelled waiter
+     * yields to the next still-active waiter.
+     */
+    suspend fun acceptAndJoin(
+        callJoinInterceptor: CallJoinInterceptor? = null,
+    ): Result<RtcSession> {
+        return try {
+            // Own accept, join, and Telecom answer on the call job so a cancelled waiter
+            // cannot stop the sequence after accept returns.
+            startAcceptJoinAndAnswer()
+            when (val acceptResult = acceptOnce()) {
+                is Result.Failure -> acceptResult
+                is Result.Success -> joinAfterAccept(callJoinInterceptor)
+            }
+        } catch (ce: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            Failure(Error.ThrowableError("Call was left before accept and join finished", ce))
+        }
+    }
+
+    private suspend fun acceptOnce(): Result<AcceptCallResponse> {
+        acceptedOnce.get()?.let { return it }
+        return acceptFlight.run(
+            key = "accept",
+            cancelIfLastWaiter = false,
+        ) {
+            acceptedOnce.get()?.let { return@run it }
+            when (val result = apiClient.accept()) {
+                is Result.Success -> {
+                    lifecycle.withLeaveLock {
+                        if (!lifecycle.hasLeaveStarted()) {
+                            acceptedOnce.set(result)
+                        }
+                    }
+                    result
+                }
+                else -> result
+            }
+        }.fold(
+            onSuccess = { it },
+            onFailure = { error ->
+                Failure(
+                    Error.ThrowableError(
+                        message = error.message ?: "Accept single-flight failed",
+                        cause = error,
+                    ),
+                )
+            },
+        )
+    }
+
+    private fun startAcceptJoinAndAnswer() {
+        if (answeredJoin.get() != null) return
+        // UNDISPATCHED so accept starts before this waiter awaits it; otherwise a fast
+        // accept can finish and drop the flight before the call-scoped job attaches.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            acceptJoinAnswerFlight.run(
+                key = "acceptJoinAnswer",
+                cancelIfLastWaiter = false,
+            ) {
+                answeredJoin.get()?.let { return@run it }
+                when (val acceptResult = acceptOnce()) {
+                    is Result.Failure -> Failure(
+                        Error.GenericError(acceptResult.value.message),
+                    )
+                    is Result.Success -> {
+                        // The first join, waiter or call-scoped, claims JOIN_INITIATED.
+                        // A cancelled waiter that never reaches join leaves the claim open
+                        // for this call-scoped join.
+                        val joinResult = joinAfterAccept(callJoinInterceptor = null)
+                        if (joinResult is Result.Success) {
+                            lifecycle.withLeaveLock {
+                                if (!lifecycle.hasLeaveStarted()) {
+                                    TelecomCallController(clientImpl.context).onAnswer(this@Call)
+                                    answeredJoin.set(joinResult)
+                                }
+                            }
+                        } else if (joinResult is Result.Failure && !lifecycle.hasLeaveStarted()) {
+                            // A later retry is a new join attempt and must mint a new
+                            // JOIN_INITIATED id. Reset only here so the waiter join cannot
+                            // reopen the claim while this flight is still running.
+                            joinStartReported.set(false)
+                        }
+                        joinResult
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun joinAfterAccept(
+        callJoinInterceptor: CallJoinInterceptor?,
+    ): Result<RtcSession> {
+        if (lifecycle.hasLeaveStarted()) {
+            return Failure(Error.GenericError("Call was left before accept and join finished"))
+        }
+        return joinCoordinator.join(
+            callJoinInterceptor = callJoinInterceptor,
+            reportJoinStart = claimJoinStartReport(),
+            resetLeaveGuard = false,
+        )
+    }
+
+    private fun claimJoinStartReport(): Boolean = joinStartReported.compareAndSet(false, true)
+
+    private fun clearIncomingAcceptState() {
+        acceptedOnce.set(null)
+        answeredJoin.set(null)
+        joinStartReported.set(false)
+    }
+
     // region End-to-end encryption
 
     @Volatile
@@ -920,11 +1050,13 @@ public class Call(
 
     @InternalStreamVideoApi
     fun leave(reason: CallLeaveReason) {
+        clearIncomingAcceptState()
         detachE2EEManager()
         lifecycle.leave(reason)
     }
 
     fun leave(reason: String = "user") {
+        clearIncomingAcceptState()
         detachE2EEManager()
         lifecycle.leave(reason)
     }
@@ -1172,6 +1304,7 @@ public class Call(
     }
 
     fun cleanup() {
+        clearIncomingAcceptState()
         lifecycle.cleanup()
     }
 
@@ -1182,7 +1315,20 @@ public class Call(
 
     suspend fun notify(): Result<GetCallResponse> = apiClient.notify()
 
-    suspend fun accept(): Result<AcceptCallResponse> = apiClient.accept()
+    /**
+     * Accepts an incoming ring.
+     *
+     * Cancelling the caller does not abort the accept request. [leave] or call cleanup does.
+     * Concurrent callers share one in-flight accept.
+     */
+    suspend fun accept(): Result<AcceptCallResponse> {
+        return try {
+            acceptOnce()
+        } catch (ce: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            Failure(Error.ThrowableError("Call was left before the request finished", ce))
+        }
+    }
 
     /**
      * Runs [block] as a child of the call job. Cancelling the caller does not abort it;
