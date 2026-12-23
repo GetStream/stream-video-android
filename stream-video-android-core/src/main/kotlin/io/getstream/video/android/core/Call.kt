@@ -945,8 +945,13 @@ public class Call(
         lifecycle.leave(reason)
     }
 
-    /** ends the call for yourself as well as other users */
-    suspend fun end(): Result<Unit> = lifecycle.end()
+    /**
+     * Ends the call for yourself as well as other users.
+     *
+     * Cancelling the caller does not abort the end request or the following [leave].
+     * This runs on the client scope because [leave] cancels the call scope during teardown.
+     */
+    suspend fun end(): Result<Unit> = clientImpl.scope.async { lifecycle.end() }.await()
 
     suspend fun pinForEveryone(sessionId: String, userId: String): Result<PinResponse> =
         apiClient.pinForEveryone(sessionId, userId)
