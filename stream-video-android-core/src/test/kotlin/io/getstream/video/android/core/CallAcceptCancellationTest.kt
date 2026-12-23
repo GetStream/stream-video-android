@@ -20,6 +20,7 @@ import com.google.common.truth.Truth.assertThat
 import io.getstream.android.video.generated.models.AcceptCallResponse
 import io.getstream.result.Error
 import io.getstream.result.Result
+import io.getstream.video.android.core.analytics.reporting.ClientEventReporter
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.components.CallSessionManager
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
@@ -61,6 +62,7 @@ class CallAcceptCancellationTest {
     @RelaxedMockK
     private lateinit var mockClientImpl: StreamVideoClient
 
+    private lateinit var eventReporter: ClientEventReporter
     private lateinit var call: Call
 
     @Before
@@ -79,6 +81,11 @@ class CallAcceptCancellationTest {
         every { mockClientImpl.leaveAfterDisconnectSeconds } returns 120L
         every { mockClientImpl.apiKey } returns "test-api-key"
         every { mockClientImpl.context } returns mockk(relaxed = true)
+        eventReporter = mockk(relaxed = true)
+        val clientState = mockk<ClientState>(relaxed = true)
+        every { clientState.clientEventReporter } returns eventReporter
+        every { mockClientImpl.state } returns clientState
+        coEvery { mockClientImpl.endCall(any(), any()) } returns Result.Success(Unit)
 
         call = Call(
             client = mockClientImpl,
@@ -238,5 +245,66 @@ class CallAcceptCancellationTest {
 
         val result = accepting.await()
         assertThat(result).isInstanceOf(Result.Failure::class.java)
+    }
+
+    @Test
+    fun `successful acceptAndJoin reports JoinInitiated once`() = runTest(testDispatcher) {
+        coEvery { mockClientImpl.accept(any(), any(), any()) } returns
+            Result.Success(mockk<AcceptCallResponse>(relaxed = true))
+        val sessionManager = Call::class.java.getDeclaredField("sessionManager").apply {
+            isAccessible = true
+        }.get(call) as CallSessionManager
+        sessionManager.setActiveSession(mockk<RtcSession>(relaxed = true))
+
+        val result = call.acceptAndJoin()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Result.Success::class.java)
+        verify(exactly = 1) {
+            eventReporter.reportSdkMethodJoinInitiated(
+                callId = "test-call",
+                callType = "default",
+                joinStageAttemptId = any(),
+            )
+        }
+    }
+
+    @Test
+    fun `cancelling acceptAndJoin before join still reports JoinInitiated once`() =
+        runTest(testDispatcher) {
+            val acceptGate = CompletableDeferred<Unit>()
+            coEvery { mockClientImpl.accept(any(), any(), any()) } coAnswers {
+                acceptGate.await()
+                Result.Success(mockk<AcceptCallResponse>(relaxed = true))
+            }
+
+            val accepting = async { call.acceptAndJoin() }
+            runCurrent()
+            accepting.cancel()
+            runCurrent()
+            acceptGate.complete(Unit)
+            advanceUntilIdle()
+
+            verify(exactly = 1) {
+                eventReporter.reportSdkMethodJoinInitiated(
+                    callId = "test-call",
+                    callType = "default",
+                    joinStageAttemptId = any(),
+                )
+            }
+        }
+
+    @Test
+    fun `end clears the accept cache so a later accept sends a new request`() = runTest(
+        testDispatcher,
+    ) {
+        coEvery { mockClientImpl.accept(any(), any(), any()) } returns
+            Result.Success(mockk<AcceptCallResponse>(relaxed = true))
+
+        call.accept()
+        call.end()
+        call.accept()
+
+        coVerify(exactly = 2) { mockClientImpl.accept("default", "test-call", any()) }
     }
 }

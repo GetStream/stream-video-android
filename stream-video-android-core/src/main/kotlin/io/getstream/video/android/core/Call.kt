@@ -136,7 +136,6 @@ import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 @Deprecated(
@@ -177,7 +176,7 @@ public class Call(
     private val acceptJoinAnswerFlight = StreamRefCountedSingleFlightProcessor(scope)
     private val acceptedOnce = AtomicReference<Result.Success<AcceptCallResponse>?>(null)
     private val answeredJoin = AtomicReference<Result.Success<RtcSession>?>(null)
-    private val acceptAndJoinWaiters = AtomicInteger(0)
+    private val joinStartReported = AtomicBoolean(false)
 
     /** Delegate that owns the live RTC session state and reconnect bookkeeping. */
     private val sessionManager = CallSessionManager()
@@ -481,6 +480,7 @@ public class Call(
         connectivityMonitor = { connectivityMonitor },
         type = type,
         id = id,
+        onLeaveStarted = { clearIncomingAcceptState() },
     )
 
     @Volatile
@@ -848,20 +848,20 @@ public class Call(
     suspend fun acceptAndJoin(
         callJoinInterceptor: CallJoinInterceptor? = null,
     ): Result<RtcSession> {
-        acceptAndJoinWaiters.incrementAndGet()
         return try {
             // Own accept, join, and Telecom answer on the call job so a cancelled waiter
             // cannot stop the sequence after accept returns.
             startAcceptJoinAndAnswer()
             when (val acceptResult = acceptOnce()) {
                 is Result.Failure -> acceptResult
-                is Result.Success -> join(callJoinInterceptor = callJoinInterceptor)
+                is Result.Success -> joinCoordinator.join(
+                    callJoinInterceptor = callJoinInterceptor,
+                    reportJoinStart = claimJoinStartReport(),
+                )
             }
         } catch (ce: CancellationException) {
             currentCoroutineContext().ensureActive()
             Failure(Error.ThrowableError("Call was left before accept and join finished", ce))
-        } finally {
-            acceptAndJoinWaiters.decrementAndGet()
         }
     }
 
@@ -874,7 +874,9 @@ public class Call(
             acceptedOnce.get()?.let { return@run it }
             when (val result = apiClient.accept()) {
                 is Result.Success -> {
-                    acceptedOnce.set(result)
+                    if (!lifecycle.hasLeaveStarted()) {
+                        acceptedOnce.set(result)
+                    }
                     result
                 }
                 else -> result
@@ -907,14 +909,14 @@ public class Call(
                         Error.GenericError(acceptResult.value.message),
                     )
                     is Result.Success -> {
-                        // The live acceptAndJoin waiter reports JOIN_INITIATED through join().
-                        // If every waiter has already cancelled, this call-scoped join is the
-                        // only remaining invocation and must report the attempt itself.
+                        // The first join, waiter or call-scoped, claims JOIN_INITIATED.
+                        // A cancelled waiter that never reaches join leaves the claim open
+                        // for this call-scoped join.
                         val joinResult = joinCoordinator.join(
                             callJoinInterceptor = null,
-                            reportJoinStart = acceptAndJoinWaiters.get() == 0,
+                            reportJoinStart = claimJoinStartReport(),
                         )
-                        if (joinResult is Result.Success) {
+                        if (joinResult is Result.Success && !lifecycle.hasLeaveStarted()) {
                             TelecomCallController(clientImpl.context).onAnswer(this@Call)
                             answeredJoin.set(joinResult)
                         }
@@ -925,9 +927,12 @@ public class Call(
         }
     }
 
+    private fun claimJoinStartReport(): Boolean = joinStartReported.compareAndSet(false, true)
+
     private fun clearIncomingAcceptState() {
         acceptedOnce.set(null)
         answeredJoin.set(null)
+        joinStartReported.set(false)
     }
 
     // region End-to-end encryption
