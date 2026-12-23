@@ -315,16 +315,19 @@ internal class CallJoinCoordinator(
         initializeMedia: Boolean,
         resetLeaveGuard: Boolean = true,
     ): Result<RtcSession> {
+        // Accept-path joins keep the leave guard, so a leave that lands after
+        // joinAfterAccept's check must fail here even if cleanup has not yet
+        // cleared the live session.
+        if (!resetLeaveGuard && lifecycle.hasLeaveStarted()) {
+            return Failure(Error.GenericError("Call was left before join started"))
+        }
+
         // Subsequent join() calls while a session is live return that session instead of
         // building a second one. [joinInternal] repeats the same check for direct callers.
         joinedSession()?.let { existing ->
             logger.w { "[join] Call already joined — returning existing session" }
             existing.sfuTracer.trace("join-already-joined", "join() while session already live")
             return Success(existing)
-        }
-
-        if (!resetLeaveGuard && lifecycle.hasLeaveStarted()) {
-            return Failure(Error.GenericError("Call was left before join started"))
         }
         // Before any suspend: a leave that lands while this join waits (guest token, audio
         // factory, coordinator request) must stay visible to the checks below, not be reset.
