@@ -187,6 +187,37 @@ class CallApiClientTest {
             apiClient.create(ring = true)
 
             verify(exactly = 0) { callRegistry.markRinging() }
+            verify(exactly = 0) { state.updateFromResponse(any<GetOrCreateCallResponse>()) }
+            verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+            coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
+        }
+
+    @Test
+    fun `create with ring skips state and registration when leave wins the leave lock`() =
+        runTest(testDispatcher) {
+            var leaveStarted = false
+            apiClient = CallApiClient(
+                type = "default",
+                id = "call-id",
+                state = state,
+                clientImpl = clientImpl,
+                scope = testScope,
+                callSessionId = { "session-id" },
+                callRegistry = callRegistry,
+                callAnalytics = mockk(relaxed = true),
+                sessionManager = sessionManager,
+                hasLeaveStarted = { leaveStarted },
+                withLeaveLock = { block ->
+                    // Leave takes the lock after the response arrives and before create writes.
+                    leaveStarted = true
+                    block()
+                },
+            )
+
+            apiClient.create(ring = true)
+
+            verify(exactly = 0) { callRegistry.markRinging() }
+            verify(exactly = 0) { state.updateFromResponse(any<GetOrCreateCallResponse>()) }
             verify(exactly = 0) { callRegistry.registerOutgoingRing() }
             coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
         }
