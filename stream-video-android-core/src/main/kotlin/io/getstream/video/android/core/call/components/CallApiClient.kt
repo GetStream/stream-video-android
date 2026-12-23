@@ -84,6 +84,9 @@ internal class CallApiClient(
     // Used when a caller omits [e2ee] — rejoin and migrate. First join passes the flag
     // itself. The manager lives on Call and is attached after this client is built.
     private val e2eeRequested: () -> Boolean = { false },
+    // Leave detaches the registry before the call job is cancelled. A create(ring=true)
+    // response that lands in that window must not re-register the outgoing ring.
+    private val hasLeaveStarted: () -> Boolean = { false },
 ) {
     private val logger by taggedLogger("Call:ApiClient:$type:$id")
 
@@ -197,15 +200,15 @@ internal class CallApiClient(
         response.onSuccess {
             // Ordering matters: updateFromResponse reads the client's ringing call, so this
             // call has to occupy that slot before the update and join the registry after it.
-            if (ring) {
+            if (ring && !hasLeaveStarted()) {
                 callRegistry.markRinging()
             }
             state.updateFromResponse(it)
-            if (ring) {
+            if (ring && !hasLeaveStarted()) {
                 callRegistry.registerOutgoingRing()
             }
         }
-        if (ring && response is Result.Success) {
+        if (ring && response is Result.Success && !hasLeaveStarted()) {
             callRegistry.awaitOutgoingTelecomRegistration()
         }
         return response
