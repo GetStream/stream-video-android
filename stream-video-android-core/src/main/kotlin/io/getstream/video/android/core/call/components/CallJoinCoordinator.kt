@@ -157,6 +157,9 @@ internal class CallJoinCoordinator(
     /** True after a [joinAndRing] flight finished ring, Telecom, and media setup. */
     private val joinAndRingCompleted = AtomicBoolean(false)
 
+    /** True after [completeJoinAndRing] successfully rang the members. */
+    private val joinAndRingDidRing = AtomicBoolean(false)
+
     private fun isVideoEnabled(): Boolean = state.settings.value?.video?.enabled ?: false
 
     /**
@@ -294,11 +297,22 @@ internal class CallJoinCoordinator(
         )
     }
 
-    private fun selectedJoinInterceptor(): CallJoinInterceptor? =
-        joinFlight.firstNonCancelledAttachment(JOIN_FLIGHT_KEY) as? CallJoinInterceptor
+    private fun selectedJoinInterceptor(): CallJoinInterceptor? {
+        // joinAndRing runs join on the call-scoped flight job, which Activity death does not
+        // cancel. Prefer a still-live joinAndRing waiter so a recreated Activity can take over.
+        val joinAndRingInterceptor =
+            joinAndRingFlight.firstNonCancelledAttachment(JOIN_AND_RING_FLIGHT_KEY)
+                as? CallJoinInterceptor
+        if (joinAndRingInterceptor != null) {
+            return joinAndRingInterceptor
+        }
+        return joinFlight.firstNonCancelledAttachment(JOIN_FLIGHT_KEY) as? CallJoinInterceptor
+    }
 
     private fun resolveCallJoinInterceptor(): CallJoinInterceptor? {
-        return if (joinFlight.has(JOIN_FLIGHT_KEY)) {
+        return if (joinFlight.has(JOIN_FLIGHT_KEY) ||
+            joinAndRingFlight.has(JOIN_AND_RING_FLIGHT_KEY)
+        ) {
             selectedJoinInterceptor()
         } else {
             state.callJoinInterceptor
@@ -548,9 +562,10 @@ internal class CallJoinCoordinator(
         return joinAndRingFlight.run(
             JOIN_AND_RING_FLIGHT_KEY,
             attachment = callJoinInterceptor,
+            onCoalesced = { syncCallJoinInterceptor() },
             cancelIfLastWaiter = false,
         ) {
-            executeJoinAndRing(members, createOptions, callJoinInterceptor)
+            executeJoinAndRing(members, createOptions)
         }.fold(
             onSuccess = { it },
             onFailure = { error ->
@@ -567,7 +582,6 @@ internal class CallJoinCoordinator(
     private suspend fun executeJoinAndRing(
         members: List<String>,
         createOptions: CreateCallOptions?,
-        callJoinInterceptor: CallJoinInterceptor?,
     ): Result<RtcSession> {
         if (joinAndRingCompleted.get()) {
             joinedSession()?.let { existing ->
@@ -585,7 +599,7 @@ internal class CallJoinCoordinator(
                 notify = false,
                 hintHighScaleLivestreamPublisher = null,
                 enableHlsPlayback = false,
-                callJoinInterceptor = callJoinInterceptor,
+                callJoinInterceptor = selectedJoinInterceptor(),
                 initializeMedia = false,
             )
             val result = when (joinResult) {
@@ -611,21 +625,24 @@ internal class CallJoinCoordinator(
         members: List<String>,
     ): Result<RtcSession> {
         logger.d { "[joinAndRing] Joined #ringing; #track; ring: $members" }
-        val ringResult = apiClient.ring(RingCallRequest(isVideoEnabled(), members))
-        // Cancellation must propagate. Treating it as ring failure would leave the call.
-        currentCoroutineContext().ensureActive()
-        if (ringResult !is Success) {
-            val error = (ringResult as Failure).value
-            logger.e { "[joinAndRing] Ring failed #ringing; #track; error: $error" }
-            pendingDeferredMediaInit.set(false)
-            state.toggleJoinAndRingProgress(false)
-            lifecycle.leave(
-                CallLeaveReason.Backend(
-                    BackendCause.RING_FAILED,
-                    message = "ring-failed (${error.message})",
-                ),
-            )
-            return ringResult
+        if (!joinAndRingDidRing.get()) {
+            val ringResult = apiClient.ring(RingCallRequest(isVideoEnabled(), members))
+            // Cancellation must propagate. Treating it as ring failure would leave the call.
+            currentCoroutineContext().ensureActive()
+            if (ringResult !is Success) {
+                val error = (ringResult as Failure).value
+                logger.e { "[joinAndRing] Ring failed #ringing; #track; error: $error" }
+                pendingDeferredMediaInit.set(false)
+                state.toggleJoinAndRingProgress(false)
+                lifecycle.leave(
+                    CallLeaveReason.Backend(
+                        BackendCause.RING_FAILED,
+                        message = "ring-failed (${error.message})",
+                    ),
+                )
+                return ringResult
+            }
+            joinAndRingDidRing.set(true)
         }
 
         if (lifecycle.hasLeaveStarted()) {

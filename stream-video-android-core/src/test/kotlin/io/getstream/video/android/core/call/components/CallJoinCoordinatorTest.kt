@@ -1724,6 +1724,42 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `cancelled joinAndRing waiter yields the next still-active interceptor`() = runTest(
+        testDispatcher,
+    ) {
+        val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+        every { state.settings } returns MutableStateFlow(callSettings)
+        stubJoinCall(Success(mockJoinResponse))
+        val connectGate = CompletableDeferred<Unit>()
+        coEvery { mockSession.connectInternal() } coAnswers {
+            connectGate.await()
+            SfuConnectionResult.Success
+        }
+        coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+            Success(mockk<RingCallResponse>(relaxed = true))
+        val coordinator = coordinator()
+        val firstInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+        val secondInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+        val first = async {
+            coordinator.joinAndRing(members = listOf("u1"), callJoinInterceptor = firstInterceptor)
+        }
+        runCurrent()
+        first.cancel()
+        runCurrent()
+        assertFailsWith<CancellationException> { first.await() }
+
+        val second = async {
+            coordinator.joinAndRing(members = listOf("u1"), callJoinInterceptor = secondInterceptor)
+        }
+        runCurrent()
+        verify { state.callJoinInterceptor = secondInterceptor }
+
+        connectGate.complete(Unit)
+        assertThat(second.await()).isInstanceOf(Success::class.java)
+    }
+
+    @Test
     fun `joinAndRing coalesced onto an in-flight join still rings members and registers outgoing call`() =
         runTest(testDispatcher) {
             val callSettings = mockk<CallSettingsResponse>(relaxed = true)
