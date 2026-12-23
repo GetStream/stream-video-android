@@ -22,9 +22,7 @@ permissions: {}
 
 jobs:
   notes:
-    # Pinned to the release-notes workflow commit. The called workflow loads its action from
-    # conventions @main, so this does nothing useful until that commit is on main.
-    uses: GetStream/stream-build-conventions-android/.github/workflows/release-notes.yml@9aba39588334fe20cfbcba207e37272f2cf59bf1
+    uses: GetStream/stream-build-conventions-android/.github/workflows/release-notes.yml@f881c15e7995320ec84e055a145321e9e963d4bc # v1.12.0
     permissions:
       contents: write
       pull-requests: read
