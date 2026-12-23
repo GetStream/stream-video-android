@@ -168,6 +168,7 @@ internal class CallJoinCoordinator(
      * death does not cancel.
      */
     private val interceptorWaiters = CopyOnWriteArrayList<InterceptorWaiter>()
+    private val completedInterceptorWaiters = CopyOnWriteArrayList<InterceptorWaiter>()
     private val interceptorWaiterSeq = AtomicLong(0)
     private val interceptorLock = Any()
 
@@ -330,14 +331,33 @@ internal class CallJoinCoordinator(
 
     private fun selectedJoinInterceptor(): CallJoinInterceptor? = selectedJoinWaiter()?.interceptor
 
+    private fun completedInterceptorWaiter(afterSeq: Long = Long.MIN_VALUE): InterceptorWaiter? {
+        // A completed waiter's caller job can be cancelled after join() returns. The
+        // interceptor still belongs to that finished waiter for the rest of the attempt.
+        return completedInterceptorWaiters
+            .filter { it.interceptor != null && it.seq > afterSeq }
+            .maxByOrNull { it.seq }
+    }
+
+    private fun cancelledOwnerCompletedSuccessor(): InterceptorWaiter? {
+        val frozen = frozenJoin ?: return null
+        if (!frozen.owner.job.isCancelled) return null
+        return completedInterceptorWaiter(afterSeq = frozen.owner.seq)
+    }
+
     private fun frozenInterceptorIfHeld(): CallJoinInterceptor? {
         val frozen = frozenJoin ?: return null
-        if (frozen.owner.job.isCancelled) return null
-        // The waiter Job is the caller scope, which stays active after join() returns.
-        // Ownership ends when the waiter is removed from the live list.
-        if (interceptorWaiters.any { it === frozen.owner }) return frozen.interceptor
-        // A completed owner keeps the interceptor only while this join attempt is still
-        // running. A later re-entry after the attempt finishes may install a new interceptor.
+        val ownerStillLive = interceptorWaiters.any { it === frozen.owner }
+        // A live owner that was cancelled must not keep the interceptor. Active can
+        // read the provider before that waiter's finally runs.
+        if (ownerStillLive) {
+            return if (frozen.owner.job.isCancelled) null else frozen.interceptor
+        }
+        // A cancelled waiter is removed from the live list in finally. That is not a
+        // completed owner: only a waiter that finished without cancellation may keep
+        // the interceptor while the attempt is still running.
+        if (completedInterceptorWaiters.none { it === frozen.owner }) return null
+        // A later re-entry after the attempt finishes may install a new interceptor.
         val attemptStillRunning = joinFlight.has(JOIN_FLIGHT_KEY) ||
             joinAndRingFlight.has(JOIN_AND_RING_FLIGHT_KEY)
         return if (attemptStillRunning) frozen.interceptor else null
@@ -351,7 +371,9 @@ internal class CallJoinCoordinator(
             // The owner Job can be cancelled before finally runs. Drop the matching
             // state field now so Active cannot fall back to that cancelled interceptor.
             clearCancelledOwnerInterceptorLocked()
-            return frozenInterceptorIfHeld() ?: selectedJoinInterceptor()
+            return frozenInterceptorIfHeld()
+                ?: selectedJoinInterceptor()
+                ?: cancelledOwnerCompletedSuccessor()?.interceptor
         }
     }
 
@@ -359,6 +381,9 @@ internal class CallJoinCoordinator(
         val frozen = frozenJoin ?: return
         if (!frozen.owner.job.isCancelled) return
         if (selectedJoinWaiter() != null) return
+        // A later waiter may already have completed with an interceptor while this
+        // owner was still live. Keep that completed waiter's value.
+        if (cancelledOwnerCompletedSuccessor() != null) return
         if (state.callJoinInterceptor === frozen.interceptor) {
             state.callJoinInterceptor = null
         }
@@ -373,6 +398,11 @@ internal class CallJoinCoordinator(
             // later live waiter must not erase that value until the owner is cancelled.
             val frozen = frozenInterceptorIfHeld()
             val selectedWaiter = selectedJoinWaiter()
+            val completedSuccessor = if (frozen == null && selectedWaiter == null) {
+                cancelledOwnerCompletedSuccessor()
+            } else {
+                null
+            }
             when {
                 frozen != null -> state.callJoinInterceptor = frozen
                 selectedWaiter != null -> {
@@ -382,12 +412,20 @@ internal class CallJoinCoordinator(
                         state.callJoinInterceptor = interceptor
                     }
                 }
+                completedSuccessor != null -> {
+                    val interceptor = completedSuccessor.interceptor
+                    if (interceptor != null) {
+                        frozenJoin = FrozenJoinInterceptor(interceptor, completedSuccessor)
+                        state.callJoinInterceptor = interceptor
+                    }
+                }
                 else -> {
                     // Drop an expired freeze so a later bare join cannot revive it when
                     // that join installs its own flight.
                     val droppedCancelledInterceptor =
                         frozenJoin?.takeIf { it.owner.job.isCancelled }?.interceptor
                     frozenJoin = null
+                    completedInterceptorWaiters.clear()
                     // A concurrent sync can drop a cancelled owner's freeze before that
                     // waiter's finally runs. Clear the matching interceptor here so Active
                     // cannot fall back to the cancelled waiter's value.
@@ -425,17 +463,29 @@ internal class CallJoinCoordinator(
         } finally {
             synchronized(interceptorLock) {
                 interceptorWaiters.remove(waiter)
+                if (!waiter.job.isCancelled && waiter.interceptor != null) {
+                    completedInterceptorWaiters.add(waiter)
+                }
                 // Re-sync only when this cancelled waiter still owns the frozen selection.
-                // Interceptor identity is not enough: two waiters can share one instance,
-                // and a cancelled older waiter must not clear the newer waiter's value.
+                // A later waiter can complete while this owner is still live, so cancelling
+                // the owner must transfer the freeze instead of wiping a shared instance.
                 // A cancelled bare join() must not erase an earlier completed waiter's value.
                 // Keep the clear in this lock so a newer waiter cannot install between the
                 // ownership check and the write.
                 if (waiter.job.isCancelled && frozenJoin?.owner === waiter) {
-                    syncCallJoinInterceptor(
-                        allowClear = true,
-                        clearOnlyIf = waiter.interceptor,
-                    )
+                    val successor = selectedJoinWaiter()
+                        ?: completedInterceptorWaiter(afterSeq = waiter.seq)
+                    val successorInterceptor = successor?.interceptor
+                    if (successor != null && successorInterceptor != null) {
+                        frozenJoin = FrozenJoinInterceptor(successorInterceptor, successor)
+                        state.callJoinInterceptor = successorInterceptor
+                        state.callJoinInterceptorProvider = { resolveCallJoinInterceptor() }
+                    } else {
+                        syncCallJoinInterceptor(
+                            allowClear = true,
+                            clearOnlyIf = waiter.interceptor,
+                        )
+                    }
                 }
             }
         }
