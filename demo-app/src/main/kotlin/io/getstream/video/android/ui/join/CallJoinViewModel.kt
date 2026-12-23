@@ -32,6 +32,7 @@ import io.getstream.video.android.tooling.util.StreamBuildFlavorUtil
 import io.getstream.video.android.util.InitializedState
 import io.getstream.video.android.util.NetworkMonitor
 import io.getstream.video.android.util.StreamVideoInitHelper
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
@@ -139,22 +141,28 @@ class CallJoinViewModel @Inject constructor(
     fun logOut() {
         viewModelScope.launch {
             ChatClient.instance().disconnect(true).enqueue()
-            dataStore.clear() // Demo App DataStore
             googleSignInClient.signOut()
 
-            StreamVideo.instanceOrNull()?.let { streamVideo ->
-                val device = try {
-                    streamVideo.getDevice().firstOrNull()
-                } catch (_: IOException) {
-                    null
+            try {
+                StreamVideo.instanceOrNull()?.let { streamVideo ->
+                    val device = try {
+                        streamVideo.getDevice().firstOrNull()
+                    } catch (_: IOException) {
+                        null
+                    }
+                    device?.let { streamVideo.deleteDevice(it) }
+                    streamVideo.logOut()
                 }
-                device?.let { streamVideo.deleteDevice(it) }
-                streamVideo.logOut()
+            } finally {
+                // Remove the client before clearing storage. A token refresh that is still
+                // running uses the generation captured when the provider was created, so it
+                // cannot write the signed-out user back after this discard.
+                StreamVideo.removeClient()
+                withContext(NonCancellable) {
+                    StreamVideoInitHelper.discardCachedCredentials(dataStore)
+                }
+                isLoggedOut.value = true
             }
-
-            StreamVideo.removeClient()
-
-            isLoggedOut.value = true
         }
     }
 }
