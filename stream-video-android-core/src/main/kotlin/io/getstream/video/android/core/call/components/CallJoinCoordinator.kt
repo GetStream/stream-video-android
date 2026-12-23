@@ -322,7 +322,11 @@ internal class CallJoinCoordinator(
     }
 
     private fun resolveCallJoinInterceptor(): CallJoinInterceptor? {
-        return selectedJoinInterceptor() ?: state.callJoinInterceptor
+        // Active reads this provider. Prefer the frozen CallState selection so a completed
+        // waiter keeps its interceptor after it is removed and a later coalesced waiter is
+        // still live. Live selection is already written into state on registration and on
+        // cancelled-waiter removal.
+        return state.callJoinInterceptor ?: selectedJoinInterceptor()
     }
 
     private fun syncCallJoinInterceptor(allowClear: Boolean = false) {

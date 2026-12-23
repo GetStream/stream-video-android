@@ -1854,12 +1854,24 @@ class CallJoinCoordinatorTest {
     ) {
         stubJoinCall(Success(mockJoinResponse))
         val connectGate = CompletableDeferred<Unit>()
+        val ringGate = CompletableDeferred<Unit>()
+        var installedInterceptor: CallJoinInterceptor? = null
+        var installedProvider: (() -> CallJoinInterceptor?)? = null
+        every { state.callJoinInterceptor = any() } answers {
+            installedInterceptor = firstArg()
+        }
+        every { state.callJoinInterceptor } answers { installedInterceptor }
+        every { state.callJoinInterceptorProvider = any() } answers {
+            installedProvider = firstArg()
+        }
         coEvery { mockSession.connectInternal() } coAnswers {
             connectGate.await()
             SfuConnectionResult.Success
         }
-        coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+        coEvery { apiClient.ring(any<RingCallRequest>()) } coAnswers {
+            ringGate.await()
             Success(mockk<RingCallResponse>(relaxed = true))
+        }
         val coordinator = coordinator()
         val joinInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
         val ringInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
@@ -1873,10 +1885,18 @@ class CallJoinCoordinatorTest {
         verify { state.callJoinInterceptor = joinInterceptor }
 
         connectGate.complete(Unit)
-        listOf(first, ringJoin).awaitAll()
+        assertThat(first.await()).isInstanceOf(Success::class.java)
+        runCurrent()
+        // Join has returned, but joinAndRing is still ringing. Active must still see J.
+        assertThat(installedProvider?.invoke()).isSameInstanceAs(joinInterceptor)
+        verify(exactly = 0) { state.callJoinInterceptor = ringInterceptor }
+
+        ringGate.complete(Unit)
+        assertThat(ringJoin.await()).isInstanceOf(Success::class.java)
         advanceUntilIdle()
         verify { state.callJoinInterceptor = joinInterceptor }
         verify(exactly = 0) { state.callJoinInterceptor = ringInterceptor }
+        assertThat(installedProvider?.invoke()).isSameInstanceAs(joinInterceptor)
     }
 
     @Test
