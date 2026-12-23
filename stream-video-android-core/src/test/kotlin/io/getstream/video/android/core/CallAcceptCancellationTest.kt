@@ -295,6 +295,48 @@ class CallAcceptCancellationTest {
         }
 
     @Test
+    fun `leave during accept does not start join`() = runTest(testDispatcher) {
+        val acceptGate = CompletableDeferred<Unit>()
+        coEvery { mockClientImpl.accept(any(), any(), any()) } coAnswers {
+            acceptGate.await()
+            Result.Success(mockk<AcceptCallResponse>(relaxed = true))
+        }
+
+        val accepting = async { call.acceptAndJoin() }
+        runCurrent()
+        call.leave()
+        acceptGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertThat(accepting.await()).isInstanceOf(Result.Failure::class.java)
+        verify(exactly = 0) { mockClientImpl.permissionCheck }
+        verify(exactly = 0) { anyConstructed<TelecomCallController>().onAnswer(any()) }
+    }
+
+    @Test
+    fun `retried acceptAndJoin after a failed join reports JoinInitiated again`() = runTest(
+        testDispatcher,
+    ) {
+        coEvery { mockClientImpl.accept(any(), any(), any()) } returns
+            Result.Success(mockk<AcceptCallResponse>(relaxed = true))
+
+        val first = call.acceptAndJoin()
+        advanceUntilIdle()
+        val second = call.acceptAndJoin()
+        advanceUntilIdle()
+
+        assertThat(first).isInstanceOf(Result.Failure::class.java)
+        assertThat(second).isInstanceOf(Result.Failure::class.java)
+        verify(exactly = 2) {
+            eventReporter.reportSdkMethodJoinInitiated(
+                callId = "test-call",
+                callType = "default",
+                joinStageAttemptId = any(),
+            )
+        }
+    }
+
+    @Test
     fun `end clears the accept cache so a later accept sends a new request`() = runTest(
         testDispatcher,
     ) {

@@ -852,10 +852,7 @@ public class Call(
             startAcceptJoinAndAnswer()
             when (val acceptResult = acceptOnce()) {
                 is Result.Failure -> acceptResult
-                is Result.Success -> joinCoordinator.join(
-                    callJoinInterceptor = callJoinInterceptor,
-                    reportJoinStart = claimJoinStartReport(),
-                )
+                is Result.Success -> joinAfterAccept(callJoinInterceptor)
             }
         } catch (ce: CancellationException) {
             currentCoroutineContext().ensureActive()
@@ -872,8 +869,10 @@ public class Call(
             acceptedOnce.get()?.let { return@run it }
             when (val result = apiClient.accept()) {
                 is Result.Success -> {
-                    if (!lifecycle.hasLeaveStarted()) {
-                        acceptedOnce.set(result)
+                    lifecycle.withLeaveLock {
+                        if (!lifecycle.hasLeaveStarted()) {
+                            acceptedOnce.set(result)
+                        }
                     }
                     result
                 }
@@ -910,19 +909,38 @@ public class Call(
                         // The first join, waiter or call-scoped, claims JOIN_INITIATED.
                         // A cancelled waiter that never reaches join leaves the claim open
                         // for this call-scoped join.
-                        val joinResult = joinCoordinator.join(
-                            callJoinInterceptor = null,
-                            reportJoinStart = claimJoinStartReport(),
-                        )
+                        val joinResult = joinAfterAccept(callJoinInterceptor = null)
                         if (joinResult is Result.Success && !lifecycle.hasLeaveStarted()) {
                             TelecomCallController(clientImpl.context).onAnswer(this@Call)
-                            answeredJoin.set(joinResult)
+                            lifecycle.withLeaveLock {
+                                if (!lifecycle.hasLeaveStarted()) {
+                                    answeredJoin.set(joinResult)
+                                }
+                            }
+                        } else if (joinResult is Result.Failure && !lifecycle.hasLeaveStarted()) {
+                            // A later retry is a new join attempt and must mint a new
+                            // JOIN_INITIATED id. Reset only here so the waiter join cannot
+                            // reopen the claim while this flight is still running.
+                            joinStartReported.set(false)
                         }
                         joinResult
                     }
                 }
             }
         }
+    }
+
+    private suspend fun joinAfterAccept(
+        callJoinInterceptor: CallJoinInterceptor?,
+    ): Result<RtcSession> {
+        if (lifecycle.hasLeaveStarted()) {
+            return Failure(Error.GenericError("Call was left before accept and join finished"))
+        }
+        return joinCoordinator.join(
+            callJoinInterceptor = callJoinInterceptor,
+            reportJoinStart = claimJoinStartReport(),
+            resetLeaveGuard = false,
+        )
     }
 
     private fun claimJoinStartReport(): Boolean = joinStartReported.compareAndSet(false, true)
