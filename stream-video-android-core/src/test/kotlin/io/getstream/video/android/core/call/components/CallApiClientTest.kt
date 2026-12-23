@@ -160,6 +160,38 @@ class CallApiClientTest {
     }
 
     @Test
+    fun `create with ring skips outgoing registration after leave has started`() =
+        runTest(testDispatcher) {
+            var leaveStarted = false
+            apiClient = CallApiClient(
+                type = "default",
+                id = "call-id",
+                state = state,
+                clientImpl = clientImpl,
+                scope = testScope,
+                callSessionId = { "session-id" },
+                callRegistry = callRegistry,
+                callAnalytics = mockk(relaxed = true),
+                sessionManager = sessionManager,
+                hasLeaveStarted = { leaveStarted },
+            )
+            coEvery {
+                clientImpl.getOrCreateCall(
+                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                )
+            } coAnswers {
+                leaveStarted = true
+                Result.Success(mockk<GetOrCreateCallResponse>(relaxed = true))
+            }
+
+            apiClient.create(ring = true)
+
+            verify(exactly = 0) { callRegistry.markRinging() }
+            verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+            coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
+        }
+
+    @Test
     fun `create with ring failure does not register or await outgoing Telecom`() =
         runTest(testDispatcher) {
             coEvery {
