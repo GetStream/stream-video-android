@@ -113,6 +113,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -125,6 +126,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.threeten.bp.OffsetDateTime
 import org.webrtc.EglBase
 import org.webrtc.audio.JavaAudioDeviceModule.AudioSamples
@@ -1061,8 +1063,77 @@ public class Call(
         lifecycle.leave(reason)
     }
 
-    /** ends the call for yourself as well as other users */
-    suspend fun end(): Result<Unit> = lifecycle.end()
+    /**
+     * Ends the call for yourself as well as other users.
+     *
+     * Cancelling the caller cancels this suspend function, but it does not abort the end
+     * request or the following [leave]. Those continue on the client scope because [leave]
+     * cancels the call scope during teardown. If client cleanup later cancels that work,
+     * the client-side end retries the request.
+     */
+    suspend fun end(): Result<Unit> {
+        suspend fun finishEndOnCaller(): Result<Unit> =
+            withContext(NonCancellable) { lifecycle.end() }
+
+        val clientJob = clientImpl.scope.coroutineContext[Job]
+        if (clientJob?.isActive == false) {
+            // removeClient() cancels the client scope before leave. An async launched there
+            // never runs, so finish end + leave on the caller instead of dropping teardown.
+            return finishEndOnCaller()
+        }
+        val started = AtomicBoolean(false)
+        val retried = AtomicBoolean(false)
+
+        suspend fun finishInterruptedEnd(): Result<Unit> {
+            if (!retried.compareAndSet(false, true)) {
+                return lifecycle.endCallResult()
+                    ?: Result.Failure(Error.GenericError("Call end was interrupted"))
+            }
+            val completed = lifecycle.endCallResult()
+            val result = when {
+                completed != null -> completed
+                !lifecycle.hasLeaveStarted() -> lifecycle.end()
+                else -> {
+                    // The cancelled async already left locally. Retry only the end request
+                    // when the first endCall never returned.
+                    clientImpl.endCall(type, id)
+                }
+            }
+            lifecycle.recordEndCallResult(result)
+            return result
+        }
+
+        val ending = clientImpl.scope.async(start = CoroutineStart.UNDISPATCHED) {
+            started.set(true)
+            try {
+                lifecycle.end()
+            } catch (ce: CancellationException) {
+                // Client cleanup can cancel this async after the caller has already been
+                // released. Finish or retry the end request on the client side.
+                withContext(NonCancellable) { finishInterruptedEnd() }
+                throw ce
+            }
+        }
+        return try {
+            ending.await()
+        } catch (ce: CancellationException) {
+            // Release a cancelled caller immediately. The client-scoped async keeps running
+            // and owns any later cleanup retry.
+            currentCoroutineContext().ensureActive()
+            val clientInactive = clientImpl.scope.coroutineContext[Job]?.isActive == false
+            if (clientInactive) {
+                withContext(NonCancellable) {
+                    if (!started.get()) {
+                        lifecycle.end()
+                    } else {
+                        lifecycle.endCallResult() ?: finishInterruptedEnd()
+                    }
+                }
+            } else {
+                throw ce
+            }
+        }
+    }
 
     suspend fun pinForEveryone(sessionId: String, userId: String): Result<PinResponse> =
         apiClient.pinForEveryone(sessionId, userId)
