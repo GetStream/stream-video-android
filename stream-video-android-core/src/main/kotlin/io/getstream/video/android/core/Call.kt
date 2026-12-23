@@ -113,6 +113,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -125,6 +126,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.threeten.bp.OffsetDateTime
 import org.webrtc.EglBase
 import org.webrtc.audio.JavaAudioDeviceModule.AudioSamples
@@ -133,6 +135,7 @@ import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -1044,17 +1047,41 @@ public class Call(
      * This runs on the client scope because [leave] cancels the call scope during teardown.
      */
     suspend fun end(): Result<Unit> {
+        val started = AtomicBoolean(false)
+
+        suspend fun finishEndOnCaller(): Result<Unit> =
+            withContext(NonCancellable) { lifecycle.end() }
+
         val clientJob = clientImpl.scope.coroutineContext[Job]
         if (clientJob?.isActive == false) {
             // removeClient() cancels the client scope before leave. An async launched there
             // never runs, so finish end + leave on the caller instead of dropping teardown.
-            return lifecycle.end()
+            return finishEndOnCaller()
         }
         return try {
-            clientImpl.scope.async { lifecycle.end() }.await()
+            clientImpl.scope.async {
+                started.set(true)
+                lifecycle.end()
+            }.await()
         } catch (ce: CancellationException) {
-            currentCoroutineContext().ensureActive()
-            lifecycle.end()
+            val clientInactive = clientImpl.scope.coroutineContext[Job]?.isActive == false
+            if (clientInactive) {
+                // Client cleanup can cancel the scope after the isActive check and before the
+                // async body runs. Finish teardown even if the caller is also cancelled.
+                withContext(NonCancellable) {
+                    if (!started.get() || !lifecycle.hasLeaveStarted()) {
+                        lifecycle.end()
+                    } else {
+                        // The cancelled async already left locally. Retry only the end request
+                        // so this catch does not send a second endCall after a completed first
+                        // lifecycle.end(). If the first request was cancelled mid-flight, this
+                        // retry is what still ends the call on the server.
+                        clientImpl.endCall(type, id)
+                    }
+                }
+            } else {
+                throw ce
+            }
         }
     }
 

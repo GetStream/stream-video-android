@@ -29,6 +29,7 @@ import io.mockk.impl.annotations.RelaxedMockK
 import io.mockk.mockk
 import io.mockk.unmockkAll
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -43,6 +44,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 class CallEndCancellationTest {
@@ -115,4 +117,64 @@ class CallEndCancellationTest {
             assertThat(call.state.connection.value)
                 .isEqualTo(RealtimeConnection.Disconnected)
         }
+
+    @Test
+    fun `client cleanup before end async starts still ends and leaves when the caller is cancelled`() =
+        runTest(testDispatcher) {
+            val clientDispatcher = PausedDispatcher()
+            val clientJob = SupervisorJob()
+            val clientScope = CoroutineScope(clientJob + clientDispatcher)
+            every { mockClientImpl.scope } returns clientScope
+
+            val ending = async { call.end() }
+            runCurrent()
+            clientJob.cancel()
+            ending.cancel()
+            clientDispatcher.runAll()
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { mockClientImpl.endCall("default", "test-call") }
+            assertThat(call.state.connection.value)
+                .isEqualTo(RealtimeConnection.Disconnected)
+        }
+
+    @Test
+    fun `client cleanup while endCall is suspended leaves once and retries the end request`() =
+        runTest(testDispatcher) {
+            val endGate = CompletableDeferred<Unit>()
+            var endCalls = 0
+            coEvery { mockClientImpl.endCall(any(), any()) } coAnswers {
+                endCalls += 1
+                if (endCalls == 1) {
+                    endGate.await()
+                }
+                Result.Success(Unit)
+            }
+
+            val ending = async { call.end() }
+            runCurrent()
+            testScope.cancel()
+            runCurrent()
+            endGate.complete(Unit)
+            advanceUntilIdle()
+
+            coVerify(exactly = 2) { mockClientImpl.endCall("default", "test-call") }
+            assertThat(call.state.connection.value)
+                .isEqualTo(RealtimeConnection.Disconnected)
+            assertThat(ending.isCancelled || ending.isCompleted).isTrue()
+        }
+
+    private class PausedDispatcher : CoroutineDispatcher() {
+        private val queue = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            queue.addLast(block)
+        }
+
+        fun runAll() {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().run()
+            }
+        }
+    }
 }
