@@ -399,7 +399,9 @@ class StreamVideoClientTest {
             }
         }
         started.await()
-        running.cancel()
+        // Cancel the inner wait, not the outer Deferred. Cancelling the Deferred makes
+        // await() throw even if apiCall swallowed the CancellationException as Failure.
+        hold.cancel()
         val thrown = runCatching { running.await() }.exceptionOrNull()
         assertTrue(
             thrown is kotlinx.coroutines.CancellationException,
