@@ -1891,6 +1891,15 @@ class CallJoinCoordinatorTest {
         assertThat(installedProvider?.invoke()).isSameInstanceAs(joinInterceptor)
         verify(exactly = 0) { state.callJoinInterceptor = ringInterceptor }
 
+        sessionFlow.value = null
+        val laterJoin = async { coordinator.join() }
+        runCurrent()
+        // A later bare join must not hand Active to the still-ringing joinAndRing interceptor.
+        assertThat(installedProvider?.invoke()).isSameInstanceAs(joinInterceptor)
+        verify(exactly = 0) { state.callJoinInterceptor = ringInterceptor }
+        laterJoin.cancel()
+        runCurrent()
+
         ringGate.complete(Unit)
         assertThat(ringJoin.await()).isInstanceOf(Success::class.java)
         advanceUntilIdle()
