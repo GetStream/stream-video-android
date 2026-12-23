@@ -28,6 +28,7 @@ import io.mockk.every
 import io.mockk.impl.annotations.RelaxedMockK
 import io.mockk.mockk
 import io.mockk.unmockkAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -110,6 +111,8 @@ class CallEndCancellationTest {
             runCurrent()
             ending.cancel()
             runCurrent()
+            val cancelled = runCatching { ending.await() }.exceptionOrNull()
+            assertThat(cancelled).isInstanceOf(CancellationException::class.java)
             endGate.complete(Unit)
             advanceUntilIdle()
 

@@ -1048,8 +1048,10 @@ public class Call(
     /**
      * Ends the call for yourself as well as other users.
      *
-     * Cancelling the caller does not abort the end request or the following [leave].
-     * This runs on the client scope because [leave] cancels the call scope during teardown.
+     * Cancelling the caller cancels this suspend function, but it does not abort the end
+     * request or the following [leave]. Those continue on the client scope because [leave]
+     * cancels the call scope during teardown. If client cleanup later cancels that work,
+     * the client-side end retries the request.
      */
     suspend fun end(): Result<Unit> {
         suspend fun finishEndOnCaller(): Result<Unit> =
@@ -1061,26 +1063,52 @@ public class Call(
             // never runs, so finish end + leave on the caller instead of dropping teardown.
             return finishEndOnCaller()
         }
-        val ending = clientImpl.scope.async { lifecycle.end() }
+        val started = AtomicBoolean(false)
+        val retried = AtomicBoolean(false)
+
+        suspend fun finishInterruptedEnd(): Result<Unit> {
+            if (!retried.compareAndSet(false, true)) {
+                return lifecycle.endCallResult()
+                    ?: Result.Failure(Error.GenericError("Call end was interrupted"))
+            }
+            val completed = lifecycle.endCallResult()
+            val result = when {
+                completed != null -> completed
+                !lifecycle.hasLeaveStarted() -> lifecycle.end()
+                else -> {
+                    // The cancelled async already left locally. Retry only the end request
+                    // when the first endCall never returned.
+                    clientImpl.endCall(type, id)
+                }
+            }
+            lifecycle.recordEndCallResult(result)
+            return result
+        }
+
+        val ending = clientImpl.scope.async(start = CoroutineStart.UNDISPATCHED) {
+            started.set(true)
+            try {
+                lifecycle.end()
+            } catch (ce: CancellationException) {
+                // Client cleanup can cancel this async after the caller has already been
+                // released. Finish or retry the end request on the client side.
+                withContext(NonCancellable) { finishInterruptedEnd() }
+                throw ce
+            }
+        }
         return try {
-            // Keep waiting after the caller is cancelled. Otherwise a later client cleanup
-            // can abort the orphaned end request with nobody left to retry it.
-            withContext(NonCancellable) { ending.await() }
+            ending.await()
         } catch (ce: CancellationException) {
+            // Release a cancelled caller immediately. The client-scoped async keeps running
+            // and owns any later cleanup retry.
+            currentCoroutineContext().ensureActive()
             val clientInactive = clientImpl.scope.coroutineContext[Job]?.isActive == false
             if (clientInactive) {
-                // Client cleanup can cancel the scope after the isActive check and before the
-                // async body runs. Finish teardown even if the caller is also cancelled.
                 withContext(NonCancellable) {
-                    val completed = lifecycle.endCallResult()
-                    when {
-                        completed != null -> completed
-                        !lifecycle.hasLeaveStarted() -> lifecycle.end()
-                        else -> {
-                            // The cancelled async already left locally. Retry only the end
-                            // request when the first endCall never returned.
-                            clientImpl.endCall(type, id)
-                        }
+                    if (!started.get()) {
+                        lifecycle.end()
+                    } else {
+                        lifecycle.endCallResult() ?: finishInterruptedEnd()
                     }
                 }
             } else {

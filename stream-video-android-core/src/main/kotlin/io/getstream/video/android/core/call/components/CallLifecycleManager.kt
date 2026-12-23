@@ -101,6 +101,10 @@ internal class CallLifecycleManager(
 
     fun endCallResult(): Result<Unit>? = completedEndCall
 
+    fun recordEndCallResult(result: Result<Unit>) {
+        completedEndCall = result
+    }
+
     /**
      * Runs [block] without interleaving it with [leave]. Playback install uses this: it does not
      * suspend, so cancelling the call scope cannot stop it from running after leave has started.
