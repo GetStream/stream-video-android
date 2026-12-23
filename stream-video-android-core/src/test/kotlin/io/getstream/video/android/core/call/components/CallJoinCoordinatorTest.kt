@@ -2064,11 +2064,56 @@ class CallJoinCoordinatorTest {
         runCurrent()
         assertFailsWith<CancellationException> { first.await() }
 
+        assertThat(installedInterceptor).isSameInstanceAs(secondInterceptor)
         val resolved = installedProvider?.invoke() ?: installedInterceptor
         assertThat(resolved).isSameInstanceAs(secondInterceptor)
 
         connectGate.complete(Unit)
         assertThat(second.await()).isInstanceOf(Success::class.java)
+        advanceUntilIdle()
+        assertThat(installedInterceptor).isSameInstanceAs(secondInterceptor)
+    }
+
+    @Test
+    fun `cancelled waiter finally does not clear a shared interceptor instance`() = runTest(
+        testDispatcher,
+    ) {
+        stubJoinCall(Success(mockJoinResponse))
+        val connectGate = CompletableDeferred<Unit>()
+        coEvery { mockSession.connectInternal() } coAnswers {
+            connectGate.await()
+            SfuConnectionResult.Success
+        }
+        coEvery { mockSession.connectInternal(any(), any()) } coAnswers {
+            connectGate.await()
+            SfuConnectionResult.Success
+        }
+        var installedInterceptor: CallJoinInterceptor? = null
+        var installedProvider: (() -> CallJoinInterceptor?)? = null
+        every { state.callJoinInterceptor = any() } answers {
+            installedInterceptor = firstArg()
+        }
+        every { state.callJoinInterceptor } answers { installedInterceptor }
+        every { state.callJoinInterceptorProvider = any() } answers {
+            installedProvider = firstArg()
+        }
+        val coordinator = coordinator()
+        val interceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+        val first = async { coordinator.join(callJoinInterceptor = interceptor) }
+        runCurrent()
+        first.cancel()
+        val second = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.join(callJoinInterceptor = interceptor)
+        }
+        connectGate.complete(Unit)
+        assertThat(second.await()).isInstanceOf(Success::class.java)
+        runCurrent()
+        assertFailsWith<CancellationException> { first.await() }
+
+        assertThat(installedInterceptor).isSameInstanceAs(interceptor)
+        val resolved = installedProvider?.invoke() ?: installedInterceptor
+        assertThat(resolved).isSameInstanceAs(interceptor)
         advanceUntilIdle()
     }
 

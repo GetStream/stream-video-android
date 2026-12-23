@@ -425,14 +425,13 @@ internal class CallJoinCoordinator(
         } finally {
             synchronized(interceptorLock) {
                 interceptorWaiters.remove(waiter)
-                val ownsFrozen = frozenJoin?.owner === waiter
-                val ownsState = waiter.interceptor != null &&
-                    state.callJoinInterceptor === waiter.interceptor
-                // Re-sync only when this cancelled waiter still owns the stored interceptor.
+                // Re-sync only when this cancelled waiter still owns the frozen selection.
+                // Interceptor identity is not enough: two waiters can share one instance,
+                // and a cancelled older waiter must not clear the newer waiter's value.
                 // A cancelled bare join() must not erase an earlier completed waiter's value.
                 // Keep the clear in this lock so a newer waiter cannot install between the
                 // ownership check and the write.
-                if (waiter.job.isCancelled && (ownsFrozen || ownsState)) {
+                if (waiter.job.isCancelled && frozenJoin?.owner === waiter) {
                     syncCallJoinInterceptor(
                         allowClear = true,
                         clearOnlyIf = waiter.interceptor,
