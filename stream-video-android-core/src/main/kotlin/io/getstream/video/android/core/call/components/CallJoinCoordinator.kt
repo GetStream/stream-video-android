@@ -150,6 +150,13 @@ internal class CallJoinCoordinator(
      */
     private val pendingDeferredMediaInit = AtomicBoolean(false)
 
+    /**
+     * True while this coordinator's [joinAndRing] still owns post-join setup.
+     * [CallState.isJoinAndRingInProgress] is a shared UI flag and can be cleared by accept
+     * or a cancelled waiter, so recovery must not use it as the ownership check.
+     */
+    private val joinAndRingOwnsMediaInit = AtomicBoolean(false)
+
     private fun isVideoEnabled(): Boolean = state.settings.value?.video?.enabled ?: false
 
     /**
@@ -207,14 +214,14 @@ internal class CallJoinCoordinator(
     }
 
     private suspend fun recoverDeferredMediaInit() {
-        if (state.isJoinAndRingInProgress.get() || !pendingDeferredMediaInit.get()) {
+        if (joinAndRingOwnsMediaInit.get() || !pendingDeferredMediaInit.get()) {
             return
         }
-        deferredMediaFlight.run(
+        val recovery = deferredMediaFlight.run(
             DEFERRED_MEDIA_FLIGHT_KEY,
             cancelIfLastWaiter = false,
         ) {
-            if (state.isJoinAndRingInProgress.get() || !pendingDeferredMediaInit.get()) {
+            if (joinAndRingOwnsMediaInit.get() || !pendingDeferredMediaInit.get()) {
                 return@run
             }
             callRegistry.awaitOutgoingTelecomRegistration()
@@ -223,6 +230,10 @@ internal class CallJoinCoordinator(
             } else if (pendingDeferredMediaInit.compareAndSet(true, false)) {
                 initializeMediaFromSettings()
             }
+        }
+        recovery.exceptionOrNull()?.let { error ->
+            if (error is CancellationException) throw error
+            logger.e(error) { "[join] Deferred media recovery failed" }
         }
     }
 
@@ -555,6 +566,7 @@ internal class CallJoinCoordinator(
     ): Result<RtcSession> {
         logger.d { "[joinAndRing] #ringing; #track; members: $members, video: $video" }
         state.toggleJoinAndRingProgress(true)
+        joinAndRingOwnsMediaInit.set(true)
         var succeeded = false
         return try {
             val joinResult = joinWithFlight(
@@ -576,6 +588,15 @@ internal class CallJoinCoordinator(
         } finally {
             if (!succeeded) {
                 state.toggleJoinAndRingProgress(false)
+                joinAndRingOwnsMediaInit.set(false)
+                // Join already succeeded and the join-flight hook skipped recovery while this
+                // joinAndRing still owned setup. If the waiter is cancelled during ring or
+                // Telecom, finish media on the call scope so the live session is not left mute.
+                if (pendingDeferredMediaInit.get() && !lifecycle.hasLeaveStarted()) {
+                    scope.launch { recoverDeferredMediaInit() }
+                }
+            } else {
+                joinAndRingOwnsMediaInit.set(false)
             }
         }
     }

@@ -1784,6 +1784,58 @@ class CallJoinCoordinatorTest {
         }
 
     @Test
+    fun `cancelling joinAndRing during ring still initializes deferred media`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            val ringGate = CompletableDeferred<Unit>()
+            coEvery { apiClient.ring(any<RingCallRequest>()) } coAnswers {
+                ringGate.await()
+                Success(mockk<RingCallResponse>(relaxed = true))
+            }
+
+            val ringJoin = async { coordinator().joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            ringJoin.cancel()
+            advanceUntilIdle()
+
+            verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+        }
+
+    @Test
+    fun `live joinAndRing keeps media init until Telecom even if the shared progress flag is cleared`() =
+        runTest(testDispatcher) {
+            val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+            every { state.settings } returns MutableStateFlow(callSettings)
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+                Success(mockk<RingCallResponse>(relaxed = true))
+            val telecomGate = CompletableDeferred<Unit>()
+            coEvery { callRegistry.awaitOutgoingTelecomRegistration() } coAnswers {
+                telecomGate.await()
+            }
+
+            val subject = coordinator()
+            val ringJoin = async { subject.joinAndRing(members = listOf("u1")) }
+            runCurrent()
+            state.toggleJoinAndRingProgress(false)
+            val plainJoin = async { subject.join() }
+            runCurrent()
+
+            verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
+
+            telecomGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertThat(ringJoin.await()).isInstanceOf(Success::class.java)
+            assertThat(plainJoin.await()).isInstanceOf(Success::class.java)
+            verify(exactly = 1) { media.updateMediaManagerFromSettings(callSettings) }
+        }
+
+    @Test
     fun `HLS playback joins without an SFU connection`() = runTest(testDispatcher) {
         stubHlsPlayback()
 
