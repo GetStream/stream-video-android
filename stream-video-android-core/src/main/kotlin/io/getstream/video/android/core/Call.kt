@@ -103,12 +103,14 @@ import io.getstream.video.android.core.socket.common.scope.UserScope
 import io.getstream.video.android.core.socket.sfu.state.SfuSocketState
 import io.getstream.video.android.core.trace.PeerConnectionTraceKey
 import io.getstream.video.android.core.utils.SerialProcessor
+import io.getstream.video.android.core.utils.StreamRefCountedSingleFlightProcessor
 import io.getstream.video.android.core.utils.debugOnly
 import io.getstream.video.android.core.utils.safeCallWithDefault
 import io.getstream.video.android.model.User
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -166,6 +168,9 @@ public class Call(
     internal var powerManager: PowerManager? = null
 
     internal val scope = CoroutineScope(clientImpl.scope.coroutineContext + supervisorJob)
+
+    private val acceptFlight = StreamRefCountedSingleFlightProcessor(scope)
+    private val acceptJoinAnswerFlight = StreamRefCountedSingleFlightProcessor(scope)
 
     /** Delegate that owns the live RTC session state and reconnect bookkeeping. */
     private val sessionManager = CallSessionManager()
@@ -823,21 +828,71 @@ public class Call(
     /**
      * Accepts an incoming ring and joins the call.
      *
-     * Cancelling the caller does not abort accept or join. Only [leave] does. After a
-     * successful join this also answers the Telecom connection, so a recreated
-     * [android.app.Activity] is not required to finish incoming-call setup.
+     * Cancelling the caller does not abort accept or join. [leave] or call cleanup does.
+     * Concurrent callers share one accept and one join. [callJoinInterceptor] follows the
+     * same first-non-cancelled-wins rule as [join]. After a successful join this also
+     * answers the Telecom connection, so a recreated [android.app.Activity] is not required
+     * to finish incoming-call setup.
+     *
+     * @param callJoinInterceptor interceptor supplied by this waiter. A cancelled waiter
+     * yields to the next still-active waiter.
      */
     suspend fun acceptAndJoin(
         callJoinInterceptor: CallJoinInterceptor? = null,
-    ): Result<RtcSession> = runOnCallScope {
-        when (val acceptResult = apiClient.accept()) {
-            is Result.Failure -> acceptResult
-            is Result.Success -> {
-                val joinResult = join(callJoinInterceptor = callJoinInterceptor)
-                if (joinResult is Result.Success) {
-                    TelecomCallController(clientImpl.context).onAnswer(this@Call)
+    ): Result<RtcSession> {
+        return try {
+            // Own accept, join, and Telecom answer on the call job so a cancelled waiter
+            // cannot stop the sequence after accept returns.
+            startAcceptJoinAndAnswer()
+            when (val acceptResult = acceptOnce()) {
+                is Result.Failure -> acceptResult
+                is Result.Success -> join(callJoinInterceptor = callJoinInterceptor)
+            }
+        } catch (ce: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            Failure(Error.ThrowableError("Call was left before accept and join finished", ce))
+        }
+    }
+
+    private suspend fun acceptOnce(): Result<AcceptCallResponse> {
+        return acceptFlight.run(
+            key = "accept",
+            cancelIfLastWaiter = false,
+        ) {
+            apiClient.accept()
+        }.fold(
+            onSuccess = { it },
+            onFailure = { error ->
+                Failure(
+                    Error.ThrowableError(
+                        message = error.message ?: "Accept single-flight failed",
+                        cause = error,
+                    ),
+                )
+            },
+        )
+    }
+
+    private fun startAcceptJoinAndAnswer() {
+        // UNDISPATCHED so accept starts before this waiter awaits it; otherwise a fast
+        // accept can finish and drop the flight before the call-scoped job attaches.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            acceptJoinAnswerFlight.run(
+                key = "acceptJoinAnswer",
+                cancelIfLastWaiter = false,
+            ) {
+                when (val acceptResult = acceptOnce()) {
+                    is Result.Failure -> Failure(
+                        Error.GenericError(acceptResult.value.message),
+                    )
+                    is Result.Success -> {
+                        val joinResult = join(callJoinInterceptor = null)
+                        if (joinResult is Result.Success) {
+                            TelecomCallController(clientImpl.context).onAnswer(this@Call)
+                        }
+                        joinResult
+                    }
                 }
-                joinResult
             }
         }
     }
@@ -1206,9 +1261,17 @@ public class Call(
     /**
      * Accepts an incoming ring.
      *
-     * Cancelling the caller does not abort the accept request. Only [leave] does.
+     * Cancelling the caller does not abort the accept request. [leave] or call cleanup does.
+     * Concurrent callers share one in-flight accept.
      */
-    suspend fun accept(): Result<AcceptCallResponse> = runOnCallScope { apiClient.accept() }
+    suspend fun accept(): Result<AcceptCallResponse> {
+        return try {
+            acceptOnce()
+        } catch (ce: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            Failure(Error.ThrowableError("Call was left before the request finished", ce))
+        }
+    }
 
     /**
      * Runs [block] as a child of the call job. Cancelling the caller does not abort it;
