@@ -375,6 +375,19 @@ class StreamVideoClientTest {
         )
     }
 
+    @Test
+    fun `apiCall rethrows cancellation instead of wrapping it as Failure`() = runTest {
+        val thrown = runCatching {
+            client.apiCall<String> {
+                throw kotlinx.coroutines.CancellationException("Job was cancelled")
+            }
+        }.exceptionOrNull()
+        assertTrue(
+            thrown is kotlinx.coroutines.CancellationException,
+            "expected cancellation, got $thrown",
+        )
+    }
+
     // Guest setup throws inside its own job. connectAsync must turn that into Result.Failure.
     // Failing the Deferred instead escapes the caller, which then reports init as successful.
     @Test
