@@ -1011,7 +1011,20 @@ public class Call(
      * Cancelling the caller does not abort the end request or the following [leave].
      * This runs on the client scope because [leave] cancels the call scope during teardown.
      */
-    suspend fun end(): Result<Unit> = clientImpl.scope.async { lifecycle.end() }.await()
+    suspend fun end(): Result<Unit> {
+        val clientJob = clientImpl.scope.coroutineContext[Job]
+        if (clientJob?.isActive == false) {
+            // removeClient() cancels the client scope before leave. An async launched there
+            // never runs, so finish end + leave on the caller instead of dropping teardown.
+            return lifecycle.end()
+        }
+        return try {
+            clientImpl.scope.async { lifecycle.end() }.await()
+        } catch (ce: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            lifecycle.end()
+        }
+    }
 
     suspend fun pinForEveryone(sessionId: String, userId: String): Result<PinResponse> =
         apiClient.pinForEveryone(sessionId, userId)
