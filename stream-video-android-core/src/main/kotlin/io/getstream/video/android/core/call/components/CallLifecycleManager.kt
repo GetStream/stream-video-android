@@ -58,6 +58,7 @@ internal class CallLifecycleManager(
     private val connectivityMonitor: () -> CallConnectivityMonitor,
     private val type: String,
     private val id: String,
+    private val onLeaveStarted: () -> Unit = {},
 ) {
     private val logger by taggedLogger("Call:LifecycleManager:$type:$id")
 
@@ -111,6 +112,7 @@ internal class CallLifecycleManager(
     }
 
     private fun internalLeave(reason: CallLeaveReason) = atomicLeave {
+        onLeaveStarted()
         // Barrier only, see [leaveLock]: waits out a grant that is mid-install.
         synchronized(leaveLock) { }
         stopConnectionMonitors()
