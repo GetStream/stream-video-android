@@ -460,6 +460,7 @@ public class Call(
         connectivityMonitor = { connectivityMonitor },
         type = type,
         id = id,
+        onCleanup = { joinCoordinator.clearJoinInterceptors() },
     )
 
     @Volatile
