@@ -53,6 +53,8 @@ internal class CallRenderer(
     private val callSessionId: () -> String,
     private val hasLeaveStarted: () -> Boolean,
     private val withLeaveLock: (() -> Unit) -> Unit,
+    private val retainEglBase: () -> Unit = {},
+    private val releaseEglBaseUser: () -> Unit = {},
 ) {
     private val logger by taggedLogger("Call:Renderer:$type:$id")
 
@@ -102,6 +104,12 @@ internal class CallRenderer(
         viewportId: String = sessionId,
     ) {
         logger.d { "[initRenderer] #sfu; #track; sessionId: $sessionId" }
+
+        // One retain per view. The view releases it from onDetachedFromWindow, after its own
+        // child EGL context is gone, so the shared context can be destroyed on leave.
+        if (videoRenderer.setReleaseCallbackIfAbsent(releaseEglBaseUser)) {
+            retainEglBase()
+        }
 
         // Note this comes from the shared eglBase
         videoRenderer.init(

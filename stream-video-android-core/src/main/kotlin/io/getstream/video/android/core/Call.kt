@@ -102,6 +102,7 @@ import io.getstream.video.android.core.socket.sfu.state.SfuSocketState
 import io.getstream.video.android.core.trace.PeerConnectionTraceKey
 import io.getstream.video.android.core.utils.SerialProcessor
 import io.getstream.video.android.core.utils.debugOnly
+import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.safeCallWithDefault
 import io.getstream.video.android.model.User
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
@@ -124,6 +125,8 @@ import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 @Deprecated(
@@ -299,9 +302,67 @@ public class Call(
     /**
      * EGL base context shared between peerConnectionFactory and mediaManager
      * to break circular dependency.
+     *
+     * Child contexts (capture helpers, video renderers) keep this alive. [requestEglBaseRelease]
+     * runs after leave teardown; the context is destroyed once the last renderer detaches.
      */
-    internal val eglBase: EglBase by lazy {
-        EglBase.create()
+    private val eglLock = Any()
+    private var eglBaseOrNull: EglBase? = null
+    internal val eglBase: EglBase
+        get() = synchronized(eglLock) {
+            eglBaseOrNull ?: EglBase.create().also {
+                eglBaseOrNull = it
+                eglReleased.set(false)
+                eglReleaseRequested.set(false)
+            }
+        }
+    private val eglUsers = AtomicInteger(0)
+    private val eglReleaseRequested = AtomicBoolean(false)
+    private val eglReleased = AtomicBoolean(false)
+
+    /** A video renderer started using [eglBase]. Paired with [releaseEglBaseUser]. */
+    internal fun retainEglBase() {
+        eglUsers.incrementAndGet()
+    }
+
+    /** A video renderer released the child context created from [eglBase]. */
+    internal fun releaseEglBaseUser() {
+        val remaining = eglUsers.decrementAndGet()
+        if (remaining <= 0 && eglReleaseRequested.get()) {
+            releaseEglBaseNow()
+        }
+    }
+
+    /**
+     * Drops this call's reference to [eglBase]. No-op while a renderer still holds a child
+     * context; that renderer releases the root when it detaches.
+     */
+    internal fun requestEglBaseRelease() {
+        eglReleaseRequested.set(true)
+        if (eglUsers.get() <= 0) {
+            releaseEglBaseNow()
+        }
+    }
+
+    private fun releaseEglBaseNow() {
+        if (!eglReleased.compareAndSet(false, true)) return
+        val current = synchronized(eglLock) {
+            val held = eglBaseOrNull
+            eglBaseOrNull = null
+            held
+        } ?: return
+        safeCall { current.release() }
+    }
+
+    /** Recreates the shared EGL context after a previous leave released it. */
+    internal fun resetEglAfterRelease() {
+        synchronized(eglLock) {
+            if (!eglReleased.get() && eglBaseOrNull != null) return
+            eglUsers.set(0)
+            eglReleaseRequested.set(false)
+            eglReleased.set(false)
+            eglBaseOrNull = null
+        }
     }
 
     /** Delegate that restarts ICE when the publisher/subscriber connections drop. */
@@ -430,6 +491,7 @@ public class Call(
         state = state,
         sessionManager = sessionManager,
         eglBase = { eglBase },
+        resetEglAfterRelease = { resetEglAfterRelease() },
         mediaManagerFactory = mediaManagerFactory,
     )
 
@@ -572,6 +634,8 @@ public class Call(
         callSessionId = { sessionId },
         hasLeaveStarted = { lifecycle.hasLeaveStarted() },
         withLeaveLock = { block -> lifecycle.withLeaveLock(block) },
+        retainEglBase = { retainEglBase() },
+        releaseEglBaseUser = { releaseEglBaseUser() },
     )
 
     internal val clientCapabilities = ConcurrentHashMap<String, ClientCapability>().apply {
@@ -1157,6 +1221,9 @@ public class Call(
 
     fun cleanup() {
         lifecycle.cleanup()
+        // After the peer connections, the factory, and the capture helpers. Renderers that are
+        // still attached keep the context until they detach.
+        requestEglBaseRelease()
     }
 
     suspend fun ring(): Result<GetCallResponse> = apiClient.ring()

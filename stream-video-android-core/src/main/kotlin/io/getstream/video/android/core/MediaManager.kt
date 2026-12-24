@@ -345,6 +345,8 @@ class ScreenShareManager internal constructor(
     internal lateinit var surfaceTextureHelper: SurfaceTextureHelper
     private var setupCompleted = false
 
+    internal fun hasSurfaceTextureHelper(): Boolean = ::surfaceTextureHelper.isInitialized
+
     /** Written when a share is published and read from [disable] on the caller thread. */
     @Volatile
     private var isScreenSharing = false
@@ -448,6 +450,30 @@ class ScreenShareManager internal constructor(
             stopScreenAudioCapture()
         }
         stopScreenShareService()
+    }
+
+    /**
+     * Stops a running share and releases the capture EGL helper. Does not touch
+     * [MediaManagerImpl.screenShareTrack]: that getter creates a track, and leave has already
+     * disposed it. The helper is created in [setup] and is not released by [disable].
+     */
+    internal fun cleanup() {
+        synchronized(screenShareBindLock) {
+            shareAttempt++
+            isScreenSharing = false
+        }
+        _status.value = DeviceStatus.Disabled
+        _audioEnabled.value = false
+        if (::screenCapturerAndroid.isInitialized) {
+            runCatching { screenCapturerAndroid.stopCapture() }
+            runCatching { screenCapturerAndroid.dispose() }
+        }
+        stopScreenAudioCapture()
+        stopScreenShareService()
+        if (::surfaceTextureHelper.isInitialized) {
+            surfaceTextureHelper.dispose()
+        }
+        setupCompleted = false
     }
 
     /**
@@ -2021,9 +2047,14 @@ class CameraManager(
 ) {
     private var priorStatus: DeviceStatus? = null
     internal lateinit var surfaceTextureHelper: SurfaceTextureHelper
+
+    internal fun hasSurfaceTextureHelper(): Boolean =
+        ::surfaceTextureHelper.isInitialized && !surfaceTextureHelperDisposed
     private lateinit var devices: List<CameraDeviceWrapped>
     private var isCapturingVideo: Boolean = false
     private lateinit var videoCapturer: Camera2Capturer
+    private var videoCapturerDisposed = true
+    private var surfaceTextureHelperDisposed = true
     private lateinit var enumerator: Camera2Enumerator
     private var cameraManager: CameraManager? = null
     private val logger by taggedLogger("Media:CameraManager")
@@ -2226,8 +2257,12 @@ class CameraManager(
             val selectedDevice = _selectedDevice.value ?: return
             val selectedResolution = resolution.value ?: return
 
+            // A previous enable() leaves the last capturer alive after stopCapture().
+            disposeVideoCapturer()
+
             // setup the camera 2 capturer
             videoCapturer = Camera2Capturer(mediaManager.context, selectedDevice.id, null)
+            videoCapturerDisposed = false
 
             // initialize it
             videoCapturer.initialize(
@@ -2283,9 +2318,14 @@ class CameraManager(
             _availableResolutions.value =
                 selectedDevice.supportedFormats?.toList() ?: emptyList()
 
+            // select() forces setup again. Drop the previous helper before replacing it,
+            // otherwise its CaptureThread and EGL context survive until process death.
+            disposeVideoCapturer()
+            disposeSurfaceTextureHelper()
             surfaceTextureHelper = SurfaceTextureHelper.create(
                 "CaptureThread", eglBaseContext,
             )
+            surfaceTextureHelperDisposed = false
             setupCompleted = true
         }
     }
@@ -2365,13 +2405,21 @@ class CameraManager(
 
     fun cleanup() {
         stopCapture()
-        if (::videoCapturer.isInitialized) {
-            videoCapturer.dispose()
-        }
-        if (::surfaceTextureHelper.isInitialized) {
-            surfaceTextureHelper.dispose()
-        }
+        disposeVideoCapturer()
+        disposeSurfaceTextureHelper()
         setupCompleted = false
+    }
+
+    private fun disposeVideoCapturer() {
+        if (!::videoCapturer.isInitialized || videoCapturerDisposed) return
+        runCatching { videoCapturer.dispose() }
+        videoCapturerDisposed = true
+    }
+
+    private fun disposeSurfaceTextureHelper() {
+        if (!::surfaceTextureHelper.isInitialized || surfaceTextureHelperDisposed) return
+        runCatching { surfaceTextureHelper.dispose() }
+        surfaceTextureHelperDisposed = true
     }
 
     private fun createCameraDeviceWrapper(
@@ -2501,6 +2549,8 @@ class MediaManagerImpl(
      * before joining.
      */
     private var released = false
+
+    internal fun isReleased(): Boolean = synchronized(mediaLock) { released }
 
     /**
      * Runs [block] on the audio track when one exists or can be created. After [cleanup], does not
@@ -2727,9 +2777,22 @@ class MediaManagerImpl(
             released = true
             disposeTracksAndSources()
         }
+        // While the capture helpers' GL threads are still running. Disposing a helper quits that
+        // thread, and the converter has to be released on it.
+        releaseVideoProcessors()
         // Cleanup camera and microphone infrastructure
         camera.cleanup()
+        screenShare.cleanup()
         microphone.cleanup(releaseAudioRouting = releaseAudioRouting)
+    }
+
+    private fun releaseVideoProcessors() {
+        if (camera.hasSurfaceTextureHelper()) {
+            filterVideoProcessor.release(camera.surfaceTextureHelper)
+        }
+        if (screenShare.hasSurfaceTextureHelper()) {
+            screenShareFilterVideoProcessor.release(screenShare.surfaceTextureHelper)
+        }
     }
 }
 

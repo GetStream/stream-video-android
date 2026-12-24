@@ -316,6 +316,7 @@ internal class CallJoinCoordinator(
         // Before any suspend: a leave that lands while this join waits (guest token, audio
         // factory, coordinator request) must stay visible to the checks below, not be reset.
         lifecycle.resetLeaveGuard()
+        media.prepareForReuse()
         pendingDeferredMediaInit.set(false)
 
         // Live-select before any suspend so coalesced waiters and SFU observers see the

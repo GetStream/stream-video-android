@@ -333,4 +333,18 @@ class CallLifecycleManagerTest {
 
         verify(exactly = 1) { state.clearRingId() }
     }
+
+    @Test
+    fun `leave after rejoin still runs cleanup`() = runTest(testDispatcher) {
+        val manager = manager()
+        manager.leave("user")
+        advanceUntilIdle()
+        verify(exactly = 1) { media.cleanup(releaseAudioRouting = true) }
+
+        manager.resetLeaveGuard()
+        manager.leave("user")
+        advanceUntilIdle()
+
+        verify(exactly = 2) { media.cleanup(releaseAudioRouting = true) }
+    }
 }

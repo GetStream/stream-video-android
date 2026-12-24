@@ -59,6 +59,7 @@ internal class CallMediaManager(
     private val sessionManager: CallSessionManager,
     private val eglBase: () -> EglBase,
     private val mediaManagerFactory: MediaManagerFactory,
+    private val resetEglAfterRelease: () -> Unit = {},
 ) {
     private val logger by taggedLogger("Call:MediaManager:$type:$id")
 
@@ -124,11 +125,23 @@ internal class CallMediaManager(
             _peerConnectionFactory = value
         }
 
-    val mediaManager by lazy {
-        mediaManagerFactory.create(
+    private var mediaManagerOrNull: MediaManagerImpl? = null
+    val mediaManager: MediaManagerImpl
+        get() = mediaManagerOrNull ?: mediaManagerFactory.create(
             audioUsage = clientImpl.callServiceConfigRegistry.get(type).audioUsage,
             audioUsageProvider = { clientImpl.callServiceConfigRegistry.get(type).audioUsage },
-        )
+        ).also { mediaManagerOrNull = it }
+
+    /**
+     * Rearms media after a previous leave. The cleaned manager cannot create tracks, and the
+     * call EGL context it captured is already released.
+     */
+    fun prepareForReuse() {
+        resetEglAfterRelease()
+        val current = mediaManagerOrNull ?: return
+        if (current.isReleased()) {
+            mediaManagerOrNull = null
+        }
     }
 
     /** Starts streaming smoothed microphone audio levels into [localMicrophoneAudioLevel]. */
@@ -205,13 +218,6 @@ internal class CallMediaManager(
         val previous = _peerConnectionFactory
         // Next access to peerConnectionFactory will recreate it with current profile
         _peerConnectionFactory = null
-        if (previous?.hasAudioProcessingAttached() == true) {
-            // The shared audio processor is torn down when the native factory holding it is
-            // released, which would leave the client without one for every later call. Dropping
-            // the factory instead leaks it, the same way a factory is dropped on call cleanup.
-            logger.i { "Keeping the previous factory alive: it holds the shared audio processor" }
-            return
-        }
         previous?.dispose()
     }
 
@@ -470,5 +476,18 @@ internal class CallMediaManager(
         } else {
             mediaManager.cleanup(releaseAudioRouting = false)
         }
+        // After tracks, the capturer, and the peer connections. The factory's threads, audio
+        // device, and codec factories are freed here. The shared audio processor is not: the
+        // WebRTC binding keeps its own reference, so a later factory still finds it.
+        disposePeerConnectionFactory()
+    }
+
+    private fun disposePeerConnectionFactory() {
+        val factory = _peerConnectionFactory ?: return
+        _peerConnectionFactory = null
+        logger.i {
+            "[disposePeerConnectionFactory] disposing factory, krispAttached=${factory.hasAudioProcessingAttached()}"
+        }
+        factory.dispose()
     }
 }
