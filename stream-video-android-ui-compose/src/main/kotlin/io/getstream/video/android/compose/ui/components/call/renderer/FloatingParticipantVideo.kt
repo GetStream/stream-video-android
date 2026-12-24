@@ -123,7 +123,6 @@ public fun BoxScope.FloatingParticipantVideo(
                     height = StreamTokens.size208,
                     width = StreamTokens.size144,
                 )
-                .clip(shape)
                 .floatingShadow(shape),
             shape = shape,
         ) {

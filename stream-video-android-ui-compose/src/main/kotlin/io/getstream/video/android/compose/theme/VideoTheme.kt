@@ -69,8 +69,8 @@ public val LocalVideoUiConfig: ProvidableCompositionLocal<VideoUiConfig> =
 /**
  * Our theme that provides all the important properties for styling to the user.
  *
- * @param isInDarkMode Whether the dark palette is selected. Affects only the default [colors]; a
- * custom [colors] value is used as is.
+ * @param isInDarkMode Whether the UI is dark. Selects the default [colors], the ripple and the shadow
+ * tint. A custom [colors] value is used as is, so set this to match it.
  * @param config Central behavioral configuration for the Video SDK. See [VideoUiConfig].
  * @param colors The semantic color tokens. See [StreamDesign.Colors].
  * @param typography The text styles. See [StreamDesign.Typography].
