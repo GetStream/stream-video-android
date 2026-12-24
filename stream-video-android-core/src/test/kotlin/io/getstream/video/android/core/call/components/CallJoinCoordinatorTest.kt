@@ -33,6 +33,7 @@ import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.MISSING_LOCATION
 import io.getstream.video.android.core.RealtimeConnection
+import io.getstream.video.android.core.RingingState
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.analytics.call.CallAnalytics
 import io.getstream.video.android.core.analytics.call.observer.JoinAnalytics
@@ -62,8 +63,10 @@ import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -149,6 +152,7 @@ class CallJoinCoordinatorTest {
     private lateinit var hlsPlaybackErrorFlow: MutableStateFlow<HlsPlaybackError?>
     private var heldPlaybackObserver: HlsPlaybackObserver? = null
     private var playerListener: HlsPlaybackListener? = null
+    private lateinit var ringingStateFlow: MutableStateFlow<RingingState>
 
     @Before
     fun setup() {
@@ -220,6 +224,8 @@ class CallJoinCoordinatorTest {
         every { lifecycle.withLeaveLock(any<() -> Any?>()) } answers {
             firstArg<() -> Any?>().invoke()
         }
+        ringingStateFlow = MutableStateFlow(RingingState.Idle)
+        every { state.ringingState } returns ringingStateFlow
     }
 
     @After
@@ -234,13 +240,14 @@ class CallJoinCoordinatorTest {
             JoinCallResponse,
         ) -> HlsStatsReporter? = { _, _ -> null },
         preferredPublishOptions: () -> List<PublishOption> = { emptyList() },
+        scope: CoroutineScope = testScope,
     ) = CallJoinCoordinator(
         clientImpl = clientImpl,
         state = state,
         callAnalytics = callAnalytics,
         type = "default",
         id = "test-call",
-        scope = testScope,
+        scope = scope,
         sessionManager = sessionManager,
         sessionFactory = RtcSessionFactory { _, _, _, _, _, _, _ -> mockSession },
         media = media,
@@ -1826,7 +1833,9 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
-    fun `completed joinAndRing re-entry installs the new interceptor`() = runTest(testDispatcher) {
+    fun `completed joinAndRing re-entry keeps the completed interceptor`() = runTest(
+        testDispatcher,
+    ) {
         val callSettings = mockk<CallSettingsResponse>(relaxed = true)
         every { state.settings } returns MutableStateFlow(callSettings)
         stubJoinCall(Success(mockJoinResponse))
@@ -1841,6 +1850,7 @@ class CallJoinCoordinatorTest {
             coordinator.joinAndRing(members = listOf("u1"), callJoinInterceptor = firstInterceptor),
         ).isInstanceOf(Success::class.java)
         advanceUntilIdle()
+        ringingStateFlow.value = RingingState.Outgoing()
 
         assertThat(
             coordinator.joinAndRing(
@@ -1848,7 +1858,44 @@ class CallJoinCoordinatorTest {
                 callJoinInterceptor = secondInterceptor,
             ),
         ).isInstanceOf(Success::class.java)
-        verify { state.callJoinInterceptor = secondInterceptor }
+        verify { state.callJoinInterceptor = firstInterceptor }
+        verify(exactly = 0) { state.callJoinInterceptor = secondInterceptor }
+    }
+
+    @Test
+    fun `joinAndRing re-entry on Active does not install a new interceptor`() = runTest(
+        testDispatcher,
+    ) {
+        val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+        every { state.settings } returns MutableStateFlow(callSettings)
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+            Success(mockk<RingCallResponse>(relaxed = true))
+        var installedInterceptor: CallJoinInterceptor? = null
+        every { state.callJoinInterceptor = any() } answers {
+            installedInterceptor = firstArg()
+        }
+        every { state.callJoinInterceptor } answers { installedInterceptor }
+        val coordinator = coordinator()
+        val firstInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+        val secondInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+        assertThat(
+            coordinator.joinAndRing(members = listOf("u1"), callJoinInterceptor = firstInterceptor),
+        ).isInstanceOf(Success::class.java)
+        advanceUntilIdle()
+        coordinator.clearJoinInterceptors()
+        ringingStateFlow.value = RingingState.Active
+
+        assertThat(
+            coordinator.joinAndRing(
+                members = listOf("u1"),
+                callJoinInterceptor = secondInterceptor,
+            ),
+        ).isInstanceOf(Success::class.java)
+        assertThat(installedInterceptor).isNull()
+        verify(exactly = 0) { state.callJoinInterceptor = secondInterceptor }
     }
 
     @Test
@@ -1908,7 +1955,7 @@ class CallJoinCoordinatorTest {
         advanceUntilIdle()
         verify { state.callJoinInterceptor = joinInterceptor }
         verify(exactly = 0) { state.callJoinInterceptor = ringInterceptor }
-        assertThat(installedProvider?.invoke()).isNull()
+        assertThat(installedProvider?.invoke()).isSameInstanceAs(joinInterceptor)
     }
 
     @Test
@@ -2386,6 +2433,7 @@ class CallJoinCoordinatorTest {
         assertThat(coordinator.join(callJoinInterceptor = secondInterceptor))
             .isInstanceOf(Success::class.java)
         first.cancel()
+        ringingStateFlow.value = RingingState.Outgoing()
         // Finish the ring and drain the scheduler so both flight keys are gone
         // before the cancelled owner transfers the completed successor.
         ringGate.complete(Unit)
@@ -2413,6 +2461,8 @@ class CallJoinCoordinatorTest {
         assertThat(coordinator.join(callJoinInterceptor = interceptor))
             .isInstanceOf(Success::class.java)
         verify { state.callJoinInterceptor = interceptor }
+        // Incoming ringing still needs the completed waiter until Active.
+        ringingStateFlow.value = RingingState.Incoming()
 
         sessionFlow.value = null
         val connectGate = CompletableDeferred<Unit>()
@@ -2451,7 +2501,7 @@ class CallJoinCoordinatorTest {
         val interceptor = mockk<CallJoinInterceptor>(relaxed = true)
         every { state.callJoinInterceptor = any() } answers {
             installedInterceptor = firstArg()
-            if (firstArg<CallJoinInterceptor>() === interceptor) {
+            if (firstArg<CallJoinInterceptor?>() === interceptor) {
                 interceptorInstalls += 1
             }
         }
@@ -2471,6 +2521,55 @@ class CallJoinCoordinatorTest {
 
         assertThat(interceptorInstalls).isEqualTo(installsAfterCompletedJoin)
         assertThat(installedProvider?.invoke()).isNull()
+    }
+
+    @Test
+    fun `leave clears the join interceptor`() = runTest(testDispatcher) {
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        var installedInterceptor: CallJoinInterceptor? = null
+        every { state.callJoinInterceptor = any() } answers {
+            installedInterceptor = firstArg()
+        }
+        every { state.callJoinInterceptor } answers { installedInterceptor }
+        val coordinator = coordinator()
+        val interceptor = mockk<CallJoinInterceptor>(relaxed = true)
+
+        assertThat(coordinator.join(callJoinInterceptor = interceptor))
+            .isInstanceOf(Success::class.java)
+        assertThat(installedInterceptor).isSameInstanceAs(interceptor)
+
+        coordinator.clearJoinInterceptors()
+        assertThat(installedInterceptor).isNull()
+    }
+
+    @Test
+    fun `leave during ring returns Failure when the call scope is cancelled`() = runTest(
+        testDispatcher,
+    ) {
+        val callSettings = mockk<CallSettingsResponse>(relaxed = true)
+        every { state.settings } returns MutableStateFlow(callSettings)
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        val ringGate = CompletableDeferred<Unit>()
+        coEvery { apiClient.ring(any<RingCallRequest>()) } coAnswers {
+            ringGate.await()
+            Success(mockk<RingCallResponse>(relaxed = true))
+        }
+        var leaveStarted = false
+        every { lifecycle.hasLeaveStarted() } answers { leaveStarted }
+        val callScope = CoroutineScope(testDispatcher + SupervisorJob())
+        val coordinator = coordinator(scope = callScope)
+
+        val ringJoin = async { coordinator.joinAndRing(members = listOf("u1")) }
+        runCurrent()
+        leaveStarted = true
+        callScope.cancel()
+        advanceUntilIdle()
+
+        assertThat(ringJoin.await()).isInstanceOf(Failure::class.java)
+        verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+        verify(exactly = 0) { media.updateMediaManagerFromSettings(any()) }
     }
 
     @Test

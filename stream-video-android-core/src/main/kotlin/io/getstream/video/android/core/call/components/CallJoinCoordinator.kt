@@ -32,6 +32,7 @@ import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.CreateCallOptions
 import io.getstream.video.android.core.MISSING_LOCATION
 import io.getstream.video.android.core.RealtimeConnection
+import io.getstream.video.android.core.RingingState
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.analytics.call.CallAnalytics
 import io.getstream.video.android.core.analytics.call.observer.model.JoinAnalyticsModel
@@ -163,27 +164,22 @@ internal class CallJoinCoordinator(
     private val joinAndRingDidRing = AtomicBoolean(false)
 
     /**
-     * Live [join] / [joinAndRing] waiters, in registration order. Interceptor selection uses
-     * the caller jobs here rather than the call-scoped joinAndRing flight job, which Activity
-     * death does not cancel.
+     * [join] / [joinAndRing] waiters, in registration order. Selection uses the caller jobs,
+     * not the call-scoped flight jobs, because Activity death does not cancel those flights.
+     * A completed waiter stays until Active or leave: a finished job is not cancelled, so it
+     * still owns the interceptor under first-non-cancelled-wins.
      */
     private val interceptorWaiters = CopyOnWriteArrayList<InterceptorWaiter>()
-    private val completedInterceptorWaiters = CopyOnWriteArrayList<InterceptorWaiter>()
     private val interceptorWaiterSeq = AtomicLong(0)
     private val interceptorLock = Any()
-
-    @Volatile
-    private var frozenJoin: FrozenJoinInterceptor? = null
 
     private data class InterceptorWaiter(
         val seq: Long,
         val job: Job,
         val interceptor: CallJoinInterceptor?,
-    )
-
-    private data class FrozenJoinInterceptor(
-        val interceptor: CallJoinInterceptor,
-        val owner: InterceptorWaiter,
+        // True while this waiter is still inside join / joinAndRing. The caller Job can
+        // stay active after the call returns, so Job.isActive cannot mark the attempt.
+        @Volatile var awaiting: Boolean = true,
     )
 
     private fun isVideoEnabled(): Boolean = state.settings.value?.video?.enabled ?: false
@@ -323,200 +319,104 @@ internal class CallJoinCoordinator(
         )
     }
 
-    private fun selectedJoinWaiter(): InterceptorWaiter? {
+    private fun selectedJoinInterceptor(): CallJoinInterceptor? {
         return interceptorWaiters
             .filter { !it.job.isCancelled && it.interceptor != null }
             .minByOrNull { it.seq }
+            ?.interceptor
     }
 
-    private fun selectedJoinInterceptor(): CallJoinInterceptor? = selectedJoinWaiter()?.interceptor
-
-    private fun interceptorWaiterStillActive(waiter: InterceptorWaiter): Boolean {
-        return !waiter.job.isCancelled && waiter.interceptor != null
-    }
-
-    private fun earliestActiveInterceptorWaiter(afterSeq: Long = Long.MIN_VALUE): InterceptorWaiter? {
-        // First-non-cancelled-wins across waiters that are still live and waiters that
-        // already completed. A later live waiter must not beat an earlier completed one.
-        val live = interceptorWaiters.filter {
-            interceptorWaiterStillActive(it) && it.seq > afterSeq
+    private fun ringingWaitsForInterceptor(): Boolean {
+        return when (state.ringingState.value) {
+            is RingingState.Incoming, is RingingState.Outgoing -> true
+            else -> false
         }
-        // Completed waiters from this attempt still compete after the flights end, so a
-        // delayed cancel of the frozen owner can transfer to them. A new attempt clears
-        // the list before selection, so a previous attempt cannot win.
-        val completed = completedInterceptorWaiters.filter {
-            interceptorWaiterStillActive(it) && it.seq > afterSeq
+    }
+
+    private fun dropFinishedAttemptLocked() {
+        if (lifecycle.hasLeaveStarted()) {
+            interceptorWaiters.clear()
         }
-        return (live + completed).minByOrNull { it.seq }
     }
 
-    private fun cancelledOwnerSuccessor(): InterceptorWaiter? {
-        val frozen = frozenJoin ?: return null
-        if (!frozen.owner.job.isCancelled) return null
-        return earliestActiveInterceptorWaiter(afterSeq = frozen.owner.seq)
-    }
-
-    private fun attemptStillRunning(): Boolean {
-        return joinFlight.has(JOIN_FLIGHT_KEY) || joinAndRingFlight.has(JOIN_AND_RING_FLIGHT_KEY)
-    }
-
-    private fun pruneCompletedInterceptorWaitersLocked() {
-        // Keep completed waiters only while this attempt can still transfer or hold
-        // their interceptor. After the attempt ends, Active falls back to the state field.
-        if (attemptStillRunning()) return
-        // A cancelled waiter can still be in the live list until finally runs. Keep
-        // completed successors until that transfer finishes.
-        if (interceptorWaiters.isNotEmpty()) return
-        completedInterceptorWaiters.clear()
-    }
-
-    private fun frozenInterceptorIfHeld(): CallJoinInterceptor? {
-        val frozen = frozenJoin ?: return null
-        val ownerStillLive = interceptorWaiters.any { it === frozen.owner }
-        // A live owner that was cancelled must not keep the interceptor. Active can
-        // read the provider before that waiter's finally runs.
-        if (ownerStillLive) {
-            return if (frozen.owner.job.isCancelled) null else frozen.interceptor
+    private fun dropPreviousAttemptLocked() {
+        dropFinishedAttemptLocked()
+        if (joinFlight.has(JOIN_FLIGHT_KEY) || joinAndRingFlight.has(JOIN_AND_RING_FLIGHT_KEY)) {
+            return
         }
-        // A cancelled waiter is removed from the live list in finally. That is not a
-        // completed owner: only a waiter that finished without cancellation may keep
-        // the interceptor while the attempt is still running.
-        if (completedInterceptorWaiters.none { it === frozen.owner }) return null
-        if (frozen.owner.job.isCancelled) return null
-        // A later re-entry after the attempt finishes may install a new interceptor.
-        return if (attemptStillRunning()) frozen.interceptor else null
+        // A cancelled waiter whose finally has not resumed must not keep the previous attempt.
+        if (interceptorWaiters.any { it.awaiting && !it.job.isCancelled }) return
+        // Incoming / outgoing ringing still needs the completed waiter until Active.
+        if (ringingWaitsForInterceptor()) return
+        interceptorWaiters.clear()
     }
 
     private fun resolveCallJoinInterceptor(): CallJoinInterceptor? {
-        // Active reads this provider. Prefer the frozen selection so a completed waiter
-        // keeps its interceptor after it is removed and a later coalesced waiter is still
-        // live. If that owner was cancelled, fall back to the earliest remaining waiter.
         synchronized(interceptorLock) {
-            pruneCompletedInterceptorWaitersLocked()
-            // The owner Job can be cancelled before finally runs. Drop the matching
-            // state field now so Active cannot fall back to that cancelled interceptor.
-            clearCancelledOwnerInterceptorLocked()
-            val resolved = frozenInterceptorIfHeld()
-                ?: earliestActiveInterceptorWaiter()?.interceptor
-            // Job cancellation does not take interceptorLock. Re-read the owner after
-            // selection so a cancel between the clear and the freeze check cannot leave
-            // the cancelled interceptor as the Active fallback.
-            val frozen = frozenJoin
-            if (resolved == null &&
-                frozen != null &&
-                frozen.owner.job.isCancelled &&
-                state.callJoinInterceptor === frozen.interceptor
-            ) {
-                state.callJoinInterceptor = null
+            dropFinishedAttemptLocked()
+            val selected = selectedJoinInterceptor()
+            // CallState falls back to the field when the provider returns null, so a
+            // cancelled waiter must clear the field before Active reads it.
+            if (state.ringingState.value !is RingingState.Active) {
+                state.callJoinInterceptor = selected
             }
-            return resolved
+            return selected
         }
     }
 
-    private fun clearCancelledOwnerInterceptorLocked() {
-        val frozen = frozenJoin ?: return
-        if (!frozen.owner.job.isCancelled) return
-        // A later waiter may already have completed with an interceptor while this
-        // owner was still live. Keep the earliest remaining waiter's value.
-        if (cancelledOwnerSuccessor() != null) return
-        if (state.callJoinInterceptor === frozen.interceptor) {
-            state.callJoinInterceptor = null
-        }
-    }
-
-    private fun syncCallJoinInterceptor(
-        allowClear: Boolean = false,
-        clearOnlyIf: CallJoinInterceptor? = null,
-    ) {
+    private fun syncCallJoinInterceptor() {
         synchronized(interceptorLock) {
-            pruneCompletedInterceptorWaitersLocked()
-            // A completed waiter must keep the interceptor it installed. join(null) and a
-            // later live waiter must not erase that value until the owner is cancelled.
-            val frozen = frozenInterceptorIfHeld()
-            val successor = if (frozen == null) earliestActiveInterceptorWaiter() else null
-            when {
-                frozen != null -> state.callJoinInterceptor = frozen
-                successor != null -> {
-                    val interceptor = successor.interceptor
-                    if (interceptor != null) {
-                        frozenJoin = FrozenJoinInterceptor(interceptor, successor)
-                        state.callJoinInterceptor = interceptor
-                    }
-                }
-                else -> {
-                    // Drop an expired freeze so a later bare join cannot revive it when
-                    // that join installs its own flight.
-                    val droppedCancelledInterceptor =
-                        frozenJoin?.takeIf { it.owner.job.isCancelled }?.interceptor
-                    frozenJoin = null
-                    completedInterceptorWaiters.clear()
-                    // A concurrent sync can drop a cancelled owner's freeze before that
-                    // waiter's finally runs. Clear the matching interceptor here so Active
-                    // cannot fall back to the cancelled waiter's value.
-                    val shouldClear = when {
-                        clearOnlyIf != null -> state.callJoinInterceptor === clearOnlyIf
-                        allowClear -> true
-                        else ->
-                            droppedCancelledInterceptor != null &&
-                                state.callJoinInterceptor === droppedCancelledInterceptor
-                    }
-                    if (shouldClear) {
-                        state.callJoinInterceptor = null
-                    }
-                }
+            dropFinishedAttemptLocked()
+            // Active already consumed the interceptor. A later sync must not pin it again.
+            if (state.ringingState.value is RingingState.Active) {
+                return
             }
+            state.callJoinInterceptor = selectedJoinInterceptor()
             state.callJoinInterceptorProvider = { resolveCallJoinInterceptor() }
         }
     }
 
-    private suspend fun <T> withInterceptorWaiter(
+    internal fun clearJoinInterceptors() {
+        synchronized(interceptorLock) {
+            interceptorWaiters.clear()
+            state.callJoinInterceptor = null
+            state.callJoinInterceptorProvider = null
+        }
+    }
+
+    private suspend fun withInterceptorWaiter(
         interceptor: CallJoinInterceptor?,
-        block: suspend () -> T,
-    ): T {
+        block: suspend () -> Result<RtcSession>,
+    ): Result<RtcSession> {
+        // Active already consumed the interceptor. A recreated Activity must not pin a
+        // new one for the rest of the call.
+        if (state.ringingState.value is RingingState.Active) {
+            return block()
+        }
         val waiter = InterceptorWaiter(
             seq = interceptorWaiterSeq.incrementAndGet(),
             job = currentCoroutineContext()[Job]!!,
             interceptor = interceptor,
         )
         synchronized(interceptorLock) {
-            // A new attempt starts when no flight is running and no non-cancelled waiter
-            // remains. A cancelled waiter can stay in the live list until finally runs;
-            // that leftover must not keep the previous attempt's completed waiters.
-            if (!attemptStillRunning() && interceptorWaiters.none { !it.job.isCancelled }) {
-                completedInterceptorWaiters.clear()
-            }
+            dropPreviousAttemptLocked()
             interceptorWaiters.add(waiter)
         }
         syncCallJoinInterceptor()
+        var succeeded = false
         return try {
-            block()
+            block().also { succeeded = it is Success }
         } finally {
             synchronized(interceptorLock) {
-                interceptorWaiters.remove(waiter)
-                if (!waiter.job.isCancelled && waiter.interceptor != null) {
-                    completedInterceptorWaiters.add(waiter)
-                }
-                // Re-sync only when this cancelled waiter still owns the frozen selection.
-                // A later waiter can complete while this owner is still live, so cancelling
-                // the owner must transfer the freeze instead of wiping a shared instance.
-                // A cancelled bare join() must not erase an earlier completed waiter's value.
-                // Keep the clear in this lock so a newer waiter cannot install between the
-                // ownership check and the write.
-                if (waiter.job.isCancelled && frozenJoin?.owner === waiter) {
-                    val successor = earliestActiveInterceptorWaiter(afterSeq = waiter.seq)
-                    val successorInterceptor = successor?.interceptor
-                    if (successor != null && successorInterceptor != null) {
-                        frozenJoin = FrozenJoinInterceptor(successorInterceptor, successor)
-                        state.callJoinInterceptor = successorInterceptor
-                        state.callJoinInterceptorProvider = { resolveCallJoinInterceptor() }
-                    } else {
-                        syncCallJoinInterceptor(
-                            allowClear = true,
-                            clearOnlyIf = waiter.interceptor,
-                        )
-                    }
+                waiter.awaiting = false
+                // Cancelled and failed waiters drop out. A successful waiter stays until
+                // Active or leave so first-non-cancelled-wins still holds after join()
+                // returns and while ringing continues.
+                if (waiter.job.isCancelled || !succeeded) {
+                    interceptorWaiters.remove(waiter)
                 }
             }
+            syncCallJoinInterceptor()
         }
     }
 
@@ -755,25 +655,36 @@ internal class CallJoinCoordinator(
         callJoinInterceptor: CallJoinInterceptor? = null,
     ): Result<RtcSession> = withInterceptorWaiter(callJoinInterceptor) {
         logger.d { "[joinAndRing] #ringing; #track; members: $members, video: $video" }
-        joinAndRingFlight.run(
-            JOIN_AND_RING_FLIGHT_KEY,
-            attachment = callJoinInterceptor,
-            onCoalesced = { syncCallJoinInterceptor() },
-            onLeader = { syncCallJoinInterceptor() },
-            cancelIfLastWaiter = false,
-        ) {
-            executeJoinAndRing(members, createOptions)
-        }.fold(
-            onSuccess = { it },
-            onFailure = { error ->
-                Failure(
-                    Error.ThrowableError(
-                        message = error.message ?: "Join-and-ring single-flight failed",
-                        cause = error,
-                    ),
-                )
-            },
-        )
+        try {
+            joinAndRingFlight.run(
+                JOIN_AND_RING_FLIGHT_KEY,
+                attachment = callJoinInterceptor,
+                onCoalesced = { syncCallJoinInterceptor() },
+                onLeader = { syncCallJoinInterceptor() },
+                cancelIfLastWaiter = false,
+            ) {
+                executeJoinAndRing(members, createOptions)
+            }.fold(
+                onSuccess = { it },
+                onFailure = { error ->
+                    Failure(
+                        Error.ThrowableError(
+                            message = error.message ?: "Join-and-ring single-flight failed",
+                            cause = error,
+                        ),
+                    )
+                },
+            )
+        } catch (ce: CancellationException) {
+            // leave() cancels the call scope. The Activity waiter is still active, so
+            // surface that as Failure instead of leaking CancellationException.
+            currentCoroutineContext().ensureActive()
+            if (lifecycle.hasLeaveStarted()) {
+                Failure(Error.GenericError("Call left during joinAndRing"))
+            } else {
+                throw ce
+            }
+        }
     }
 
     private suspend fun executeJoinAndRing(
@@ -811,8 +722,6 @@ internal class CallJoinCoordinator(
                 joinAndRingCompleted.set(true)
             }
             result
-        } catch (ce: CancellationException) {
-            throw ce
         } finally {
             if (!succeeded) {
                 state.toggleJoinAndRingProgress(false)

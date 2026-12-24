@@ -2545,6 +2545,8 @@ public class CallState(
         outgoingTelecomRegistration = null
         activeStateGate.cleanup()
         cancelTimeout()
+        callJoinInterceptor = null
+        callJoinInterceptorProvider = null
     }
 
     internal fun updateServiceRoute(route: ServiceRoute) {
