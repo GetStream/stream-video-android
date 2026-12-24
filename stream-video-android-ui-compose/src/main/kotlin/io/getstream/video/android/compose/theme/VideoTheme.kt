@@ -31,6 +31,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import io.getstream.android.core.ui.design.StreamDesign
@@ -46,6 +47,12 @@ import io.getstream.video.android.core.header.VersionPrefixHeader
 private val LocalColors = compositionLocalOf { StreamDesign.Colors.default() }
 
 private val LocalTypography = compositionLocalOf { StreamDesign.Typography.default() }
+
+/** Tint of the elevation shadows. Below API 28 the platform ignores it. */
+internal val LocalShadowColor = compositionLocalOf { ShadowColorLight }
+
+private val ShadowColorLight = Color.Black.copy(alpha = 0.45f)
+private val ShadowColorDark = Color.Black
 
 /**
  * The local composition containing the current [VideoComponentFactory].
@@ -90,6 +97,7 @@ public fun VideoTheme(
     CompositionLocalProvider(
         LocalVideoUiConfig provides config,
         LocalColors provides colors,
+        LocalShadowColor provides if (isInDarkMode) ShadowColorDark else ShadowColorLight,
         LocalTypography provides typography,
         LocalContentColor provides colors.textPrimary,
         LocalRippleConfiguration provides streamRippleConfiguration(colors, lightTheme = !isInDarkMode),

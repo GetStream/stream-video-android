@@ -37,7 +37,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.getstream.android.core.ui.design.StreamTokens
+import io.getstream.video.android.compose.theme.LocalShadowColor
 import io.getstream.video.android.compose.theme.ParticipantVideoParams
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.avatar.LocalAvatarPreviewProvider
@@ -105,11 +108,12 @@ public fun BoxScope.FloatingParticipantVideo(
         offsetY = 0f
     }
 
+    val shape = RoundedCornerShape(StreamTokens.radius3xl)
     val paddingOffset = density.run { StreamTokens.spacingXs.toPx() }
 
     if (LocalInspectionMode.current) {
         Card(
-            elevation = 8.dp,
+            elevation = 0.dp,
             modifier = Modifier
                 .then(modifier)
                 .align(alignment)
@@ -119,8 +123,9 @@ public fun BoxScope.FloatingParticipantVideo(
                     height = StreamTokens.size208,
                     width = StreamTokens.size144,
                 )
-                .clip(RoundedCornerShape(StreamTokens.radius3xl)),
-            shape = RoundedCornerShape(StreamTokens.radius3xl),
+                .clip(shape)
+                .floatingShadow(shape),
+            shape = shape,
         ) {
             Image(
                 modifier = Modifier
@@ -137,7 +142,7 @@ public fun BoxScope.FloatingParticipantVideo(
     }
 
     Card(
-        elevation = 8.dp,
+        elevation = 0.dp,
         modifier = Modifier
             .align(alignment)
             .size(
@@ -181,12 +186,22 @@ public fun BoxScope.FloatingParticipantVideo(
             }
             .then(modifier)
             .padding(StreamTokens.spacingXs)
-            .onGloballyPositioned { videoSize = it.size },
-        shape = RoundedCornerShape(StreamTokens.radius3xl),
+            .onGloballyPositioned { videoSize = it.size }
+            .floatingShadow(shape),
+        shape = shape,
     ) {
         videoRenderer.invoke(participant)
     }
 }
+
+@Composable
+private fun Modifier.floatingShadow(shape: Shape): Modifier = shadow(
+    elevation = 8.dp,
+    shape = shape,
+    clip = false,
+    ambientColor = LocalShadowColor.current,
+    spotColor = LocalShadowColor.current,
+)
 
 private fun calculateHorizontalOffsetBounds(
     parentBounds: IntSize,
