@@ -575,7 +575,7 @@ open class StreamPeerConnection(
      * Frees the native [PeerConnection]. [PeerConnection.dispose] also closes it, so this is safe
      * to call after [close]. No-op when [initialize] never ran.
      */
-    fun disposeConnection() {
+    internal fun disposeConnection() {
         if (!::connection.isInitialized) return
         logger.i { "[disposeConnection] #sfu; #$typeTag; disposing $connection" }
         connection.dispose()

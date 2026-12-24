@@ -457,7 +457,7 @@ class ScreenShareManager internal constructor(
      * [MediaManagerImpl.screenShareTrack]: that getter creates a track, and leave has already
      * disposed it. The helper is created in [setup] and is not released by [disable].
      */
-    fun cleanup() {
+    internal fun cleanup() {
         synchronized(screenShareBindLock) {
             shareAttempt++
             isScreenSharing = false
