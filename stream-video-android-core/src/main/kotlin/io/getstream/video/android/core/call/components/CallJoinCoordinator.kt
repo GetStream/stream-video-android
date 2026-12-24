@@ -479,9 +479,10 @@ internal class CallJoinCoordinator(
             interceptor = interceptor,
         )
         synchronized(interceptorLock) {
-            // A new attempt starts when no flight is running and no live waiter remains.
-            // Drop completed waiters from the previous attempt so they cannot win later.
-            if (!attemptStillRunning() && interceptorWaiters.isEmpty()) {
+            // A new attempt starts when no flight is running and no non-cancelled waiter
+            // remains. A cancelled waiter can stay in the live list until finally runs;
+            // that leftover must not keep the previous attempt's completed waiters.
+            if (!attemptStillRunning() && interceptorWaiters.none { !it.job.isCancelled }) {
                 completedInterceptorWaiters.clear()
             }
             interceptorWaiters.add(waiter)

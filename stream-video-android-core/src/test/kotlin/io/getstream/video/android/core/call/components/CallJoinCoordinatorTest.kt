@@ -61,6 +61,7 @@ import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -93,6 +94,7 @@ import retrofit2.Response
 import stream.video.sfu.models.PublishOption
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertFailsWith
 import okhttp3.Response as OkHttpResponse
 
@@ -2289,6 +2291,65 @@ class CallJoinCoordinatorTest {
         }
 
     @Test
+    fun `new join drops a previous completed interceptor while a cancelled waiter is still listed`() =
+        runTest(testDispatcher) {
+            stubJoinCall(Success(mockJoinResponse))
+            coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+            coEvery { mockSession.connectInternal(any(), any()) } returns SfuConnectionResult.Success
+            var installedInterceptor: CallJoinInterceptor? = null
+            var installedProvider: (() -> CallJoinInterceptor?)? = null
+            every { state.callJoinInterceptor = any() } answers {
+                installedInterceptor = firstArg()
+            }
+            every { state.callJoinInterceptor } answers { installedInterceptor }
+            every { state.callJoinInterceptorProvider = any() } answers {
+                installedProvider = firstArg()
+            }
+            val coordinator = coordinator()
+            val cancelledInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+            val completedInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+            val nextInterceptor = mockk<CallJoinInterceptor>(relaxed = true)
+            val delayed = ManualResumeDispatcher()
+
+            val connectGate = CompletableDeferred<Unit>()
+            coEvery { mockSession.connectInternal() } coAnswers {
+                connectGate.await()
+                SfuConnectionResult.Success
+            }
+            coEvery { mockSession.connectInternal(any(), any()) } coAnswers {
+                connectGate.await()
+                SfuConnectionResult.Success
+            }
+
+            val cancelled = async(delayed) {
+                coordinator.join(callJoinInterceptor = cancelledInterceptor)
+            }
+            delayed.runAll()
+            val completed = async {
+                coordinator.join(callJoinInterceptor = completedInterceptor)
+            }
+            runCurrent()
+            cancelled.cancel()
+            connectGate.complete(Unit)
+            assertThat(completed.await()).isInstanceOf(Success::class.java)
+            // The cancelled waiter stays listed until its dispatcher resumes finally.
+            try {
+                val next = async(start = CoroutineStart.UNDISPATCHED) {
+                    coordinator.join(callJoinInterceptor = nextInterceptor)
+                }
+                val resolved = installedProvider?.invoke() ?: installedInterceptor
+                assertThat(resolved).isSameInstanceAs(nextInterceptor)
+                assertThat(installedInterceptor).isSameInstanceAs(nextInterceptor)
+                delayed.runAll()
+                assertThat(next.await()).isInstanceOf(Success::class.java)
+                assertFailsWith<CancellationException> { cancelled.await() }
+            } finally {
+                delayed.runAll()
+            }
+            advanceUntilIdle()
+        }
+
+    @Test
     fun `cancelled owner keeps a completed successor after the join attempt ends`() = runTest(
         testDispatcher,
     ) {
@@ -2325,9 +2386,10 @@ class CallJoinCoordinatorTest {
         assertThat(coordinator.join(callJoinInterceptor = secondInterceptor))
             .isInstanceOf(Success::class.java)
         first.cancel()
-        // Leave finally queued, then let the ring finish so both flight keys are gone
+        // Finish the ring and drain the scheduler so both flight keys are gone
         // before the cancelled owner transfers the completed successor.
         ringGate.complete(Unit)
+        runCurrent()
         val resolvedAfterAttempt = installedProvider?.invoke() ?: installedInterceptor
         assertThat(resolvedAfterAttempt).isSameInstanceAs(secondInterceptor)
         advanceUntilIdle()
@@ -3172,5 +3234,20 @@ class CallJoinCoordinatorTest {
     ): CallSessionResponse = mockk(relaxed = true) {
         every { this@mockk.endedAt } returns endedAt
         every { this@mockk.liveEndedAt } returns liveEndedAt
+    }
+
+    /** Holds cancelled-waiter continuations until the test resumes them. */
+    private class ManualResumeDispatcher : CoroutineDispatcher() {
+        private val queue = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            queue.addLast(block)
+        }
+
+        fun runAll() {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().run()
+            }
+        }
     }
 }
