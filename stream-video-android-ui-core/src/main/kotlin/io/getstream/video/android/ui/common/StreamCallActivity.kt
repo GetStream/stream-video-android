@@ -535,7 +535,7 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
         }
     }
 
-    override fun onDestroy() {
+    public override fun onDestroy() {
         // These collectors are launched with [supervisorJob], which replaces the lifecycle job.
         // Destroying the activity does not cancel them, and a suspended collector keeps the
         // destroyed activity reachable from the call.
