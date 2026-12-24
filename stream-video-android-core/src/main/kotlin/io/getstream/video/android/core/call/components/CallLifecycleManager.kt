@@ -26,8 +26,11 @@ import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.analytics.call.CallAnalytics
 import io.getstream.video.android.core.call.scope.ScopeProvider
 import io.getstream.video.android.core.model.PlaybackType
+import io.getstream.video.android.core.socket.common.scope.ClientScope
+import io.getstream.video.android.core.socket.common.scope.UserScope
 import io.getstream.video.android.core.utils.AtomicUnitCall
 import io.getstream.video.android.core.utils.safeCall
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 
@@ -58,6 +61,8 @@ internal class CallLifecycleManager(
     private val connectivityMonitor: () -> CallConnectivityMonitor,
     private val type: String,
     private val id: String,
+    /** Scope that outlives [StreamVideoClient.cleanup] cancelling the client scope. */
+    private val teardownScope: CoroutineScope = UserScope(ClientScope()),
 ) {
     private val logger by taggedLogger("Call:LifecycleManager:$type:$id")
 
@@ -146,7 +151,9 @@ internal class CallLifecycleManager(
 
         callRegistry.detach()
 
-        clientImpl.scope.launch {
+        // Client cleanup cancels [clientImpl.scope] around leave. Run teardown on a scope
+        // that survives that cancel so session, factory, and EGL release still happen.
+        teardownScope.launch {
             val leaveReason = "[reason=${reason::class.simpleName}, message=${reason.message}]"
             callAnalytics.onCallLeave(sessionManager.session, reason)
             safeCall {

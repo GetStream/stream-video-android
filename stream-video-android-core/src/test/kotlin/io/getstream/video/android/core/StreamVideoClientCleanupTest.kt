@@ -82,6 +82,32 @@ class StreamVideoClientCleanupTest {
     }
 
     @Test
+    fun `client registers one process lifecycle observer and removes it on cleanup`() {
+        val context = mockContext(runningServices = emptyList())
+        val lifecycle = mockk<Lifecycle>(relaxed = true)
+        val client = StreamVideoClient(
+            context = context,
+            initialUser = User(id = "user-1", type = UserType.Authenticated),
+            apiKey = "apikey",
+            token = "token",
+            lifecycle = lifecycle,
+            coordinatorConnectionModule = mockk<CoordinatorConnectionModule>(relaxed = true),
+            tokenRepository = mockk(relaxed = true),
+            streamNotificationManager = mockk(relaxed = true),
+            enableCallNotificationUpdates = false,
+            sounds = mockk(relaxed = true),
+            vibrationConfig = mockk(relaxed = true),
+            analytics = mockk(relaxed = true),
+        )
+
+        verify(exactly = 1) { lifecycle.addObserver(any()) }
+
+        client.cleanup()
+
+        verify(exactly = 1) { lifecycle.removeObserver(any()) }
+    }
+
+    @Test
     fun `cleanup stops the call service when it is running`() {
         val runningService = ActivityManager.RunningServiceInfo().apply {
             service = ComponentName("io.getstream.video.android", CallService::class.java.name)

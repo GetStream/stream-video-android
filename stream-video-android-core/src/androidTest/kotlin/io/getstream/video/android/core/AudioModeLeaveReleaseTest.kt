@@ -328,6 +328,7 @@ class AudioModeLeaveReleaseTest : IntegrationTestBase(connectCoordinatorWS = fal
             connectivityMonitor = { connectivityMonitor },
             type = TEST_CALL_TYPE,
             id = callId,
+            teardownScope = call.scope,
         )
         val reconnector = CallReconnector(
             clientImpl = clientImpl,
