@@ -48,6 +48,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 /**
  * Unit tests for [CallApiClient], the stateless façade over the coordinator (REST)
@@ -158,6 +160,108 @@ class CallApiClientTest {
         verify(exactly = 0) { callRegistry.registerOutgoingRing() }
         coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
     }
+
+    @Test
+    fun `create with ring skips outgoing registration after leave has started`() =
+        runTest(testDispatcher) {
+            var leaveStarted = false
+            apiClient = CallApiClient(
+                type = "default",
+                id = "call-id",
+                state = state,
+                clientImpl = clientImpl,
+                scope = testScope,
+                callSessionId = { "session-id" },
+                callRegistry = callRegistry,
+                callAnalytics = mockk(relaxed = true),
+                sessionManager = sessionManager,
+                hasLeaveStarted = { leaveStarted },
+            )
+            coEvery {
+                clientImpl.getOrCreateCall(
+                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                )
+            } coAnswers {
+                leaveStarted = true
+                Result.Success(mockk<GetOrCreateCallResponse>(relaxed = true))
+            }
+
+            apiClient.create(ring = true)
+
+            verify(exactly = 0) { callRegistry.markRinging() }
+            verify(exactly = 0) { state.updateFromResponse(any<GetOrCreateCallResponse>()) }
+            verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+            coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
+        }
+
+    @Test
+    fun `create with ring skips state and registration when leave wins the leave lock`() =
+        runTest(testDispatcher) {
+            val leaveLock = Any()
+            var leaveStarted = false
+            val leaveHoldingLock = CountDownLatch(1)
+            val createWaitingForLock = CountDownLatch(1)
+            apiClient = CallApiClient(
+                type = "default",
+                id = "call-id",
+                state = state,
+                clientImpl = clientImpl,
+                scope = testScope,
+                callSessionId = { "session-id" },
+                callRegistry = callRegistry,
+                callAnalytics = mockk(relaxed = true),
+                sessionManager = sessionManager,
+                hasLeaveStarted = { leaveStarted },
+                withLeaveLock = { block ->
+                    createWaitingForLock.countDown()
+                    synchronized(leaveLock, block)
+                },
+            )
+            val leaveThread = thread {
+                synchronized(leaveLock) {
+                    leaveHoldingLock.countDown()
+                    createWaitingForLock.await()
+                    leaveStarted = true
+                }
+            }
+            leaveHoldingLock.await()
+
+            apiClient.create(ring = true)
+            leaveThread.join()
+
+            verify(exactly = 0) { callRegistry.markRinging() }
+            verify(exactly = 0) { state.updateFromResponse(any<GetOrCreateCallResponse>()) }
+            verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+            coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
+        }
+
+    @Test
+    fun `create with ring skips outgoing registration when updateFromResponse leaves`() =
+        runTest(testDispatcher) {
+            var leaveStarted = false
+            apiClient = CallApiClient(
+                type = "default",
+                id = "call-id",
+                state = state,
+                clientImpl = clientImpl,
+                scope = testScope,
+                callSessionId = { "session-id" },
+                callRegistry = callRegistry,
+                callAnalytics = mockk(relaxed = true),
+                sessionManager = sessionManager,
+                hasLeaveStarted = { leaveStarted },
+            )
+            every { state.updateFromResponse(any<GetOrCreateCallResponse>()) } answers {
+                leaveStarted = true
+            }
+
+            apiClient.create(ring = true)
+
+            verify(exactly = 1) { callRegistry.markRinging() }
+            verify(exactly = 1) { state.updateFromResponse(any<GetOrCreateCallResponse>()) }
+            verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+            coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
+        }
 
     @Test
     fun `create with ring failure does not register or await outgoing Telecom`() =

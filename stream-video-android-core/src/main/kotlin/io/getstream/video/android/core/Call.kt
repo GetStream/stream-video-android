@@ -51,7 +51,9 @@ import io.getstream.android.video.generated.models.UpdateCallResponse
 import io.getstream.android.video.generated.models.UpdateUserPermissionsResponse
 import io.getstream.android.video.generated.models.VideoEvent
 import io.getstream.log.taggedLogger
+import io.getstream.result.Error
 import io.getstream.result.Result
+import io.getstream.result.Result.Failure
 import io.getstream.video.android.core.analytics.call.CallAnalytics
 import io.getstream.video.android.core.analytics.call.observer.model.JoinAnalyticsModel
 import io.getstream.video.android.core.call.EmptyRtcSession
@@ -105,10 +107,15 @@ import io.getstream.video.android.core.utils.debugOnly
 import io.getstream.video.android.core.utils.safeCallWithDefault
 import io.getstream.video.android.model.User
 import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -351,6 +358,8 @@ public class Call(
         callAnalytics = callAnalytics,
         sessionManager = sessionManager,
         e2eeRequested = { e2eeManager != null },
+        hasLeaveStarted = { lifecycle.hasLeaveStarted() },
+        withLeaveLock = { block -> lifecycle.withLeaveLock(block) },
     )
 
     /**
@@ -676,7 +685,12 @@ public class Call(
     /** Basic crud operations */
     suspend fun get(): Result<GetCallResponse> = apiClient.get()
 
-    /** Create a call. You can create a call client side, many apps prefer to do this server side though */
+    /**
+     * Create a call. You can create a call client side, many apps prefer to do this server side though.
+     *
+     * Cancelling the caller does not abort create. Only [leave] does. When [ring] is true,
+     * outgoing ring registration and the Telecom wait still finish after the caller is gone.
+     */
     suspend fun create(
         memberIds: List<String>? = null,
         members: List<MemberRequest>? = null,
@@ -687,17 +701,19 @@ public class Call(
         ring: Boolean = false,
         notify: Boolean = false,
         video: Boolean? = null,
-    ): Result<GetOrCreateCallResponse> = apiClient.create(
-        memberIds = memberIds,
-        members = members,
-        custom = custom,
-        settings = settings,
-        startsAt = startsAt,
-        team = team,
-        ring = ring,
-        notify = notify,
-        video = video,
-    )
+    ): Result<GetOrCreateCallResponse> = runOnCallScopeResult {
+        apiClient.create(
+            memberIds = memberIds,
+            members = members,
+            custom = custom,
+            settings = settings,
+            startsAt = startsAt,
+            team = team,
+            ring = ring,
+            notify = notify,
+            video = video,
+        )
+    }
 
     /** Update a call */
     suspend fun update(
@@ -1167,6 +1183,44 @@ public class Call(
     suspend fun notify(): Result<GetCallResponse> = apiClient.notify()
 
     suspend fun accept(): Result<AcceptCallResponse> = apiClient.accept()
+
+    /**
+     * Runs [block] as a child of the call job. Cancelling the caller does not abort it;
+     * [leave] does.
+     *
+     * The caller dispatcher is kept so create/accept bookkeeping does not hop onto
+     * [DispatcherProvider.IO]. Failures after the caller has stopped waiting are logged
+     * because an unawaited [kotlinx.coroutines.Deferred] on a [SupervisorJob] is otherwise
+     * silent.
+     */
+    private suspend fun <T> runOnCallScope(block: suspend () -> T): T {
+        val workScope = CoroutineScope(currentCoroutineContext().minusKey(Job) + supervisorJob)
+        val deferred = workScope.async {
+            try {
+                block()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                logger.e(t) { "[runOnCallScope] Call-scoped work failed" }
+                throw t
+            }
+        }
+        return deferred.await()
+    }
+
+    /**
+     * Same as [runOnCallScope], but a still-active caller gets [Result.Failure] when
+     * [leave] or cleanup cancels the call job. Public create/accept APIs return [Result]
+     * and must not throw [CancellationException] unless the caller itself was cancelled.
+     */
+    private suspend fun <T : Any> runOnCallScopeResult(block: suspend () -> Result<T>): Result<T> {
+        return try {
+            runOnCallScope(block)
+        } catch (ce: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            Failure(Error.ThrowableError("Call was left before the request finished", ce))
+        }
+    }
 
     /**
      * Should outlive both the call scope and the service scope and needs to be executed in the client-level scope.
