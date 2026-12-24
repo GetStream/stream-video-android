@@ -2,11 +2,11 @@
 
 source 'https://rubygems.org'
 
-ruby '~> 3.3'
+ruby '~> 3.3.0'
 
 git_source(:github) { |repo_name| "https://github.com/#{repo_name}" }
 
-gem 'fastlane', '2.225.0'
+gem 'fastlane', '2.243.0'
 gem 'json'
 gem 'rubocop', '1.38', group: :rubocop_dependencies
 gem 'sinatra', group: :sinatra_dependencies
