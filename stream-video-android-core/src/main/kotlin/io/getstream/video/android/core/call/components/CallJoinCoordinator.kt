@@ -233,6 +233,8 @@ internal class CallJoinCoordinator(
         hintHighScaleLivestreamPublisher: Boolean? = null,
         enableHlsPlayback: Boolean = false,
         callJoinInterceptor: CallJoinInterceptor? = null,
+        reportJoinStart: Boolean = true,
+        resetLeaveGuard: Boolean = true,
     ): Result<RtcSession> = withInterceptorWaiter(callJoinInterceptor) {
         val result = joinWithFlight(
             create = create,
@@ -243,6 +245,8 @@ internal class CallJoinCoordinator(
             enableHlsPlayback = enableHlsPlayback,
             callJoinInterceptor = callJoinInterceptor,
             initializeMedia = true,
+            reportJoinStart = reportJoinStart,
+            resetLeaveGuard = resetLeaveGuard,
         )
         // If this join coalesced onto a joinAndRing leader whose caller was cancelled before
         // completing ring/media setup, finish media initialization for this live session.
@@ -291,8 +295,12 @@ internal class CallJoinCoordinator(
         enableHlsPlayback: Boolean = false,
         callJoinInterceptor: CallJoinInterceptor? = null,
         initializeMedia: Boolean = true,
+        reportJoinStart: Boolean = true,
+        resetLeaveGuard: Boolean = true,
     ): Result<RtcSession> {
-        callAnalytics.joinAnalytics.onJoinFunctionStart()
+        if (reportJoinStart) {
+            callAnalytics.joinAnalytics.onJoinFunctionStart()
+        }
         var coalesced = false
         return joinFlight.run(
             JOIN_FLIGHT_KEY,
@@ -330,6 +338,7 @@ internal class CallJoinCoordinator(
                     hintHighScaleLivestreamPublisher,
                     enableHlsPlayback,
                     initializeMedia = initializeMedia,
+                    resetLeaveGuard = resetLeaveGuard,
                 )
                 if (result is Success) {
                     recoverDeferredMediaInit()
@@ -468,7 +477,15 @@ internal class CallJoinCoordinator(
         hintHighScaleLivestreamPublisher: Boolean?,
         enableHlsPlayback: Boolean,
         initializeMedia: Boolean,
+        resetLeaveGuard: Boolean = true,
     ): Result<RtcSession> {
+        // Accept-path joins keep the leave guard, so a leave that lands after
+        // joinAfterAccept's check must fail here even if cleanup has not yet
+        // cleared the live session.
+        if (!resetLeaveGuard && lifecycle.hasLeaveStarted()) {
+            return Failure(Error.GenericError("Call was left before join started"))
+        }
+
         // Subsequent join() calls while a session is live return that session instead of
         // building a second one. [joinInternal] repeats the same check for direct callers.
         joinedSession()?.let { existing ->
@@ -476,10 +493,11 @@ internal class CallJoinCoordinator(
             existing.sfuTracer.trace("join-already-joined", "join() while session already live")
             return Success(existing)
         }
-
         // Before any suspend: a leave that lands while this join waits (guest token, audio
         // factory, coordinator request) must stay visible to the checks below, not be reset.
-        lifecycle.resetLeaveGuard()
+        if (resetLeaveGuard) {
+            lifecycle.resetLeaveGuard()
+        }
         pendingDeferredMediaInit.set(false)
 
         // Live-select before any suspend so coalesced waiters and SFU observers see the
