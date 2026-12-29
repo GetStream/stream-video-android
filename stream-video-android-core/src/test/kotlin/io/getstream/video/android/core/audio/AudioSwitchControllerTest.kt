@@ -48,6 +48,7 @@ class AudioSwitchControllerTest {
         every { anyConstructed<StreamAudioSwitch>().start(any()) } just runs
         every { anyConstructed<StreamAudioSwitch>().stop() } just runs
         every { anyConstructed<StreamAudioSwitch>().stopKeepingAudioRouting() } just runs
+        every { anyConstructed<StreamAudioSwitch>().stopAbandoningOwnFocusKeepingRoute() } just runs
         every { anyConstructed<StreamAudioSwitch>().selectDevice(any()) } just runs
         every { anyConstructed<StreamAudioSwitch>().hasDeferredRouting() } returns true
 
@@ -206,6 +207,34 @@ class AudioSwitchControllerTest {
         controller.stop(releaseActiveAudioRouting = true)
 
         verify(exactly = 1) { anyConstructed<StreamAudioSwitch>().stop() }
+    }
+
+    @Test
+    fun `stop abandoning own focus does not fully stop or retain the switch`() {
+        controller.start()
+
+        controller.stopAbandoningOwnFocusKeepingRoute()
+        controller.stop(releaseActiveAudioRouting = true)
+
+        verify(exactly = 1) {
+            anyConstructed<StreamAudioSwitch>().stopAbandoningOwnFocusKeepingRoute()
+        }
+        verify(exactly = 0) { anyConstructed<StreamAudioSwitch>().stop() }
+        verify(exactly = 0) { anyConstructed<StreamAudioSwitch>().stopKeepingAudioRouting() }
+    }
+
+    @Test
+    fun `stop abandoning own focus drains a switch retained by a non-releasing stop`() {
+        controller.start()
+        controller.stop(releaseActiveAudioRouting = false)
+
+        controller.stopAbandoningOwnFocusKeepingRoute()
+        controller.stop(releaseActiveAudioRouting = true)
+
+        verify(exactly = 1) {
+            anyConstructed<StreamAudioSwitch>().stopAbandoningOwnFocusKeepingRoute()
+        }
+        verify(exactly = 0) { anyConstructed<StreamAudioSwitch>().stop() }
     }
 
     @Test

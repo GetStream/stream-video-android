@@ -110,6 +110,38 @@ class StreamAudioSwitchTest {
     }
 
     @Test
+    fun `stopAbandoningOwnFocusKeepingRoute abandons focus without restoring mode or route`() {
+        switch.start()
+
+        switch.stopAbandoningOwnFocusKeepingRoute()
+
+        verify(exactly = 1) { audioManager.abandonAudioFocusRequest(any<AudioFocusRequest>()) }
+        verify(exactly = 0) { audioManager.mode = AudioManager.MODE_NORMAL }
+        verify(exactly = 0) { StreamAudioManager.clearCommunicationDevice(audioManager) }
+        assertThat(switch.hasDeferredRouting()).isFalse()
+
+        switch.stop()
+
+        verify(exactly = 1) { audioManager.abandonAudioFocusRequest(any<AudioFocusRequest>()) }
+        verify(exactly = 0) { audioManager.mode = AudioManager.MODE_NORMAL }
+        verify(exactly = 0) { StreamAudioManager.clearCommunicationDevice(audioManager) }
+    }
+
+    @Test
+    fun `abandoning own focus after stopKeepingAudioRouting drops deferred focus once`() {
+        switch.start()
+        switch.stopKeepingAudioRouting()
+
+        switch.stopAbandoningOwnFocusKeepingRoute()
+        switch.stop()
+
+        verify(exactly = 1) { audioManager.abandonAudioFocusRequest(any<AudioFocusRequest>()) }
+        verify(exactly = 0) { audioManager.mode = AudioManager.MODE_NORMAL }
+        verify(exactly = 0) { StreamAudioManager.clearCommunicationDevice(audioManager) }
+        assertThat(switch.hasDeferredRouting()).isFalse()
+    }
+
+    @Test
     fun `starting again releases what stopKeepingAudioRouting left held`() {
         switch.start()
         switch.stopKeepingAudioRouting()

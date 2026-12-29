@@ -227,7 +227,8 @@ internal class StreamAudioSwitch(
      * output. The device callback and the device manager's listeners are released.
      *
      * What is held is released by a later [stop], which restores the audio state this switch saved
-     * when it started.
+     * when it started. When this switch will be discarded instead, use
+     * [stopAbandoningOwnFocusKeepingRoute].
      */
     public fun stopKeepingAudioRouting() {
         synchronized(this) {
@@ -248,6 +249,60 @@ internal class StreamAudioSwitch(
                 deferredDeviceManager = manager
                 hasDeferredRouting = true
                 resetTrackingLocked()
+            }
+        }
+    }
+
+    /**
+     * Stops monitoring and abandons this switch's own audio focus without restoring the
+     * process-wide audio mode or clearing the route.
+     *
+     * Used when this call ends while another call owns routing: the controller is discarded, so a
+     * later [stop] will not run. Each switch holds its own focus request, so that request is
+     * released here. The saved audio mode is dropped rather than restored, so the owning call
+     * keeps [AudioManager.MODE_IN_COMMUNICATION]. Also drains focus left held by
+     * [stopKeepingAudioRouting].
+     */
+    public fun stopAbandoningOwnFocusKeepingRoute() {
+        synchronized(this) {
+            if (isStarted) {
+                logger.d {
+                    "[stopAbandoningOwnFocusKeepingRoute] Stopping AudioSwitch, abandoning own focus"
+                }
+                unregisterDeviceCallback()
+                val manager = deviceManager
+                deviceManager = null
+                try {
+                    manager?.release()
+                } catch (e: Exception) {
+                    logger.e(e) {
+                        "[stopAbandoningOwnFocusKeepingRoute] Failed to release device manager"
+                    }
+                } finally {
+                    try {
+                        abandonAudioFocus()
+                    } finally {
+                        previousAudioMode = null
+                        resetTrackingLocked()
+                    }
+                }
+                return
+            }
+
+            if (!hasDeferredRouting) {
+                logger.w { "[stopAbandoningOwnFocusKeepingRoute] AudioSwitch not started" }
+                return
+            }
+
+            logger.d {
+                "[stopAbandoningOwnFocusKeepingRoute] Abandoning deferred audio focus, route left as is"
+            }
+            deferredDeviceManager = null
+            hasDeferredRouting = false
+            try {
+                abandonAudioFocus()
+            } finally {
+                previousAudioMode = null
             }
         }
     }

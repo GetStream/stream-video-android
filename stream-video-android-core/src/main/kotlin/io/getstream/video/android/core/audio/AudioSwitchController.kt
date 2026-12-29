@@ -113,6 +113,48 @@ internal class AudioSwitchController(
         }
     }
 
+    /**
+     * Stops this controller without restoring process-wide audio routing, and abandons each
+     * switch's own audio focus.
+     *
+     * Used when this call ends while another call owns routing. The controller is discarded
+     * afterwards, so focus left held by [stop] with `releaseActiveAudioRouting = false` would
+     * otherwise leak. The owning call's audio mode and route are left as they are.
+     */
+    fun stopAbandoningOwnFocusKeepingRoute() {
+        val current = streamAudioSwitch
+        val deferred = pendingReleaseAudioSwitches.toList()
+        try {
+            if (current != null) {
+                try {
+                    current.stopAbandoningOwnFocusKeepingRoute()
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    logger.e(t) {
+                        "[stop] Failed to stop AudioSwitch while abandoning own audio focus"
+                    }
+                }
+            }
+            for (switch in deferred) {
+                if (switch === current) continue
+                try {
+                    switch.stopAbandoningOwnFocusKeepingRoute()
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    logger.e(t) { "[stop] Failed to abandon deferred AudioSwitch audio focus" }
+                }
+            }
+        } finally {
+            streamAudioSwitch = null
+            synchronized(this) {
+                isAudioSwitchInitScheduled = false
+            }
+            pendingReleaseAudioSwitches.clear()
+        }
+    }
+
     private fun releaseAll(current: StreamAudioSwitch?) {
         val deferred = pendingReleaseAudioSwitches.toList()
         if (current != null) {

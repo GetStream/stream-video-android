@@ -94,6 +94,28 @@ class AudioSwitchCoroutineDecoratorTest {
         }
 
     @Test
+    fun `stop abandoning own focus should delegate without a full stop`() = runTest {
+        every { audioExecutionContext.createChildScope() } returns this
+
+        handler.stopAbandoningOwnFocusKeepingRoute()
+
+        advanceUntilIdle()
+
+        verify(exactly = 1) { controller.stopAbandoningOwnFocusKeepingRoute() }
+        verify(exactly = 0) { controller.stop() }
+        verify(exactly = 0) { controller.stop(releaseActiveAudioRouting = false) }
+    }
+
+    @Test
+    fun `stop abandoning own focus still runs when the audio scope is missing`() = runTest {
+        every { audioExecutionContext.createChildScope() } returns null
+
+        handler.stopAbandoningOwnFocusKeepingRoute()
+
+        verify(exactly = 1) { controller.stopAbandoningOwnFocusKeepingRoute() }
+    }
+
+    @Test
     fun `stop with releaseActiveAudioRouting true should delegate to full stop`() = runTest {
         every { audioExecutionContext.createChildScope() } returns this
 

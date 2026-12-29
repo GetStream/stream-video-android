@@ -83,6 +83,42 @@ internal class AudioSwitchDecorator(private val controller: AudioSwitchControlle
     }
 
     /**
+     * Stops tracking and abandons this handler's own audio focus without restoring the
+     * process-wide audio mode or clearing the route. Used when this call ends while another call
+     * owns routing, so the handler will be discarded and a later full [stop] will not run.
+     */
+    @OptIn(DelicateCoroutinesApi::class)
+    fun stopAbandoningOwnFocusKeepingRoute() {
+        val scope = ensureScope()
+        if (scope == null) {
+            // Teardown must still drop this switch's focus request if the audio scope is gone.
+            stopAbandoningOwnFocusKeepingRouteNow()
+            return
+        }
+        try {
+            scope.launch(start = CoroutineStart.ATOMIC) {
+                stopAbandoningOwnFocusKeepingRouteNow()
+            }
+        } catch (t: CancellationException) {
+            stopAbandoningOwnFocusKeepingRouteNow()
+            throw t
+        } catch (t: Throwable) {
+            logger.e(t) { "[stop] Failed to launch AudioSwitch stop abandoning own audio focus" }
+            stopAbandoningOwnFocusKeepingRouteNow()
+        }
+    }
+
+    private fun stopAbandoningOwnFocusKeepingRouteNow() {
+        try {
+            controller.stopAbandoningOwnFocusKeepingRoute()
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            logger.e(t) { "[stop] Failed to stop AudioSwitch while abandoning own audio focus" }
+        }
+    }
+
+    /**
      * @param afterStop Invoked once after the controller stop attempt, including when that attempt
      * throws, when the audio scope is missing or cancelled, or when launching fails. Callers that
      * must run only once listeners are detached (and must still run if detach fails) pass that

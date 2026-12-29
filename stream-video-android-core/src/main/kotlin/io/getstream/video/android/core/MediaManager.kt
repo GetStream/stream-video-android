@@ -1613,34 +1613,42 @@ class MicrophoneManager(
                 stopAudioRouting()
             } else {
                 val handlerToStop: AudioSwitchDecorator?
+                val handedOffToRelease: List<AudioSwitchDecorator>
                 synchronized(this) {
                     telecomEndpointSwitchCoordinator.cancel()
                     stopTelecomAudioObserverLocked()
                     handlerToStop = audioHandler
                     audioHandler = null
-                    // Another call now owns process-wide audio routing: discard handed-off
-                    // AudioSwitch handles without releasing active routing (their listeners were
-                    // already stopped during the Telecom handoff).
+                    // Another call now owns process-wide audio routing. Drop the handles after
+                    // abandoning each switch's own focus: they will not get a later full stop,
+                    // and leaving that request held would leak it for the rest of the process.
+                    handedOffToRelease = handedOffAudioHandlers.toList()
                     handedOffAudioHandlers.clear()
                     cleanupUsbDeviceDetection()
                     setupCompleted.set(false)
                 }
-                if (handlerToStop != null) {
-                    try {
-                        handlerToStop.stop(releaseActiveAudioRouting = false)
-                    } catch (t: CancellationException) {
-                        throw t
-                    } catch (t: Throwable) {
-                        logger.e(t) {
-                            "[cleanup] Failed to stop audio handler without releasing routing"
-                        }
-                    }
+                stopHandlerAbandoningOwnFocus(handlerToStop)
+                for (handedOff in handedOffToRelease) {
+                    stopHandlerAbandoningOwnFocus(handedOff)
                 }
             }
         } finally {
             // Dropped with the call that captured it, so a value remembered from a call that ended
             // in music cannot be put back onto the next one.
             noiseCancellationBeforeMusic = null
+        }
+    }
+
+    private fun stopHandlerAbandoningOwnFocus(handler: AudioSwitchDecorator?) {
+        if (handler == null) return
+        try {
+            handler.stopAbandoningOwnFocusKeepingRoute()
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            logger.e(t) {
+                "[cleanup] Failed to stop audio handler while abandoning own audio focus"
+            }
         }
     }
 
