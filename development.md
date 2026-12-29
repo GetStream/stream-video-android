@@ -93,6 +93,8 @@ which CI starts with `bundle exec fastlane start_video_buddy`. `RingingScenarios
 and callees are `RingingPeer`s, fresh backend users that ring, accept, reject and end calls through the Stream Video REST API,
 with tokens from the same token service the app logs in with. Nothing secret is committed.
 
+The fastlane lanes need Ruby 3.3. Run `bundle install` once before the first `bundle exec fastlane`.
+
 Run the ringing scenarios on a connected emulator or device (the app under test must be able to reach
 `pronto.getstream.io` and `video.stream-io-api.com`):
 
