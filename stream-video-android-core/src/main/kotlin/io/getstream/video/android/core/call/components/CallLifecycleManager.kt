@@ -58,6 +58,7 @@ internal class CallLifecycleManager(
     private val connectivityMonitor: () -> CallConnectivityMonitor,
     private val type: String,
     private val id: String,
+    private val onCleanup: () -> Unit = {},
 ) {
     private val logger by taggedLogger("Call:LifecycleManager:$type:$id")
 
@@ -172,6 +173,7 @@ internal class CallLifecycleManager(
     fun cleanup() {
         // monitor.stop()
         state.cleanup()
+        onCleanup()
         sessionManager.session.value?.cleanup()
         shutDownJobs()
         statsReporter.stop()
