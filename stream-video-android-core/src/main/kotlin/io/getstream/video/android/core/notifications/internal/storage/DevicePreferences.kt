@@ -22,4 +22,6 @@ import kotlinx.serialization.Serializable
 @Serializable
 internal data class DevicePreferences(
     public val userDevice: Device? = null,
+    /** What the id of [userDevice] is, or null for a registration token. Also null if an older SDK stored the device. */
+    public val userDeviceIdType: String? = null,
 )

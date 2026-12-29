@@ -20,6 +20,7 @@ import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
 import io.getstream.android.push.PushDevice
+import io.getstream.android.push.PushDeviceIdType
 import io.getstream.android.push.PushProvider
 import io.getstream.android.push.permissions.NotificationPermissionManager
 import io.getstream.android.push.permissions.NotificationPermissionStatus
@@ -34,6 +35,7 @@ import io.getstream.log.taggedLogger
 import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.result.flatMapSuspend
+import io.getstream.result.onErrorSuspend
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.notifications.DefaultNotificationUpdateComparator
 import io.getstream.video.android.core.notifications.NotificationConfig
@@ -84,15 +86,28 @@ internal class StreamNotificationManager private constructor(
             }
     }
 
-    suspend fun createDevice(pushDevice: PushDevice): Result<Device> {
+    /**
+     * Registers [pushDevice] for the current user.
+     *
+     * @param pushDevice The push device to register.
+     * @param skipIfRegistered Whether to skip the request when the device equals the stored one. Pass `false` to
+     * register a known device again, which enables it again if the backend disabled it. Without
+     * [NotificationConfig.autoRegisterPushDevice] the request is never skipped.
+     */
+    suspend fun createDevice(
+        pushDevice: PushDevice,
+        skipIfRegistered: Boolean = true,
+    ): Result<Device> {
         logger.d { "[createDevice] pushDevice: $pushDevice" }
         val newDevice = pushDevice.toDevice()
         return pushDevice
             .takeUnless {
-                if (!notificationConfig.autoRegisterPushDevice) {
+                if (!skipIfRegistered || !notificationConfig.autoRegisterPushDevice) {
                     false
                 } else {
-                    val equal = newDevice == getDevice().firstOrNull()
+                    // An older SDK stored an FID without its id type, so it is registered as a token. Send it again.
+                    val equal = newDevice == getDevice().firstOrNull() &&
+                        pushDevice.idType?.value == deviceTokenStorage.userDeviceIdType.firstOrNull()
                     logger.d { "[createDevice] Device equal to stored: $equal" }
                     equal
                 }
@@ -101,7 +116,9 @@ internal class StreamNotificationManager private constructor(
             ?.flatMapSuspend { createDeviceRequest ->
                 try {
                     val result = api.createDevice(createDeviceRequest)
-                    updateDevice(pushDevice.toDevice())
+                    val replacedDevice = pushDevice.replacedTokenDevice()
+                    updateDevice(pushDevice.toDevice(), pushDevice.idType?.value)
+                    replacedDevice?.let { deleteReplacedTokenDevice(it) }
                     Result.Success(newDevice)
                 } catch (e: Exception) {
                     e.printStackTrace()
@@ -130,9 +147,9 @@ internal class StreamNotificationManager private constructor(
 
     fun getDevice(): Flow<Device?> = deviceTokenStorage.userDevice
 
-    suspend fun updateDevice(device: Device?) {
-        logger.d { "[updateUserDevice] device: $device" }
-        deviceTokenStorage.updateUserDevice(device)
+    suspend fun updateDevice(device: Device?, idType: String? = null) {
+        logger.d { "[updateUserDevice] device: $device, idType: $idType" }
+        deviceTokenStorage.updateUserDevice(device, idType)
     }
 
     /**
@@ -162,6 +179,21 @@ internal class StreamNotificationManager private constructor(
         return result
     }
 
+    /**
+     * Returns the stored token device that this Firebase Installation ID device replaces, or null.
+     * A Firebase registration token starts with the installation ID of its app instance, followed by `:`.
+     */
+    private suspend fun PushDevice.replacedTokenDevice(): Device? =
+        takeIf { idType == PushDeviceIdType.FID }
+            ?.let { getDevice().firstOrNull() }
+            ?.takeIf { it.pushProvider == pushProvider.key && it.id.startsWith("$token:") }
+
+    private suspend fun deleteReplacedTokenDevice(device: Device) {
+        deleteDevice(device).onErrorSuspend {
+            logger.e { "[deleteReplacedTokenDevice] Failed to delete device ${device.id}: $it" }
+        }
+    }
+
     private fun PushDevice.toDevice(): Device =
         Device(
             id = this.token,
@@ -180,6 +212,7 @@ internal class StreamNotificationManager private constructor(
                 id = token,
                 pushProvider = it,
                 pushProviderName = providerName,
+                idType = idType?.let { CreateDeviceRequest.IdType.fromString(it.value) },
             )
         }
 

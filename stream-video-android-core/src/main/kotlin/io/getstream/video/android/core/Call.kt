@@ -481,6 +481,7 @@ public class Call(
         type = type,
         id = id,
         onLeaveStarted = { clearIncomingAcceptState() },
+        onCleanup = { joinCoordinator.clearJoinInterceptors() },
     )
 
     @Volatile
