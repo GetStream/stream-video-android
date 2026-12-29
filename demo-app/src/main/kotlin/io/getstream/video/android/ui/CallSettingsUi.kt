@@ -49,6 +49,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.core.call.CallType
+import io.getstream.video.android.core.model.VideoCodec
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfig
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfigRegistry
 import io.getstream.video.android.util.StreamVideoInitHelper
@@ -64,6 +65,13 @@ private data class CallTypeConfigItem(
 
 /** Selectable audio usage values exposed in the UI, mapped to [AudioAttributes] constants. */
 private data class AudioUsageOption(val label: String, val value: Int)
+
+private val preferredCodecOptions = listOf(
+    VideoCodec.H264 to "H.264",
+    VideoCodec.VP8 to "VP8",
+    VideoCodec.VP9 to "VP9",
+    VideoCodec.AV1 to "AV1",
+)
 
 private val audioUsageOptions = listOf(
     AudioUsageOption("Voice comm", AudioAttributes.USAGE_VOICE_COMMUNICATION),
@@ -106,6 +114,8 @@ fun CallSettingsScreen(
         )
     }
 
+    var preferredCodec by remember { mutableStateOf(StreamVideoInitHelper.preferredVideoCodec) }
+
     fun updateConfig(callType: CallType, transform: (CallServiceConfig) -> CallServiceConfig) {
         val reg = registry ?: return
         items = items.map { item ->
@@ -134,6 +144,12 @@ fun CallSettingsScreen(
         onAudioUsageChanged = { callType, usage ->
             updateConfig(callType) { it.copy(audioUsage = usage) }
         },
+        selectedCodec = preferredCodec,
+        onCodecSelected = { codec ->
+            val next = if (preferredCodec == codec) null else codec
+            preferredCodec = next
+            StreamVideoInitHelper.preferredVideoCodec = next
+        },
         modifier = modifier,
     )
 }
@@ -150,6 +166,8 @@ private fun CallSettingsContent(
     onForegroundChanged: (CallType, Boolean) -> Unit,
     onTelecomChanged: (CallType, Boolean) -> Unit,
     onAudioUsageChanged: (CallType, Int) -> Unit,
+    selectedCodec: VideoCodec?,
+    onCodecSelected: (VideoCodec) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -205,6 +223,12 @@ private fun CallSettingsContent(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item(key = "preferred-camera-codec") {
+                PreferredCodecCard(
+                    selected = selectedCodec,
+                    onSelected = onCodecSelected,
+                )
+            }
             items(items, key = { it.callType.name }) { item ->
                 CallTypeConfigCard(
                     item = item,
@@ -277,6 +301,72 @@ private fun CallTypeConfigCard(
             selected = item.config.audioUsage,
             onSelected = onAudioUsageChanged,
         )
+    }
+}
+
+@Composable
+private fun PreferredCodecCard(
+    selected: VideoCodec?,
+    onSelected: (VideoCodec) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                color = VideoTheme.colors.backgroundCoreElevation1,
+                shape = RoundedCornerShape(16.dp),
+            )
+            .padding(16.dp),
+    ) {
+        Text(
+            text = "Preferred camera codec",
+            style = VideoTheme.typography.bodyEmphasis,
+            color = VideoTheme.colors.textPrimary,
+        )
+        Text(
+            text = "Used on the next call. Tap the selected codec again to clear it.",
+            modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
+            style = VideoTheme.typography.captionDefault,
+            color = VideoTheme.colors.textSecondary,
+        )
+        CodecSelector(selected = selected, onSelected = onSelected)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CodecSelector(
+    selected: VideoCodec?,
+    onSelected: (VideoCodec) -> Unit,
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        preferredCodecOptions.forEach { (codec, label) ->
+            val isSelected = codec == selected
+            Text(
+                text = label,
+                modifier = Modifier
+                    .background(
+                        color = if (isSelected) {
+                            VideoTheme.colors.accentPrimary
+                        } else {
+                            VideoTheme.colors.backgroundCoreSurfaceDefault
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                    )
+                    .clickable { onSelected(codec) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                style = VideoTheme.typography.captionDefault,
+                color = if (isSelected) {
+                    VideoTheme.colors.backgroundCoreApp
+                } else {
+                    VideoTheme.colors.textPrimary
+                },
+            )
+        }
     }
 }
 
@@ -393,6 +483,8 @@ private fun CallSettingsContentPreview() {
             onForegroundChanged = { _, _ -> },
             onTelecomChanged = { _, _ -> },
             onAudioUsageChanged = { _, _ -> },
+            selectedCodec = null,
+            onCodecSelected = {},
         )
     }
 }
@@ -412,6 +504,8 @@ private fun CallSettingsUnavailablePreview() {
             onForegroundChanged = { _, _ -> },
             onTelecomChanged = { _, _ -> },
             onAudioUsageChanged = { _, _ -> },
+            selectedCodec = null,
+            onCodecSelected = {},
         )
     }
 }

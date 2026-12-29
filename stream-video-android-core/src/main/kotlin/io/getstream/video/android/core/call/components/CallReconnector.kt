@@ -42,6 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import stream.video.sfu.event.ReconnectDetails
+import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -101,6 +102,7 @@ internal class CallReconnector(
     private val sessionMonitor: () -> SessionMonitor,
     private val type: String,
     private val id: String,
+    private val joinPublishOptions: () -> List<PublishOption> = { emptyList() },
 ) {
     private val logger by taggedLogger("Call:Reconnector:$type:$id")
 
@@ -592,7 +594,9 @@ internal class CallReconnector(
         }
 
         val cred = joinResponse.value.credentials
-        val currentOptions = oldSession.publisher.value?.currentOptions()
+        // Resend the options the publisher negotiated, so a rejoin keeps the codec in use.
+        val publishOptions =
+            publishOptionsForReconnect(oldSession.publisher.value?.currentOptions())
         logger.i { "Rejoin SFU ${oldSession.sfuUrl} to ${cred.server.url}" }
 
         sessionManager.sessionId = UUID.randomUUID().toString()
@@ -621,7 +625,7 @@ internal class CallReconnector(
         return when (
             val result = newSession.connectInternal(
                 reconnectDetails,
-                currentOptions,
+                publishOptions,
             )
         ) {
             is SfuConnectionResult.Success -> {
@@ -659,7 +663,9 @@ internal class CallReconnector(
         }
 
         val cred = joinResponse.value.credentials
-        val currentOptions = oldSession.publisher.value?.currentOptions()
+        // Resend the options the publisher negotiated, so a migrate keeps the codec in use.
+        val publishOptions =
+            publishOptionsForReconnect(oldSession.publisher.value?.currentOptions())
         val oldSfuName = oldSession.sfuName
         logger.i { "[reconnectMigrate] Migrate SFU $oldSfuName to ${cred.server.edgeName}" }
 
@@ -690,7 +696,7 @@ internal class CallReconnector(
         return try {
             val result = newSession.connectInternal(
                 reconnectDetails,
-                currentOptions,
+                publishOptions,
             )
             when (result) {
                 is SfuConnectionResult.Success -> {
@@ -703,6 +709,21 @@ internal class CallReconnector(
         } finally {
             oldSession.finalizeMigration()
         }
+    }
+
+    /**
+     * Options for a rejoin or migrate: the negotiated options, plus the camera option of the last
+     * join for any track type the publisher has not published yet. The publisher has nothing to
+     * send before the first camera publish, so without this the SFU would fall back to its
+     * default codec after a rejoin that happens before the camera is on.
+     */
+    private fun publishOptionsForReconnect(
+        negotiated: List<PublishOption>?,
+    ): List<PublishOption>? {
+        val negotiatedTypes = negotiated.orEmpty().mapTo(mutableSetOf()) { it.track_type }
+        val missing = joinPublishOptions().filterNot { it.track_type in negotiatedTypes }
+        if (missing.isEmpty()) return negotiated
+        return negotiated.orEmpty() + missing
     }
 
     /**

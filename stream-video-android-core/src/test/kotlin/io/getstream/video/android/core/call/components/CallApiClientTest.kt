@@ -36,6 +36,7 @@ import io.getstream.video.android.core.recording.RecordingType
 import io.mockk.MockKMatcherScope
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -137,9 +138,38 @@ class CallApiClientTest {
     fun `create with ring registers an outgoing ringing call`() = runTest(testDispatcher) {
         apiClient.create(ring = true)
 
-        verify { callRegistry.markRinging() }
-        verify { callRegistry.registerOutgoingRing() }
+        coVerifyOrder {
+            callRegistry.markRinging()
+            state.updateFromResponse(any<GetOrCreateCallResponse>())
+            callRegistry.registerOutgoingRing()
+            callRegistry.awaitOutgoingTelecomRegistration()
+        }
     }
+
+    @Test
+    fun `create without ring does not register or await outgoing Telecom`() = runTest(
+        testDispatcher,
+    ) {
+        apiClient.create(ring = false)
+
+        verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+        coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
+    }
+
+    @Test
+    fun `create with ring failure does not register or await outgoing Telecom`() =
+        runTest(testDispatcher) {
+            coEvery {
+                clientImpl.getOrCreateCall(
+                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                )
+            } returns Result.Failure(io.getstream.result.Error.GenericError("failed"))
+
+            apiClient.create(ring = true)
+
+            verify(exactly = 0) { callRegistry.registerOutgoingRing() }
+            coVerify(exactly = 0) { callRegistry.awaitOutgoingTelecomRegistration() }
+        }
 
     @Test
     fun `update delegates and refreshes state`() = runTest(testDispatcher) {

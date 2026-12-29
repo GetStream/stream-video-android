@@ -5,6 +5,16 @@ Guidance for AI coding agents (Copilot, Cursor, Aider, Claude, etc.) collaborati
 ### Repository purpose
 This repository hosts Stream’s Kotlin-based Video SDK for Android. It delivers call state management, WebRTC signaling, and both Compose and XML UI layers so customers can ship 1:1 calls, rooms, and livestreams. Optimize for media reliability, developer ergonomics, and backwards-compatible APIs.
 
+### Public repository
+This repository is public. Every commit, and every pull request, even a closed one, can be read by anyone, and removing content once it was pushed needs GitHub Support. Never add details of Stream's private backend or internal tooling, in code, docs, scripts, agent instructions or skills:
+- database names, schemas, tables and columns;
+- service names, ports, topology and internal hostnames;
+- names, paths and layout of private repositories, and their binaries and flags;
+- internal environment variables, feature flags, test profiles and credentials;
+- logs, configs or command output from those systems.
+
+The public API, as the SDK uses it, is fine. Tooling and agent skills that need backend internals, such as running the backend locally, belong in a private repository. If a change needs such details, stop and ask instead of committing them.
+
 ### Tech & toolchain
 - Language: Kotlin (JVM toolchain 17). Java is legacy-only.
 - UI: Jetpack Compose-first (`stream-video-android-ui-compose`); XML views supported via `stream-video-android-ui-xml`.
@@ -75,6 +85,7 @@ This repository hosts Stream’s Kotlin-based Video SDK for Android. It delivers
 
 ## Security & configuration tips
 - Never commit credentials; copy `.env.properties.sample` to `.env.properties` locally and keep it gitignored.
+- Never commit details of Stream's private backend or internal tooling (see "Public repository").
 - Sanitize logs; avoid dumping JWTs, ICE tokens, or call IDs in verbose logs.
 - Respect Play Store privacy requirements (camera/mic usage strings, foreground service justifications).
 

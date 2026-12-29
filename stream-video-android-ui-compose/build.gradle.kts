@@ -58,7 +58,6 @@ dependencies {
     // compose
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.tooling)
     implementation(libs.androidx.compose.runtime)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material)
@@ -70,9 +69,6 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
 
-    // renderscript-toolkit
-    implementation(libs.stream.renderscript)
-
     // telephoto
     implementation(libs.telephoto)
 
@@ -82,6 +78,7 @@ dependencies {
     // preview
     // Preview composables live in the debug source set so the preview-data utilities are never
     // referenced from the published (release) artifact. See issue #1448.
+    debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(project(":stream-video-android-previewdata"))
     testImplementation(project(":stream-video-android-previewdata"))
 

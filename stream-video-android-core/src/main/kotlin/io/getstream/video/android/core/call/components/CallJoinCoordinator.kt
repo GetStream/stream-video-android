@@ -25,7 +25,6 @@ import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.result.Result.Failure
 import io.getstream.result.Result.Success
-import io.getstream.result.flatMap
 import io.getstream.video.android.core.BackendCause
 import io.getstream.video.android.core.CallJoinInterceptor
 import io.getstream.video.android.core.CallLeaveReason
@@ -65,7 +64,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import stream.video.sfu.models.PublishOption
 import stream.video.sfu.models.WebsocketReconnectStrategy
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Drives the join flow for a call: permission checks, the bounded retry loop, the
@@ -101,6 +102,8 @@ internal class CallJoinCoordinator(
         { _, _ -> null },
     // Monotonic milliseconds, for the join time budget.
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    // Camera preference for this join. Empty sends no preferred publish options.
+    private val preferredPublishOptions: () -> List<PublishOption> = { emptyList() },
 ) {
     private companion object {
         const val JOIN_FLIGHT_KEY = "join"
@@ -132,6 +135,13 @@ internal class CallJoinCoordinator(
      * the first waiter whose job is not cancelled owns the interceptor (see [Call.join]).
      */
     private val joinFlight = StreamRefCountedSingleFlightProcessor(scope)
+
+    /**
+     * Set when a join flight succeeded with `initializeMedia = false` (from [joinAndRing]) so
+     * either [completeJoinAndRing] initializes media after Telecom registration or a coalesced
+     * [join] can recover media setup if the [joinAndRing] caller was cancelled.
+     */
+    private val pendingDeferredMediaInit = AtomicBoolean(false)
 
     private fun isVideoEnabled(): Boolean = state.settings.value?.video?.enabled ?: false
 
@@ -171,6 +181,42 @@ internal class CallJoinCoordinator(
         enableHlsPlayback: Boolean = false,
         callJoinInterceptor: CallJoinInterceptor? = null,
     ): Result<RtcSession> {
+        val result = joinWithFlight(
+            create = create,
+            createOptions = createOptions,
+            ring = ring,
+            notify = notify,
+            hintHighScaleLivestreamPublisher = hintHighScaleLivestreamPublisher,
+            enableHlsPlayback = enableHlsPlayback,
+            callJoinInterceptor = callJoinInterceptor,
+            initializeMedia = true,
+        )
+        // If this join coalesced onto a joinAndRing leader whose caller was cancelled before
+        // completing ring/media setup, finish media initialization for this live session.
+        if (result is Success &&
+            !state.isJoinAndRingInProgress.get() &&
+            pendingDeferredMediaInit.get()
+        ) {
+            callRegistry.awaitOutgoingTelecomRegistration()
+            if (lifecycle.hasLeaveStarted() || state._playbackType.value is PlaybackType.Hls) {
+                pendingDeferredMediaInit.set(false)
+            } else if (pendingDeferredMediaInit.compareAndSet(true, false)) {
+                initializeMediaFromSettings()
+            }
+        }
+        return result
+    }
+
+    private suspend fun joinWithFlight(
+        create: Boolean = false,
+        createOptions: CreateCallOptions? = null,
+        ring: Boolean = false,
+        notify: Boolean = false,
+        hintHighScaleLivestreamPublisher: Boolean? = null,
+        enableHlsPlayback: Boolean = false,
+        callJoinInterceptor: CallJoinInterceptor? = null,
+        initializeMedia: Boolean = true,
+    ): Result<RtcSession> {
         callAnalytics.joinAnalytics.onJoinFunctionStart()
         var coalesced = false
         return joinFlight.run(
@@ -208,6 +254,7 @@ internal class CallJoinCoordinator(
                     notify,
                     hintHighScaleLivestreamPublisher,
                     enableHlsPlayback,
+                    initializeMedia = initializeMedia,
                 )
             } finally {
                 // Freeze the live selection onto CallState before the flight is removed.
@@ -256,6 +303,7 @@ internal class CallJoinCoordinator(
         notify: Boolean,
         hintHighScaleLivestreamPublisher: Boolean?,
         enableHlsPlayback: Boolean,
+        initializeMedia: Boolean,
     ): Result<RtcSession> {
         // Subsequent join() calls while a session is live return that session instead of
         // building a second one. [joinInternal] repeats the same check for direct callers.
@@ -268,6 +316,7 @@ internal class CallJoinCoordinator(
         // Before any suspend: a leave that lands while this join waits (guest token, audio
         // factory, coordinator request) must stay visible to the checks below, not be reset.
         lifecycle.resetLeaveGuard()
+        pendingDeferredMediaInit.set(false)
 
         // Live-select before any suspend so coalesced waiters and SFU observers see the
         // first non-cancelled waiter's interceptor, not a stale leader after Activity death.
@@ -325,19 +374,17 @@ internal class CallJoinCoordinator(
                 if (result is Success) {
                     // An HLS viewer publishes nothing, so local capture stays as it is.
                     if (state._playbackType.value is PlaybackType.Hls) {
+                        pendingDeferredMediaInit.set(false)
                         return result
                     }
-                    // we initialise the camera, mic and other according to local + backend settings
-                    // only when the call is joined to make sure we don't switch and override
-                    // the settings during a call.
-                    val settings = state.settings.value
-                    if (settings != null) {
-                        media.updateMediaManagerFromSettings(settings)
-                    } else {
-                        logger.w {
-                            "[join] Call settings were null - this should never happen after a call" +
-                                "is joined. MediaManager will not be initialised with server settings."
+                    if (initializeMedia) {
+                        pendingDeferredMediaInit.set(false)
+                        callRegistry.awaitOutgoingTelecomRegistration()
+                        if (!lifecycle.hasLeaveStarted()) {
+                            initializeMediaFromSettings()
                         }
+                    } else {
+                        pendingDeferredMediaInit.set(true)
                     }
                     return result
                 }
@@ -393,6 +440,7 @@ internal class CallJoinCoordinator(
                 attemptsStarted,
                 "Join failed after $attemptsStarted attempts",
                 exhaustedFailureCode(lastFailure),
+                lastFailure ?: Error.GenericError("Join failed after $attemptsStarted attempts"),
             )
         }
 
@@ -400,12 +448,20 @@ internal class CallJoinCoordinator(
             withTimeout(budgetMs) { runAttempts() }
         } catch (e: TimeoutCancellationException) {
             // The deadline cancelled the attempt in flight. joinInternal already discarded a
-            // session it had installed; this records the failure.
+            // session it had installed; this records the failure. The caller gets a NetworkError
+            // for that deadline; the last attempt never produced one of its own.
             logger.w { "[join] Join deadline of ${budgetMs}ms elapsed during attempt $attemptsStarted" }
+            val message = "Join timed out after $attemptsStarted attempts"
             failJoinAfterAttempts(
                 attemptsStarted,
-                "Join timed out after $attemptsStarted attempts",
+                message,
                 AnalyticsCallAbortReason.REQUEST_TIMEOUT.name,
+                Error.NetworkError(
+                    message = message,
+                    serverErrorCode = -1,
+                    statusCode = -1,
+                    cause = e,
+                ),
             )
         }
     }
@@ -427,24 +483,45 @@ internal class CallJoinCoordinator(
     /**
      * Records a join that used up its attempts or its deadline. A leave that already started
      * keeps the state it published.
+     *
+     * [error] is what [join] returns. For an exhausted retry that is the last attempt's error, so
+     * a 429 or 503 keeps its HTTP status and server code. For the join deadline it is a
+     * [Error.NetworkError] describing the timeout. [summary] stays on the analytics event.
      */
     private fun failJoinAfterAttempts(
         attempts: Int,
-        errorMessage: String,
+        summary: String,
         failureCode: String,
+        error: Error,
     ): Failure {
         if (lifecycle.hasLeaveStarted()) {
             logger.i { "[join] Leave started before the join failure was recorded" }
-            return Failure(Error.GenericError(errorMessage))
+            return Failure(Error.GenericError(summary))
         }
         sessionManager.setActiveSession(null)
-        state._connection.value = RealtimeConnection.Failed(errorMessage)
+        state._connection.value = RealtimeConnection.Failed(error)
         callAnalytics.joinAnalytics.onJoinRequestRetryExhausted(
             attempts,
             failureCode,
-            errorMessage,
+            summary,
         )
-        return Failure(value = Error.GenericError(errorMessage))
+        logger.e { "[join] Giving up after $attempts attempts: $error" }
+        return Failure(error)
+    }
+
+    private fun initializeMediaFromSettings() {
+        // We initialise the camera, mic and speaker according to local + backend settings
+        // only when the call is joined to make sure we don't switch and override
+        // the settings during a call.
+        val settings = state.settings.value
+        if (settings != null) {
+            media.updateMediaManagerFromSettings(settings)
+        } else {
+            logger.w {
+                "[join] Call settings were null - this should never happen after a call " +
+                    "is joined. MediaManager will not be initialised with server settings."
+            }
+        }
     }
 
     suspend fun joinAndRing(
@@ -455,35 +532,83 @@ internal class CallJoinCoordinator(
     ): Result<RtcSession> {
         logger.d { "[joinAndRing] #ringing; #track; members: $members, video: $video" }
         state.toggleJoinAndRingProgress(true)
-        return join(
-            ring = false,
-            createOptions = createOptions,
-            callJoinInterceptor = callJoinInterceptor,
-        ).flatMap { rtcSession ->
-            logger.d { "[joinAndRing] Joined #ringing; #track; ring: $members" }
-            apiClient.ring(RingCallRequest(isVideoEnabled(), members)).map {
-                logger.d { "[joinAndRing] Ringed #ringing; #track; ring: $members" }
-                // registerOutgoingRing registers the ringing call AND starts the outgoing call
-                // foreground service, like the create-with-ring path does. markRinging alone
-                // never started the service here, so the caller had no outgoing notification
-                // (setActiveCall logs "Outgoing call service should already be running").
-                callRegistry.registerOutgoingRing()
-                // An event that arrived before the ring completed (e.g. call.session_started)
-                // computed the ringing state without the ringing call registered. Recompute so
-                // the state cannot stay Idle when no further coordinator event arrives.
-                state.updateRingingState()
-                rtcSession
-            }.onError {
-                logger.e { "[joinAndRing] Ring failed #ringing; #track; error: $it" }
+        var succeeded = false
+        return try {
+            val joinResult = joinWithFlight(
+                create = false,
+                createOptions = createOptions,
+                ring = false,
+                notify = false,
+                hintHighScaleLivestreamPublisher = null,
+                enableHlsPlayback = false,
+                callJoinInterceptor = callJoinInterceptor,
+                initializeMedia = false,
+            )
+            val result = when (joinResult) {
+                is Success -> completeJoinAndRing(joinResult.value, members)
+                is Failure -> joinResult
+            }
+            succeeded = result is Success
+            result
+        } finally {
+            if (!succeeded) {
                 state.toggleJoinAndRingProgress(false)
-                lifecycle.leave(
-                    CallLeaveReason.Backend(
-                        BackendCause.RING_FAILED,
-                        message = "ring-failed (${it.message})",
-                    ),
-                )
             }
         }
+    }
+
+    private suspend fun completeJoinAndRing(
+        rtcSession: RtcSession,
+        members: List<String>,
+    ): Result<RtcSession> {
+        logger.d { "[joinAndRing] Joined #ringing; #track; ring: $members" }
+        val ringResult = apiClient.ring(RingCallRequest(isVideoEnabled(), members))
+        if (ringResult !is Success) {
+            val error = (ringResult as Failure).value
+            logger.e { "[joinAndRing] Ring failed #ringing; #track; error: $error" }
+            pendingDeferredMediaInit.set(false)
+            state.toggleJoinAndRingProgress(false)
+            lifecycle.leave(
+                CallLeaveReason.Backend(
+                    BackendCause.RING_FAILED,
+                    message = "ring-failed (${error.message})",
+                ),
+            )
+            return ringResult
+        }
+
+        if (lifecycle.hasLeaveStarted()) {
+            pendingDeferredMediaInit.set(false)
+            logger.i { "[joinAndRing] Leave started during ring — skipping outgoing ring setup" }
+            return Failure(Error.GenericError("Call left during joinAndRing"))
+        }
+
+        logger.d { "[joinAndRing] Ringed #ringing; #track; ring: $members" }
+        // registerOutgoingRing registers the ringing call AND starts the outgoing call
+        // foreground service (which registers Telecom when available), like the create-with-ring
+        // path does. markRinging alone never started the service here, so the caller had no
+        // outgoing notification (setActiveCall logs "Outgoing call service should already be
+        // running").
+        callRegistry.registerOutgoingRing()
+        // Wait for Telecom registration to settle before initializing media so MicrophoneManager
+        // observes TelecomCall.Registered and skips starting AudioSwitch, letting Telecom own
+        // communication audio mode first.
+        callRegistry.awaitOutgoingTelecomRegistration()
+        if (lifecycle.hasLeaveStarted()) {
+            pendingDeferredMediaInit.set(false)
+            logger.i { "[joinAndRing] Leave started while awaiting Telecom — skipping media init" }
+            return Failure(Error.GenericError("Call left during joinAndRing"))
+        }
+        // An event that arrived before the ring completed (e.g. call.session_started)
+        // computed the ringing state without the ringing call registered. Recompute so
+        // the state cannot stay Idle when no further coordinator event arrives.
+        state.updateRingingState()
+        if (pendingDeferredMediaInit.compareAndSet(true, false) &&
+            state._playbackType.value !is PlaybackType.Hls
+        ) {
+            initializeMediaFromSettings()
+        }
+        return Success(rtcSession)
     }
 
     fun isPermanentError(error: Any): Boolean =
@@ -817,8 +942,10 @@ internal class CallJoinCoordinator(
         localSession: RtcSession,
         joinResponse: JoinCallResponse,
     ): Result<RtcSession> {
-        // This is the SFU ws connection
-        val sfuConnectionResult = localSession.connectInternal()
+        // This is the SFU ws connection.
+        val sfuConnectionResult = localSession.connectInternal(
+            options = preferredPublishOptions().ifEmpty { null },
+        )
 
         when (sfuConnectionResult) {
             is SfuConnectionResult.Success -> Unit

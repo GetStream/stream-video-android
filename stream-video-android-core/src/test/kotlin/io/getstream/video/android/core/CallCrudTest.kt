@@ -132,7 +132,7 @@ public class CallCrudTest : IntegrationTestBase() {
         val result = client.call("default", randomUUID()).update()
         assert(result.isFailure)
         result.onError {
-            assertTrue { it is Error.ThrowableError }
+            assertTrue { it is Error.NetworkError }
         }
     }
 
@@ -141,7 +141,7 @@ public class CallCrudTest : IntegrationTestBase() {
         val result = client.call("missing", "123").create()
         assert(result.isFailure)
         result.onError {
-            assertTrue { it is Error.ThrowableError }
+            assertTrue { it is Error.NetworkError }
         }
     }
 

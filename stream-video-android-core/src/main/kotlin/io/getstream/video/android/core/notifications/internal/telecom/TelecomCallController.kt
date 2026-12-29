@@ -35,9 +35,18 @@ class TelecomCallController(val context: Context) {
     private val telecomHelper = TelecomHelper()
 
     fun leaveCall(call: Call) {
-        performAction(call) {
-            if (it is TelecomCall.Registered) {
-                it.processAction(
+        val callConfig = (call.client as StreamVideoClient).callServiceConfigRegistry.get(call.type)
+        if (telecomPermissions.canUseTelecom(callConfig, context) &&
+            telecomHelper.canUseJetpackTelecom()
+        ) {
+            val repository = call.state.jetpackTelecomRepository
+            if (repository == null) {
+                logger.w { "[leaveCall] unable to perform action as jetpackTelecomRepository is null" }
+                return
+            }
+            val telecomCall = repository.currentCall.value
+            if (telecomCall is TelecomCall.Registered) {
+                telecomCall.processAction(
                     TelecomCallAction.Disconnect(
                         DisconnectCause(
                             DisconnectCause.LOCAL,
@@ -45,6 +54,8 @@ class TelecomCallController(val context: Context) {
                         InteractionSource.PHONE,
                     ),
                 )
+            } else {
+                repository.cancelPendingRegistration()
             }
         }
     }
