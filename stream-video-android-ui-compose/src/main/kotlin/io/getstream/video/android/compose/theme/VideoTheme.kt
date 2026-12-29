@@ -31,6 +31,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import io.getstream.android.core.ui.design.StreamDesign
@@ -47,6 +48,12 @@ private val LocalColors = compositionLocalOf { StreamDesign.Colors.default() }
 
 private val LocalTypography = compositionLocalOf { StreamDesign.Typography.default() }
 
+/** Tint of the elevation shadows. Below API 28 the platform ignores it. */
+internal val LocalShadowColor = compositionLocalOf { ShadowColorLight }
+
+private val ShadowColorLight = Color.Black.copy(alpha = 0.45f)
+private val ShadowColorDark = Color.Black
+
 /**
  * The local composition containing the current [VideoComponentFactory].
  */
@@ -62,8 +69,8 @@ public val LocalVideoUiConfig: ProvidableCompositionLocal<VideoUiConfig> =
 /**
  * Our theme that provides all the important properties for styling to the user.
  *
- * @param isInDarkMode Whether the dark palette is selected. Affects only the default [colors]; a
- * custom [colors] value is used as is.
+ * @param isInDarkMode Whether the UI is dark. Selects the default [colors], the ripple and the shadow
+ * tint. A custom [colors] value is used as is, so set this to match it.
  * @param config Central behavioral configuration for the Video SDK. See [VideoUiConfig].
  * @param colors The semantic color tokens. See [StreamDesign.Colors].
  * @param typography The text styles. See [StreamDesign.Typography].
@@ -90,6 +97,7 @@ public fun VideoTheme(
     CompositionLocalProvider(
         LocalVideoUiConfig provides config,
         LocalColors provides colors,
+        LocalShadowColor provides if (isInDarkMode) ShadowColorDark else ShadowColorLight,
         LocalTypography provides typography,
         LocalContentColor provides colors.textPrimary,
         LocalRippleConfiguration provides streamRippleConfiguration(colors, lightTheme = !isInDarkMode),
