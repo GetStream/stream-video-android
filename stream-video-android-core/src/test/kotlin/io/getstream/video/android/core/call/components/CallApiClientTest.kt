@@ -437,6 +437,30 @@ class CallApiClientTest {
     }
 
     @Test
+    fun `accept skips state and network after leave has started`() = runTest(testDispatcher) {
+        var leaveStarted = true
+        apiClient = CallApiClient(
+            type = "default",
+            id = "call-id",
+            state = state,
+            clientImpl = clientImpl,
+            scope = testScope,
+            callSessionId = { "session-id" },
+            callRegistry = callRegistry,
+            callAnalytics = mockk(relaxed = true),
+            sessionManager = sessionManager,
+            hasLeaveStarted = { leaveStarted },
+        )
+
+        val result = apiClient.accept()
+
+        assertThat(result).isInstanceOf(Result.Failure::class.java)
+        verify(exactly = 0) { state.acceptedOnThisDevice = true }
+        verify(exactly = 0) { callRegistry.markAccepted() }
+        coVerify(exactly = 0) { clientImpl.accept(any(), any(), any()) }
+    }
+
+    @Test
     fun `transcription and closed-caption helpers delegate`() = runTest(testDispatcher) {
         apiClient.startTranscription()
         apiClient.stopTranscription()

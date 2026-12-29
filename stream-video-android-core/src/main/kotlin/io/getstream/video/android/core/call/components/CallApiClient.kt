@@ -464,10 +464,25 @@ internal class CallApiClient(
 
     suspend fun accept(): Result<AcceptCallResponse> {
         logger.d { "[accept] #ringing; no args, call_id:$id" }
-        state.acceptedOnThisDevice = true
-
-        callRegistry.markAccepted()
-        return clientImpl.accept(type, id, ringId = knownRingId())
+        var leaveBlocked = false
+        withLeaveLock {
+            if (hasLeaveStarted()) {
+                logger.w { "[accept] Leave already started — skipping accept state" }
+                leaveBlocked = true
+                return@withLeaveLock
+            }
+            state.acceptedOnThisDevice = true
+            callRegistry.markAccepted()
+        }
+        if (leaveBlocked) {
+            return Result.Failure(Error.GenericError("Call was left before accept finished"))
+        }
+        val response = clientImpl.accept(type, id, ringId = knownRingId())
+        return if (hasLeaveStarted()) {
+            Result.Failure(Error.GenericError("Call was left before accept finished"))
+        } else {
+            response
+        }
     }
 
     suspend fun reject(reason: RejectReason? = null): Result<RejectCallResponse> {

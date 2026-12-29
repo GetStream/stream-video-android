@@ -296,6 +296,29 @@ class CallAcceptCancellationTest {
         }
 
     @Test
+    fun `leave while accept flight is shared does not send a second accept`() = runTest(
+        testDispatcher,
+    ) {
+        val acceptGate = CompletableDeferred<Unit>()
+        coEvery { mockClientImpl.accept(any(), any(), any()) } coAnswers {
+            acceptGate.await()
+            Result.Success(mockk<AcceptCallResponse>(relaxed = true))
+        }
+
+        val first = async { call.accept() }
+        runCurrent()
+        val second = async { call.accept() }
+        runCurrent()
+        call.leave()
+        acceptGate.complete(Unit)
+        advanceUntilIdle()
+
+        first.await()
+        assertThat(second.await()).isInstanceOf(Result.Failure::class.java)
+        coVerify(exactly = 1) { mockClientImpl.accept("default", "test-call", any()) }
+    }
+
+    @Test
     fun `leave before accept does not send the accept request`() = runTest(testDispatcher) {
         coEvery { mockClientImpl.accept(any(), any(), any()) } returns
             Result.Success(mockk<AcceptCallResponse>(relaxed = true))
