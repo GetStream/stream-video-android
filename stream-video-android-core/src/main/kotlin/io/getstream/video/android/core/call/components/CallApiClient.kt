@@ -47,6 +47,7 @@ import io.getstream.android.video.generated.models.UpdateCallRequest
 import io.getstream.android.video.generated.models.UpdateCallResponse
 import io.getstream.android.video.generated.models.UpdateUserPermissionsResponse
 import io.getstream.log.taggedLogger
+import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.CreateCallOptions
@@ -84,6 +85,12 @@ internal class CallApiClient(
     // Used when a caller omits [e2ee] — rejoin and migrate. First join passes the flag
     // itself. The manager lives on Call and is attached after this client is built.
     private val e2eeRequested: () -> Boolean = { false },
+    // Leave detaches the registry before the call job is cancelled. A create(ring=true)
+    // response that lands in that window must not re-register the outgoing ring.
+    private val hasLeaveStarted: () -> Boolean = { false },
+    // Create's post-response writes do not suspend, so cancelling the call job cannot
+    // stop them. The lock keeps leave from landing between the leave check and those writes.
+    private val withLeaveLock: (() -> Unit) -> Unit = { it() },
 ) {
     private val logger by taggedLogger("Call:ApiClient:$type:$id")
 
@@ -194,21 +201,39 @@ internal class CallApiClient(
             )
         }
 
+        var shouldAwaitOutgoingTelecom = false
         response.onSuccess {
-            // Ordering matters: updateFromResponse reads the client's ringing call, so this
-            // call has to occupy that slot before the update and join the registry after it.
-            if (ring) {
-                callRegistry.markRinging()
-            }
-            state.updateFromResponse(it)
-            if (ring) {
-                callRegistry.registerOutgoingRing()
+            withLeaveLock {
+                if (hasLeaveStarted()) {
+                    logger.w {
+                        "[create] Leave already started — skipping create state and ring registration"
+                    }
+                    return@withLeaveLock
+                }
+                // Ordering matters: updateFromResponse reads the client's ringing call, so this
+                // call has to occupy that slot before the update and join the registry after it.
+                if (ring) {
+                    callRegistry.markRinging()
+                }
+                state.updateFromResponse(it)
+                // updateFromResponse can leave() synchronously when the session is already
+                // rejected. The leave lock is reentrant, so re-check before ringing again.
+                if (ring && !hasLeaveStarted()) {
+                    callRegistry.registerOutgoingRing()
+                    shouldAwaitOutgoingTelecom = true
+                }
             }
         }
-        if (ring && response is Result.Success) {
+        if (shouldAwaitOutgoingTelecom && !hasLeaveStarted()) {
             callRegistry.awaitOutgoingTelecomRegistration()
         }
-        return response
+        // A rejected-session response can leave() inside updateFromResponse. Returning the
+        // HTTP success would race cleanup cancelling the call job, so pin Failure instead.
+        return if (hasLeaveStarted()) {
+            Result.Failure(Error.GenericError("Call was left before create finished"))
+        } else {
+            response
+        }
     }
 
     suspend fun update(
