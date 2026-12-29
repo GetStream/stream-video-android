@@ -59,6 +59,7 @@ internal class CallLifecycleManager(
     private val type: String,
     private val id: String,
     private val onLeaveStarted: () -> Unit = {},
+    private val onCleanup: () -> Unit = {},
 ) {
     private val logger by taggedLogger("Call:LifecycleManager:$type:$id")
 
@@ -163,21 +164,24 @@ internal class CallLifecycleManager(
 
     /** ends the call for yourself as well as other users */
     suspend fun end(): Result<Unit> {
-        // end the call for everyone
-        val result = clientImpl.endCall(type, id)
-        // cleanup
-        leave(
-            CallLeaveReason.SdkDriven(
-                cause = SdkCause.END_CALL,
-                message = "CALL_ENDED", // Call ended by local user
-            ),
-        )
-        return result
+        // Local leave must still run if the end request is cancelled. apiCall rethrows
+        // CancellationException, and skipping leave would keep capture and audio routing up.
+        try {
+            return clientImpl.endCall(type, id)
+        } finally {
+            leave(
+                CallLeaveReason.SdkDriven(
+                    cause = SdkCause.END_CALL,
+                    message = "CALL_ENDED", // Call ended by local user
+                ),
+            )
+        }
     }
 
     fun cleanup() {
         // monitor.stop()
         state.cleanup()
+        onCleanup()
         sessionManager.session.value?.cleanup()
         shutDownJobs()
         statsReporter.stop()

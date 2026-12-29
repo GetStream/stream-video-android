@@ -1,0 +1,36 @@
+name: Release Notes
+
+# Rewrites the notes of a published release. This workflow is separate from the release,
+# so a failure here never blocks publishing. The original notes stay until new ones are published.
+# https://github.com/GetStream/stream-build-conventions-android/blob/develop/.github/workflows/README.md
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to rewrite, for example v1.40.0'
+        required: true
+        type: string
+
+concurrency:
+  group: release-notes-${{ inputs.tag || github.event.release.tag_name || github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  notes:
+    uses: GetStream/stream-build-conventions-android/.github/workflows/release-notes.yml@f881c15e7995320ec84e055a145321e9e963d4bc # v1.12.0
+    permissions:
+      contents: write
+      pull-requests: read
+    with:
+      enabled: ${{ vars.RELEASE_NOTES_ENABLED == 'true' }}
+      tag: ${{ inputs.tag || github.event.release.tag_name }}
+      product: 'Stream Video Android SDK'
+      openai-model: ${{ vars.OPENAI_MODEL }}
+    secrets:
+      openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_ANDROID_CICD }}

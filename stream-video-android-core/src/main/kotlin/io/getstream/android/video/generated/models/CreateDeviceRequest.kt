@@ -54,7 +54,10 @@ data class CreateDeviceRequest (
     val pushProviderName: kotlin.String? = null,
 
     @Json(name = "voip_token")
-    val voipToken: kotlin.Boolean? = null
+    val voipToken: kotlin.Boolean? = null,
+
+    @Json(name = "id_type")
+    val idType: IdType? = null
 )
 {
     
@@ -92,5 +95,36 @@ data class CreateDeviceRequest (
                 writer.value(value?.value)
             }
         }
-    }    
+    }
+    /**
+    * IdType Enum
+    */
+    sealed class IdType(val value: kotlin.String) {
+            override fun toString(): String = value
+
+            companion object {
+                fun fromString(s: kotlin.String): IdType = when (s) {
+                    "fid" -> Fid
+                    "token" -> Token
+                    else -> Unknown(s)
+                }
+            }
+            object Fid : IdType("fid")
+            object Token : IdType("token")
+            data class Unknown(val unknownValue: kotlin.String) : IdType(unknownValue)
+
+
+        class IdTypeAdapter : JsonAdapter<IdType>() {
+            @FromJson
+            override fun fromJson(reader: JsonReader): IdType? {
+                val s = reader.nextString() ?: return null
+                return IdType.fromString(s)
+            }
+
+            @ToJson
+            override fun toJson(writer: JsonWriter, value: IdType?) {
+                writer.value(value?.value)
+            }
+        }
+    }
 }

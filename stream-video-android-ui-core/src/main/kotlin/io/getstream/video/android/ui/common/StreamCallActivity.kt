@@ -997,7 +997,7 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
         onSuccess: (suspend (Call) -> Unit)?,
         onError: (suspend (Exception) -> Unit)?,
     ) {
-        acceptOrJoinNewCall(call, onSuccess, onError) { availableCall ->
+        acceptOrJoinNewCall(call, onSuccess, onError, reenterJoinAndRing = true) { availableCall ->
             logger.d { "Join call, ${call.cid}" }
             val joinAndRing = intent.getBooleanExtra(EXTRA_JOIN_AND_RING, false)
             if (joinAndRing) {
@@ -1399,6 +1399,7 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
         call: Call,
         onSuccess: (suspend (Call) -> Unit)?,
         onError: (suspend (Exception) -> Unit)?,
+        reenterJoinAndRing: Boolean = false,
         what: suspend (Call) -> Result<RtcSession>,
     ) {
         logger.d { "Accept or join, ${call.cid}" }
@@ -1422,10 +1423,21 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
                     val result = what(call)
                     result.onOutcome(call, onSuccess, onError)
                 } else {
-                    // Already accepted and joined
-                    logger.d { "Already joined, ${call.cid}" }
-                    withContext(Dispatchers.Main) {
-                        onSuccess?.invoke(call)
+                    val joinAndRing = reenterJoinAndRing &&
+                        intent.getBooleanExtra(EXTRA_JOIN_AND_RING, false)
+                    if (joinAndRing) {
+                        // Join marks the call active before ring/media finish. A recreated
+                        // activity must re-enter joinAndRing so it can await the call-scoped
+                        // flight instead of treating the call as a completed meeting join.
+                        logger.d { "[joinAndRing] Already joined, awaiting join-and-ring, ${call.cid}" }
+                        val result = what(call)
+                        result.onOutcome(call, onSuccess, onError)
+                    } else {
+                        // Already accepted and joined
+                        logger.d { "Already joined, ${call.cid}" }
+                        withContext(Dispatchers.Main) {
+                            onSuccess?.invoke(call)
+                        }
                     }
                 }
             } else {
