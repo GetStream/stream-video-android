@@ -51,6 +51,7 @@ include(":stream-video-android-bom")
 
 // Tutorials
 include(":tutorials:tutorial-video")
+include(":tutorials:gl-memory")
 include(":tutorials:tutorial-audio")
 include(":tutorials:tutorial-livestream")
 include(":tutorials:tutorial-ringing")
