@@ -864,11 +864,17 @@ public class Call(
     }
 
     private suspend fun acceptOnce(): Result<AcceptCallResponse> {
+        if (lifecycle.hasLeaveStarted()) {
+            return Failure(Error.GenericError("Call was left before accept finished"))
+        }
         acceptedOnce.get()?.let { return it }
         return acceptFlight.run(
             key = "accept",
             cancelIfLastWaiter = false,
         ) {
+            if (lifecycle.hasLeaveStarted()) {
+                return@run Failure(Error.GenericError("Call was left before accept finished"))
+            }
             acceptedOnce.get()?.let { return@run it }
             when (val result = apiClient.accept()) {
                 is Result.Success -> {

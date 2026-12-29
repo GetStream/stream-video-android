@@ -22,6 +22,7 @@ import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.video.android.core.analytics.reporting.ClientEventReporter
 import io.getstream.video.android.core.call.RtcSession
+import io.getstream.video.android.core.call.components.CallLifecycleManager
 import io.getstream.video.android.core.call.components.CallSessionManager
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
 import io.getstream.video.android.core.internal.network.NetworkStateProvider
@@ -295,6 +296,20 @@ class CallAcceptCancellationTest {
         }
 
     @Test
+    fun `leave before accept does not send the accept request`() = runTest(testDispatcher) {
+        coEvery { mockClientImpl.accept(any(), any(), any()) } returns
+            Result.Success(mockk<AcceptCallResponse>(relaxed = true))
+
+        call.leave()
+        val result = call.acceptAndJoin()
+        advanceUntilIdle()
+
+        assertThat(result).isInstanceOf(Result.Failure::class.java)
+        coVerify(exactly = 0) { mockClientImpl.accept("default", "test-call", any()) }
+        verify(exactly = 0) { anyConstructed<TelecomCallController>().onAnswer(any()) }
+    }
+
+    @Test
     fun `leave during accept does not start join`() = runTest(testDispatcher) {
         val acceptGate = CompletableDeferred<Unit>()
         coEvery { mockClientImpl.accept(any(), any(), any()) } coAnswers {
@@ -345,6 +360,11 @@ class CallAcceptCancellationTest {
 
         call.accept()
         call.end()
+        // A later join resets the leave guard; accept after leave is refused until then.
+        val lifecycle = Call::class.java.getDeclaredField("lifecycle").apply {
+            isAccessible = true
+        }.get(call) as CallLifecycleManager
+        lifecycle.resetLeaveGuard()
         call.accept()
 
         coVerify(exactly = 2) { mockClientImpl.accept("default", "test-call", any()) }
