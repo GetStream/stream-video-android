@@ -123,21 +123,28 @@ class CallEndCancellationTest {
         }
 
     @Test
-    fun `client cleanup before end async starts still ends and leaves when the caller is cancelled`() =
+    fun `client and caller cleanup while endCall is suspended still finishes end and leave`() =
         runTest(testDispatcher) {
             val clientDispatcher = PausedDispatcher()
             val clientJob = SupervisorJob()
             val clientScope = CoroutineScope(clientJob + clientDispatcher)
             every { mockClientImpl.scope } returns clientScope
 
+            val endGate = CompletableDeferred<Unit>()
+            coEvery { mockClientImpl.endCall(any(), any()) } coAnswers {
+                endGate.await()
+                Result.Success(Unit)
+            }
+
             val ending = async { call.end() }
             runCurrent()
             clientJob.cancel()
             ending.cancel()
+            endGate.complete(Unit)
             clientDispatcher.runAll()
             advanceUntilIdle()
 
-            coVerify(exactly = 1) { mockClientImpl.endCall("default", "test-call") }
+            coVerify(exactly = 2) { mockClientImpl.endCall("default", "test-call") }
             assertThat(call.state.connection.value)
                 .isEqualTo(RealtimeConnection.Disconnected)
         }
@@ -176,6 +183,10 @@ class CallEndCancellationTest {
     @Test
     fun `client cleanup while endCall is suspended leaves once and retries the end request`() =
         runTest(testDispatcher) {
+            val clientJob = SupervisorJob()
+            val clientScope = CoroutineScope(clientJob + testDispatcher)
+            every { mockClientImpl.scope } returns clientScope
+
             val endGate = CompletableDeferred<Unit>()
             var endCalls = 0
             coEvery { mockClientImpl.endCall(any(), any()) } coAnswers {
@@ -192,15 +203,16 @@ class CallEndCancellationTest {
 
             val ending = async { call.end() }
             runCurrent()
-            testScope.cancel()
+            clientJob.cancel()
             runCurrent()
             endGate.complete(Unit)
             advanceUntilIdle()
 
+            val result = ending.await()
             coVerify(exactly = 2) { mockClientImpl.endCall("default", "test-call") }
+            assertThat(result).isInstanceOf(Result.Success::class.java)
             assertThat(call.state.connection.value)
                 .isEqualTo(RealtimeConnection.Disconnected)
-            assertThat(ending.isCancelled || ending.isCompleted).isTrue()
         }
 
     private class PausedDispatcher : CoroutineDispatcher() {
