@@ -1370,44 +1370,6 @@ public class Call(
     }
 
     /**
-     * Runs [block] as a child of the call job. Cancelling the caller does not abort it;
-     * [leave] does.
-     *
-     * The caller dispatcher is kept so create/accept bookkeeping does not hop onto
-     * [DispatcherProvider.IO]. Failures after the caller has stopped waiting are logged
-     * because an unawaited [kotlinx.coroutines.Deferred] on a [SupervisorJob] is otherwise
-     * silent.
-     */
-    private suspend fun <T> runOnCallScope(block: suspend () -> T): T {
-        val workScope = CoroutineScope(currentCoroutineContext().minusKey(Job) + supervisorJob)
-        val deferred = workScope.async {
-            try {
-                block()
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                logger.e(t) { "[runOnCallScope] Call-scoped work failed" }
-                throw t
-            }
-        }
-        return deferred.await()
-    }
-
-    /**
-     * Same as [runOnCallScope], but a still-active caller gets [Result.Failure] when
-     * [leave] or cleanup cancels the call job. Public create/accept APIs return [Result]
-     * and must not throw [CancellationException] unless the caller itself was cancelled.
-     */
-    private suspend fun <T : Any> runOnCallScopeResult(block: suspend () -> Result<T>): Result<T> {
-        return try {
-            runOnCallScope(block)
-        } catch (ce: CancellationException) {
-            currentCoroutineContext().ensureActive()
-            Failure(Error.ThrowableError("Call was left before the request finished", ce))
-        }
-    }
-
-    /**
      * Should outlive both the call scope and the service scope and needs to be executed in the client-level scope.
      * Because the call scope or service scope may be cancelled or finished while the network request is still in flight
      * TODO: Run this in clientImpl.scope internally
