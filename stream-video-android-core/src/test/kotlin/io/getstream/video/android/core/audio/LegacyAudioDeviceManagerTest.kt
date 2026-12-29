@@ -20,22 +20,26 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Looper
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.slot
 import io.mockk.unmockkObject
 import io.mockk.verify
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 class LegacyAudioDeviceManagerTest {
@@ -506,5 +510,78 @@ class LegacyAudioDeviceManagerTest {
         verify(exactly = 0) { audioManager.isSpeakerphoneOn = any() }
         @Suppress("DEPRECATION")
         verify(exactly = 0) { audioManager.stopBluetoothSco() }
+    }
+
+    private fun startWithHeadsetProxy(): BluetoothProfile.ServiceListener {
+        val listener = slot<BluetoothProfile.ServiceListener>()
+        @Suppress("DEPRECATION")
+        every { audioManager.isBluetoothScoAvailableOffCall } returns true
+        every { bluetoothAdapter.getProfileProxy(any(), capture(listener), any()) } returns true
+        manager.start()
+        return listener.captured
+    }
+
+    private fun connectHeadset(listener: BluetoothProfile.ServiceListener) {
+        every { bluetoothHeadset.connectedDevices } returns listOf(bluetoothDevice)
+        every {
+            bluetoothHeadset.getConnectionState(bluetoothDevice)
+        } returns BluetoothHeadset.STATE_CONNECTED
+        listener.onServiceConnected(BluetoothProfile.HEADSET, bluetoothHeadset)
+        shadowOf(Looper.getMainLooper()).idle()
+        // Detecting the headset is what remembers its device.
+        manager.enumerateDevices()
+    }
+
+    @Test
+    fun `a headset profile proxy delivered after release is closed and not retained`() {
+        val listener = startWithHeadsetProxy()
+        manager.release()
+
+        every { bluetoothHeadset.connectedDevices } returns listOf(bluetoothDevice)
+        every {
+            bluetoothHeadset.getConnectionState(bluetoothDevice)
+        } returns BluetoothHeadset.STATE_CONNECTED
+        listener.onServiceConnected(BluetoothProfile.HEADSET, bluetoothHeadset)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        verify(exactly = 1) {
+            bluetoothAdapter.closeProfileProxy(BluetoothProfile.HEADSET, bluetoothHeadset)
+        }
+        assertThat(
+            manager.enumerateDevices().none { it is StreamAudioDevice.BluetoothHeadset },
+        ).isTrue()
+        assertThat(deviceChangeCallbackInvoked).isFalse()
+    }
+
+    @Test
+    fun `selecting a headset whose audio is already connected takes an SCO request without waiting`() {
+        val listener = startWithHeadsetProxy()
+        connectHeadset(listener)
+        every { bluetoothHeadset.isAudioConnected(bluetoothDevice) } returns true
+
+        val selected = manager.selectDevice(StreamAudioDevice.BluetoothHeadset())
+
+        assertThat(selected).isTrue()
+        @Suppress("DEPRECATION")
+        verify(exactly = 1) { audioManager.startBluetoothSco() }
+        @Suppress("DEPRECATION")
+        verify(exactly = 1) { audioManager.isBluetoothScoOn = true }
+        assertThat(bluetoothFailureCallbackInvoked).isFalse()
+    }
+
+    @Test
+    fun `stop after release still stops the Bluetooth SCO a deferred route was holding`() {
+        val listener = startWithHeadsetProxy()
+        connectHeadset(listener)
+        every { bluetoothHeadset.isAudioConnected(bluetoothDevice) } returns false
+        manager.selectDevice(StreamAudioDevice.BluetoothHeadset())
+        manager.release()
+        @Suppress("DEPRECATION")
+        verify(exactly = 0) { audioManager.stopBluetoothSco() }
+
+        manager.stop()
+
+        @Suppress("DEPRECATION")
+        verify(exactly = 1) { audioManager.stopBluetoothSco() }
     }
 }

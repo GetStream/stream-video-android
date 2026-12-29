@@ -304,20 +304,253 @@ internal class MicrophoneManagerTelecomRoutingTest {
             verify(exactly = 1) { fixture.audioManager.clearCommunicationDevice() }
 
             // When another call owns process-wide audio routing, cleanup(releaseAudioRouting = false)
-            // must discard the handed-off AudioSwitch without releasing active routing and must
-            // not clear the communication device. That API is per uid, so a second clear would
-            // steal the call that now owns routing.
+            // must abandon the handed-off AudioSwitch's own focus without releasing active routing
+            // and must not clear the communication device. That API is per uid, so a second clear
+            // would steal the call that now owns routing.
             fixture.microphone.cleanup(releaseAudioRouting = false)
             verify(exactly = 0) { anyConstructed<AudioSwitchDecorator>().stop() }
+            verify(exactly = 1) {
+                anyConstructed<AudioSwitchDecorator>().stopAbandoningOwnFocusKeepingRoute()
+            }
             verify(exactly = 1) { fixture.audioManager.clearCommunicationDevice() }
 
             // A later full cleanup must also stay a no-op since the handle was discarded.
             fixture.microphone.cleanup(releaseAudioRouting = true)
             verify(exactly = 0) { anyConstructed<AudioSwitchDecorator>().stop() }
+            verify(exactly = 1) {
+                anyConstructed<AudioSwitchDecorator>().stopAbandoningOwnFocusKeepingRoute()
+            }
         } finally {
             unmockkConstructor(AudioSwitchDecorator::class)
         }
     }
+
+    @Test
+    fun `AudioSwitchController releases real AudioSwitch audio focus mode and communication device on leave after handoff`() {
+        val context = mockk<Context>(relaxed = true)
+        val audioManager = mockk<AudioManager>(relaxed = true)
+        val speakerInfo = mockk<android.media.AudioDeviceInfo>(relaxed = true) {
+            every { type } returns android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            every { id } returns 42
+        }
+        var currentMode = AudioManager.MODE_NORMAL
+        every { audioManager.mode } answers { currentMode }
+        every { audioManager.mode = any() } answers { currentMode = firstArg() }
+        every { audioManager.availableCommunicationDevices } returns listOf(speakerInfo)
+        every { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(speakerInfo)
+        every { audioManager.setCommunicationDevice(speakerInfo) } returns true
+        every { audioManager.requestAudioFocus(any<android.media.AudioFocusRequest>()) } returns
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        every { context.applicationContext } returns context
+        every { context.getSystemService(Context.AUDIO_SERVICE) } returns audioManager
+        every { context.getSystemService(AudioManager::class.java) } returns audioManager
+        every { context.getSystemServiceName(AudioManager::class.java) } returns Context.AUDIO_SERVICE
+        every { context.packageManager.hasSystemFeature(any()) } returns true
+
+        val controller = io.getstream.video.android.core.audio.AudioSwitchController(
+            context = context,
+            preferredDeviceList = listOf(StreamAudioDevice.Speakerphone::class.java),
+            audioDeviceChangeListener = { _, _ -> },
+        )
+
+        // Simulate joinAndRing: AudioSwitch starts and activates before Telecom registers.
+        controller.start()
+        controller.selectDevice(StreamAudioDevice.Speakerphone())
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, currentMode)
+        verify(
+            exactly = 1,
+        ) { audioManager.requestAudioFocus(any<android.media.AudioFocusRequest>()) }
+        verify(exactly = 1) { audioManager.setCommunicationDevice(speakerInfo) }
+
+        // Telecom handoff stops listeners without tearing down active routing mid-call.
+        controller.stop(releaseActiveAudioRouting = false)
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, currentMode)
+        verify(exactly = 0) { audioManager.clearCommunicationDevice() }
+        verify(exactly = 0) { audioManager.abandonAudioFocusRequest(any()) }
+
+        // Call leave releases deferred AudioSwitch audio focus, mode, and communication device.
+        controller.stop()
+        assertEquals(AudioManager.MODE_NORMAL, currentMode)
+        verify(exactly = 1) { audioManager.clearCommunicationDevice() }
+        verify(exactly = 1) { audioManager.abandonAudioFocusRequest(any()) }
+    }
+
+    @Test
+    fun `non-owning cleanup abandons deferred AudioSwitch focus without restoring mode or route`() {
+        val context = mockk<Context>(relaxed = true)
+        val audioManager = mockk<AudioManager>(relaxed = true)
+        val speakerInfo = mockk<android.media.AudioDeviceInfo>(relaxed = true) {
+            every { type } returns android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            every { id } returns 42
+        }
+        var currentMode = AudioManager.MODE_NORMAL
+        every { audioManager.mode } answers { currentMode }
+        every { audioManager.mode = any() } answers { currentMode = firstArg() }
+        every { audioManager.availableCommunicationDevices } returns listOf(speakerInfo)
+        every { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(speakerInfo)
+        every { audioManager.setCommunicationDevice(speakerInfo) } returns true
+        every { audioManager.requestAudioFocus(any<android.media.AudioFocusRequest>()) } returns
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        every { context.applicationContext } returns context
+        every { context.getSystemService(Context.AUDIO_SERVICE) } returns audioManager
+        every { context.getSystemService(AudioManager::class.java) } returns audioManager
+        every { context.getSystemServiceName(AudioManager::class.java) } returns Context.AUDIO_SERVICE
+        every { context.packageManager.hasSystemFeature(any()) } returns true
+
+        val controller = io.getstream.video.android.core.audio.AudioSwitchController(
+            context = context,
+            preferredDeviceList = listOf(StreamAudioDevice.Speakerphone::class.java),
+            audioDeviceChangeListener = { _, _ -> },
+        )
+
+        controller.start()
+        controller.selectDevice(StreamAudioDevice.Speakerphone())
+        controller.stop(releaseActiveAudioRouting = false)
+        verify(exactly = 0) { audioManager.abandonAudioFocusRequest(any()) }
+
+        // The non-owning call is discarded after this, so a later full stop will not run.
+        controller.stopAbandoningOwnFocusKeepingRoute()
+
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, currentMode)
+        verify(exactly = 0) { audioManager.clearCommunicationDevice() }
+        verify(exactly = 1) { audioManager.abandonAudioFocusRequest(any()) }
+
+        controller.stop()
+        verify(exactly = 1) { audioManager.abandonAudioFocusRequest(any()) }
+        verify(exactly = 0) { audioManager.mode = AudioManager.MODE_NORMAL }
+    }
+
+    @Test
+    fun `deferred AudioSwitch release still restores focus and mode after the communication device was cleared`() {
+        val context = mockk<Context>(relaxed = true)
+        val audioManager = mockk<AudioManager>(relaxed = true)
+        val speakerInfo = mockk<android.media.AudioDeviceInfo>(relaxed = true) {
+            every { type } returns android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            every { id } returns 42
+        }
+        var currentMode = AudioManager.MODE_NORMAL
+        every { audioManager.mode } answers { currentMode }
+        every { audioManager.mode = any() } answers { currentMode = firstArg() }
+        every { audioManager.availableCommunicationDevices } returns listOf(speakerInfo)
+        every { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(speakerInfo)
+        every { audioManager.setCommunicationDevice(speakerInfo) } returns true
+        every { audioManager.requestAudioFocus(any<android.media.AudioFocusRequest>()) } returns
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        every { context.applicationContext } returns context
+        every { context.getSystemService(Context.AUDIO_SERVICE) } returns audioManager
+        every { context.getSystemService(AudioManager::class.java) } returns audioManager
+        every { context.getSystemServiceName(AudioManager::class.java) } returns Context.AUDIO_SERVICE
+        every { context.packageManager.hasSystemFeature(any()) } returns true
+
+        val controller = io.getstream.video.android.core.audio.AudioSwitchController(
+            context = context,
+            preferredDeviceList = listOf(StreamAudioDevice.Speakerphone::class.java),
+            audioDeviceChangeListener = { _, _ -> },
+        )
+
+        controller.start()
+        controller.selectDevice(StreamAudioDevice.Speakerphone())
+        verify(exactly = 1) { audioManager.setCommunicationDevice(speakerInfo) }
+
+        controller.stop(releaseActiveAudioRouting = false)
+        verify(exactly = 0) { audioManager.clearCommunicationDevice() }
+        verify(exactly = 0) { audioManager.abandonAudioFocusRequest(any()) }
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, currentMode)
+
+        // Same call the Telecom handoff makes. A later full release must still restore.
+        audioManager.clearCommunicationDevice()
+        controller.stop()
+
+        assertEquals(AudioManager.MODE_NORMAL, currentMode)
+        verify(exactly = 2) { audioManager.clearCommunicationDevice() }
+        verify(exactly = 1) { audioManager.abandonAudioFocusRequest(any()) }
+    }
+
+    @Test
+    fun `Telecom handoff after AudioSwitch sets a communication device clears it once without releasing focus or mode`() =
+        runTest {
+            mockkConstructor(AudioSwitchDecorator::class)
+            try {
+                every { anyConstructed<AudioSwitchDecorator>().start() } returns Unit
+                every { anyConstructed<AudioSwitchDecorator>().stop() } returns Unit
+                stubAudioSwitchStop()
+
+                val currentCall = MutableStateFlow<TelecomCall>(TelecomCall.None)
+                val fixture = createFixture(
+                    scope = this,
+                    currentCall = currentCall,
+                    attachRepoInitially = false,
+                )
+                val audioManager = fixture.audioManager
+                val speakerInfo = mockk<android.media.AudioDeviceInfo>(relaxed = true) {
+                    every { type } returns android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    every { id } returns 42
+                }
+                var currentMode = AudioManager.MODE_NORMAL
+                every { audioManager.mode } answers { currentMode }
+                every { audioManager.mode = any() } answers { currentMode = firstArg() }
+                every { audioManager.availableCommunicationDevices } returns listOf(speakerInfo)
+                every { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(
+                    speakerInfo,
+                )
+                every { audioManager.setCommunicationDevice(speakerInfo) } returns true
+                every { audioManager.requestAudioFocus(any<android.media.AudioFocusRequest>()) } returns
+                    AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                every { fixture.context.applicationContext } returns fixture.context
+                every { fixture.context.packageManager.hasSystemFeature(any()) } returns true
+
+                val controller = io.getstream.video.android.core.audio.AudioSwitchController(
+                    context = fixture.context,
+                    preferredDeviceList = listOf(StreamAudioDevice.Speakerphone::class.java),
+                    audioDeviceChangeListener = { _, _ -> },
+                )
+                controller.start()
+                controller.selectDevice(StreamAudioDevice.Speakerphone())
+                assertEquals(AudioManager.MODE_IN_COMMUNICATION, currentMode)
+                verify(exactly = 1) { audioManager.setCommunicationDevice(speakerInfo) }
+                verify(exactly = 0) { audioManager.clearCommunicationDevice() }
+
+                fixture.microphone.setup()
+                runCurrent()
+
+                val speaker = endpoint(
+                    CallEndpointCompat.TYPE_SPEAKER,
+                    "Speaker",
+                    "22222222-2222-2222-2222-222222222222",
+                )
+                currentCall.value = registeredCall(
+                    currentEndpoint = speaker,
+                    availableEndpoints = listOf(speaker),
+                )
+                fixture.notifyRepoAttached()
+                runCurrent()
+
+                verify(exactly = 1) {
+                    anyConstructed<AudioSwitchDecorator>().stop(
+                        releaseActiveAudioRouting = false,
+                        afterStop = any(),
+                    )
+                }
+                verify(exactly = 0) { anyConstructed<AudioSwitchDecorator>().stop() }
+                verify(exactly = 1) { audioManager.clearCommunicationDevice() }
+                verify(exactly = 0) { audioManager.abandonAudioFocusRequest(any()) }
+                verify(exactly = 0) { audioManager.mode = AudioManager.MODE_NORMAL }
+                assertEquals(AudioManager.MODE_IN_COMMUNICATION, currentMode)
+                assertTrue(fixture.microphone.isTelecomOwnedRouting())
+                assertEquals("Speaker", fixture.microphone.selectedDevice.value?.name)
+
+                controller.stop()
+                assertEquals(AudioManager.MODE_NORMAL, currentMode)
+                verify(exactly = 2) { audioManager.clearCommunicationDevice() }
+                verify(exactly = 1) { audioManager.abandonAudioFocusRequest(any()) }
+
+                fixture.microphone.stopAudioRouting()
+                verify(exactly = 1) { anyConstructed<AudioSwitchDecorator>().stop() }
+                verify(exactly = 2) { audioManager.clearCommunicationDevice() }
+            } finally {
+                unmockkConstructor(AudioSwitchDecorator::class)
+            }
+        }
 
     @Test
     fun `a no-op clearCommunicationDevice does not fail the Telecom handoff`() = runTest {
@@ -432,6 +665,9 @@ internal class MicrophoneManagerTelecomRoutingTest {
             fixture.microphone.cleanup(releaseAudioRouting = false)
 
             verify(exactly = 1) {
+                anyConstructed<AudioSwitchDecorator>().stopAbandoningOwnFocusKeepingRoute()
+            }
+            verify(exactly = 0) {
                 anyConstructed<AudioSwitchDecorator>().stop(releaseActiveAudioRouting = false)
             }
             verify(exactly = 0) { anyConstructed<AudioSwitchDecorator>().stop() }
@@ -721,7 +957,7 @@ internal class MicrophoneManagerTelecomRoutingTest {
         try {
             every { anyConstructed<AudioSwitchDecorator>().start() } returns Unit
             every {
-                anyConstructed<AudioSwitchDecorator>().stop(releaseActiveAudioRouting = false)
+                anyConstructed<AudioSwitchDecorator>().stopAbandoningOwnFocusKeepingRoute()
             } throws IllegalStateException("stop failed")
 
             val currentCall = MutableStateFlow<TelecomCall>(TelecomCall.None)
@@ -737,7 +973,7 @@ internal class MicrophoneManagerTelecomRoutingTest {
             fixture.microphone.cleanup(releaseAudioRouting = false)
 
             verify(exactly = 1) {
-                anyConstructed<AudioSwitchDecorator>().stop(releaseActiveAudioRouting = false)
+                anyConstructed<AudioSwitchDecorator>().stopAbandoningOwnFocusKeepingRoute()
             }
         } finally {
             unmockkConstructor(AudioSwitchDecorator::class)
@@ -815,6 +1051,9 @@ internal class MicrophoneManagerTelecomRoutingTest {
             @Suppress("UNCHECKED_CAST")
             (invocation.args.getOrNull(1) as? (() -> Unit))?.invoke()
         }
+        every {
+            anyConstructed<AudioSwitchDecorator>().stopAbandoningOwnFocusKeepingRoute()
+        } returns Unit
     }
 
     private fun createFixture(

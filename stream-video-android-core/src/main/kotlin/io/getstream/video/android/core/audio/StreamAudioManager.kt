@@ -102,6 +102,10 @@ internal object StreamAudioManager {
      * Sets the communication device
      * For API 31+: Uses setCommunicationDevice()
      * For API < 31: Returns false (use setDeviceLegacy in StreamAudioSwitch instead)
+     *
+     * @return true only when the platform accepted the request. A request the platform rejects, or
+     * a device that is not a valid communication device, is reported as false so the caller can
+     * fall back instead of assuming the route changed.
      */
     @RequiresApi(Build.VERSION_CODES.S)
     fun setCommunicationDevice(
@@ -113,7 +117,39 @@ internal object StreamAudioManager {
                 audioManager.setCommunicationDevice(device)
             } else {
                 audioManager.clearCommunicationDevice()
+                true
             }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Observes changes of the app's communication device. Returns false when the listener could not
+     * be registered.
+     */
+    @RequiresApi(Build.VERSION_CODES.S)
+    fun addOnCommunicationDeviceChangedListener(
+        audioManager: AudioManager,
+        executor: java.util.concurrent.Executor,
+        listener: AudioManager.OnCommunicationDeviceChangedListener,
+    ): Boolean {
+        return try {
+            audioManager.addOnCommunicationDeviceChangedListener(executor, listener)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Removes a listener added with [addOnCommunicationDeviceChangedListener]. */
+    @RequiresApi(Build.VERSION_CODES.S)
+    fun removeOnCommunicationDeviceChangedListener(
+        audioManager: AudioManager,
+        listener: AudioManager.OnCommunicationDeviceChangedListener,
+    ): Boolean {
+        return try {
+            audioManager.removeOnCommunicationDeviceChangedListener(listener)
             true
         } catch (e: Exception) {
             false

@@ -330,6 +330,9 @@ class MicrophoneManagerTest {
         try {
             every { anyConstructed<AudioSwitchDecorator>().start() } returns Unit
             every { anyConstructed<AudioSwitchDecorator>().stop() } returns Unit
+            every {
+                anyConstructed<AudioSwitchDecorator>().stopAbandoningOwnFocusKeepingRoute()
+            } returns Unit
 
             val mediaManager = mockMediaManager()
             val context = mockk<Context>(relaxed = true)
@@ -346,6 +349,9 @@ class MicrophoneManagerTest {
             microphoneManager.cleanup(releaseAudioRouting = false)
 
             verify(exactly = 0) { anyConstructed<AudioSwitchDecorator>().stop() }
+            verify(exactly = 1) {
+                anyConstructed<AudioSwitchDecorator>().stopAbandoningOwnFocusKeepingRoute()
+            }
         } finally {
             unmockkConstructor(AudioSwitchDecorator::class)
         }

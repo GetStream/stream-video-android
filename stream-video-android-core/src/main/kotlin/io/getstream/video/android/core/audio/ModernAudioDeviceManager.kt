@@ -17,8 +17,11 @@
 package io.getstream.video.android.core.audio
 
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.RequiresApi
 import io.getstream.log.taggedLogger
+import java.util.concurrent.Executor
 
 /**
  * Audio device manager for API 31+ (Android S and above).
@@ -27,10 +30,16 @@ import io.getstream.log.taggedLogger
 @RequiresApi(android.os.Build.VERSION_CODES.S)
 internal class ModernAudioDeviceManager(
     private val audioManager: AudioManager,
+    private val onDeviceChange: () -> Unit = {},
 ) : AudioDeviceManager {
 
     private val logger by taggedLogger(TAG)
     private var selectedDevice: StreamAudioDevice? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val handlerExecutor = Executor { command -> mainHandler.post(command) }
+
+    @Volatile
+    private var communicationDeviceListener: AudioManager.OnCommunicationDeviceChangedListener? = null
 
     override fun enumerateDevices(): List<StreamAudioDevice> {
         val androidDevices = StreamAudioManager.getAvailableCommunicationDevices(audioManager)
@@ -74,15 +83,35 @@ internal class ModernAudioDeviceManager(
         val androidDevice = device.audioDeviceInfo
             ?: StreamAudioDevice.toAudioDeviceInfo(device, audioManager)
         logger.d { "[selectDevice] :: $device" }
-        return if (androidDevice != null) {
-            val success = StreamAudioManager.setCommunicationDevice(audioManager, androidDevice)
-            if (success) {
-                selectedDevice = device
+        if (androidDevice == null) {
+            if (device is StreamAudioDevice.WiredHeadset) {
+                return routeToWiredWithoutCommunicationDevice(device)
             }
-            success
-        } else {
-            false
+            return false
         }
+        val success = StreamAudioManager.setCommunicationDevice(audioManager, androidDevice)
+        return when {
+            success -> {
+                selectedDevice = device
+                true
+            }
+            device is StreamAudioDevice.WiredHeadset -> routeToWiredWithoutCommunicationDevice(
+                device,
+            )
+            else -> false
+        }
+    }
+
+    /**
+     * Passive wired headphones can be absent from the communication devices, or rejected as one.
+     * Dropping this app's request lets the platform route communication audio to them by default,
+     * instead of leaving a previous earpiece or speaker request in place.
+     */
+    private fun routeToWiredWithoutCommunicationDevice(device: StreamAudioDevice): Boolean {
+        logger.w { "[selectDevice] Wired device is not a communication device, clearing the request" }
+        StreamAudioManager.clearCommunicationDevice(audioManager)
+        selectedDevice = device
+        return true
     }
 
     override fun clearDevice() {
@@ -104,16 +133,46 @@ internal class ModernAudioDeviceManager(
     }
 
     override fun start() {
-        // No special setup needed for modern API
+        if (communicationDeviceListener != null) return
+        lateinit var listener: AudioManager.OnCommunicationDeviceChangedListener
+        listener = AudioManager.OnCommunicationDeviceChangedListener { device ->
+            // A listener removed by stop() or release() can still have a delivery queued.
+            if (communicationDeviceListener !== listener) return@OnCommunicationDeviceChangedListener
+            logger.d {
+                "[onCommunicationDeviceChanged] type=${device?.type}, id=${device?.id}"
+            }
+            onDeviceChange()
+        }
+        if (StreamAudioManager.addOnCommunicationDeviceChangedListener(
+                audioManager,
+                handlerExecutor,
+                listener,
+            )
+        ) {
+            communicationDeviceListener = listener
+        } else {
+            logger.w { "[start] Could not observe communication device changes" }
+        }
     }
 
     override fun stop() {
-        clearDevice()
+        try {
+            clearDevice()
+        } finally {
+            removeCommunicationDeviceListener()
+        }
     }
 
     override fun release() {
-        // Nothing registered in start(); the route is left as it is.
+        // The route is left as it is; only the change listener is released.
+        removeCommunicationDeviceListener()
         selectedDevice = null
+    }
+
+    private fun removeCommunicationDeviceListener() {
+        val listener = communicationDeviceListener ?: return
+        communicationDeviceListener = null
+        StreamAudioManager.removeOnCommunicationDeviceChangedListener(audioManager, listener)
     }
 
     public companion object {

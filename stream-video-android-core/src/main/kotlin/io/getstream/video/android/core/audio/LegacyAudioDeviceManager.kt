@@ -56,6 +56,10 @@ internal class LegacyAudioDeviceManager(
     private var bluetoothDevice: BluetoothDevice? = null
     private var bluetoothProfileProxyAvailable = false
 
+    // True while no listeners are registered, so a late profile proxy callback is not retained.
+    @Volatile
+    private var isStopped = true
+
     // Bluetooth SCO management state
     private enum class BluetoothScoState {
         DISCONNECTED,
@@ -262,6 +266,7 @@ internal class LegacyAudioDeviceManager(
      * - BluetoothManager for Bluetooth device detection
      */
     private fun registerLegacyListeners() {
+        isStopped = false
         // Register BroadcastReceiver for wired headset plug/unplug
         headsetPlugReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -361,6 +366,7 @@ internal class LegacyAudioDeviceManager(
      * Unregisters legacy listeners.
      */
     private fun unregisterLegacyListeners() {
+        isStopped = true
         headsetPlugReceiver?.let { receiver ->
             try {
                 context.unregisterReceiver(receiver)
@@ -390,8 +396,8 @@ internal class LegacyAudioDeviceManager(
         bluetoothHeadset = null
         bluetoothDevice = null
 
+        // The adapter is kept, a profile proxy delivered later still has to be closed through it.
         bluetoothManager = null
-        bluetoothAdapter = null
     }
 
     /**
@@ -467,6 +473,11 @@ internal class LegacyAudioDeviceManager(
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
             if (profile == BluetoothProfile.HEADSET) {
                 mainHandler.post {
+                    if (isStopped) {
+                        logger.d { "[onServiceConnected] Ignoring late profile proxy after stop" }
+                        closeLateProfileProxy(proxy)
+                        return@post
+                    }
                     logger.i { "[onServiceConnected] BluetoothHeadset profile connected, proxy=$proxy" }
                     bluetoothHeadset = proxy as? BluetoothHeadset
                     bluetoothProfileProxyAvailable = true
@@ -506,6 +517,7 @@ internal class LegacyAudioDeviceManager(
         override fun onServiceDisconnected(profile: Int) {
             if (profile == BluetoothProfile.HEADSET) {
                 mainHandler.post {
+                    if (isStopped) return@post
                     logger.i { "[onServiceDisconnected] BluetoothHeadset profile disconnected" }
                     stopBluetoothSco()
                     bluetoothHeadset = null
@@ -516,6 +528,19 @@ internal class LegacyAudioDeviceManager(
             } else {
                 logger.w { "[onServiceDisconnected] Unexpected profile: $profile" }
             }
+        }
+    }
+
+    /**
+     * Closes a headset proxy delivered after the listeners were already released, which would
+     * otherwise stay bound for the life of the process.
+     */
+    private fun closeLateProfileProxy(proxy: BluetoothProfile?) {
+        if (proxy == null) return
+        try {
+            bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HEADSET, proxy)
+        } catch (e: Exception) {
+            logger.w { "[closeLateProfileProxy] Failed to close Bluetooth profile proxy: $e" }
         }
     }
 
@@ -636,6 +661,26 @@ internal class LegacyAudioDeviceManager(
             return true
         }
 
+        if (isHeadsetAudioAlreadyConnected()) {
+            // Another client already holds the headset's audio: take our own SCO request without
+            // waiting for a connect broadcast that will not come.
+            return try {
+                @Suppress("DEPRECATION")
+                audioManager.startBluetoothSco()
+                @Suppress("DEPRECATION")
+                audioManager.isBluetoothScoOn = true
+                bluetoothScoState = BluetoothScoState.CONNECTED
+                bluetoothScoConnectionAttempts = 0
+                logger.i { "[startBluetoothSco] Headset audio already active, SCO request acquired" }
+                true
+            } catch (e: Exception) {
+                logger.e(e) { "[startBluetoothSco] Failed to acquire SCO for an active headset" }
+                bluetoothScoState = BluetoothScoState.DISCONNECTED
+                handleBluetoothConnectionFailure()
+                false
+            }
+        }
+
         bluetoothScoState = BluetoothScoState.CONNECTING
         bluetoothScoConnectionAttempts++
 
@@ -683,6 +728,14 @@ internal class LegacyAudioDeviceManager(
             return false
         }
     }
+
+    private fun isHeadsetAudioAlreadyConnected(): Boolean =
+        try {
+            bluetoothHeadset?.isAudioConnected(bluetoothDevice) == true
+        } catch (e: SecurityException) {
+            logger.w { "[isHeadsetAudioAlreadyConnected] SecurityException: ${e.message}" }
+            false
+        }
 
     /**
      * Stops Bluetooth SCO connection.
