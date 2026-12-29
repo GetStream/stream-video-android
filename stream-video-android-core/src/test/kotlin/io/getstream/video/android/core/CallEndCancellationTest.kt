@@ -130,9 +130,15 @@ class CallEndCancellationTest {
             val clientScope = CoroutineScope(clientJob + clientDispatcher)
             every { mockClientImpl.scope } returns clientScope
 
-            val endGate = CompletableDeferred<Unit>()
+            val firstEndGate = CompletableDeferred<Unit>()
+            val retryEndGate = CompletableDeferred<Unit>()
+            var endCalls = 0
             coEvery { mockClientImpl.endCall(any(), any()) } coAnswers {
-                endGate.await()
+                endCalls += 1
+                when (endCalls) {
+                    1 -> firstEndGate.await()
+                    else -> retryEndGate.await()
+                }
                 Result.Success(Unit)
             }
 
@@ -140,10 +146,13 @@ class CallEndCancellationTest {
             runCurrent()
             clientJob.cancel()
             ending.cancel()
-            endGate.complete(Unit)
+            clientDispatcher.runAll()
+            retryEndGate.complete(Unit)
             clientDispatcher.runAll()
             advanceUntilIdle()
 
+            assertThat(runCatching { ending.await() }.exceptionOrNull())
+                .isInstanceOf(CancellationException::class.java)
             coVerify(exactly = 2) { mockClientImpl.endCall("default", "test-call") }
             assertThat(call.state.connection.value)
                 .isEqualTo(RealtimeConnection.Disconnected)
@@ -159,7 +168,7 @@ class CallEndCancellationTest {
                 try {
                     endGate.await()
                 } catch (ce: CancellationException) {
-                    // Match apiCall: cancellation becomes Result.Failure instead of throwing.
+                    // Model a cancellation-shaped failure; apiCall rethrows CancellationException.
                     return@coAnswers Result.Failure(Error.GenericError("end cancelled"))
                 }
             }
@@ -187,16 +196,20 @@ class CallEndCancellationTest {
             val clientScope = CoroutineScope(clientJob + testDispatcher)
             every { mockClientImpl.scope } returns clientScope
 
-            val endGate = CompletableDeferred<Unit>()
+            val firstEndGate = CompletableDeferred<Unit>()
+            val retryEndGate = CompletableDeferred<Unit>()
             var endCalls = 0
             coEvery { mockClientImpl.endCall(any(), any()) } coAnswers {
                 endCalls += 1
-                if (endCalls == 1) {
-                    try {
-                        endGate.await()
-                    } catch (ce: CancellationException) {
-                        return@coAnswers Result.Failure(Error.GenericError("end cancelled"))
+                when (endCalls) {
+                    1 -> {
+                        try {
+                            firstEndGate.await()
+                        } catch (ce: CancellationException) {
+                            return@coAnswers Result.Failure(Error.GenericError("end cancelled"))
+                        }
                     }
+                    else -> retryEndGate.await()
                 }
                 Result.Success(Unit)
             }
@@ -205,7 +218,7 @@ class CallEndCancellationTest {
             runCurrent()
             clientJob.cancel()
             runCurrent()
-            endGate.complete(Unit)
+            retryEndGate.complete(Unit)
             advanceUntilIdle()
 
             val result = ending.await()
