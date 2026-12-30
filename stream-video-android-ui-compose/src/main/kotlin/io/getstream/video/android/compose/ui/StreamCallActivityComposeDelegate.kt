@@ -63,6 +63,7 @@ import io.getstream.video.android.compose.ui.components.base.StreamDialog
 import io.getstream.video.android.compose.ui.components.base.StreamTextButton
 import io.getstream.video.android.compose.ui.components.call.CallAppBar
 import io.getstream.video.android.compose.ui.components.call.activecall.CallContent
+import io.getstream.video.android.compose.ui.components.call.internal.PassiveBackPress
 import io.getstream.video.android.compose.ui.components.call.ringing.RingingCallContent
 import io.getstream.video.android.compose.ui.components.livestream.LivestreamPlayer
 import io.getstream.video.android.compose.ui.components.video.config.videoRenderConfig
@@ -78,6 +79,7 @@ import io.getstream.video.android.core.call.state.CancelCall
 import io.getstream.video.android.core.call.state.CustomAction
 import io.getstream.video.android.core.call.state.DeclineCall
 import io.getstream.video.android.core.call.state.LeaveCall
+import io.getstream.video.android.core.pip.PictureInPictureConfiguration
 import io.getstream.video.android.ui.common.StreamCallActivity
 import io.getstream.video.android.ui.common.extractStreamActivityConfig
 import io.getstream.video.android.ui.common.util.StreamCallActivityDelicateApi
@@ -261,15 +263,18 @@ public open class StreamCallActivityComposeDelegate : StreamCallActivityComposeU
                     LaunchPermissionRequest(getRequiredPermissions(call)) {
                         AllPermissionsGranted {
                             // All permissions granted
+                            // Custom ringing screens can invoke this callback, but system back
+                            // keeps its default activity behavior while ringing.
+                            val onRingingBackPressed = remember(call) {
+                                PassiveBackPress { onBackPressed(call) }
+                            }
                             RingingCallContent(
                                 isVideoType = isVideoCall(call),
                                 call = call,
                                 modifier = Modifier.background(
                                     color = VideoTheme.colors.backgroundCoreApp,
                                 ),
-                                onBackPressed = {
-                                    onBackPressed(call)
-                                },
+                                onBackPressed = onRingingBackPressed,
                                 onOutgoingContent = {
                                         modifier: Modifier,
                                         call: Call,
@@ -480,22 +485,23 @@ public open class StreamCallActivityComposeDelegate : StreamCallActivityComposeU
         logger.d { "[AudioCallContent], call_id = ${call.id}" }
         val micEnabled by call.microphone.isEnabled.collectAsStateWithLifecycle()
 
+        // onBackPressed is not passed, so system back keeps its default activity behavior.
         io.getstream.video.android.compose.ui.components.call.activecall.AudioOnlyCallContent(
             call = call,
             isMicrophoneEnabled = micEnabled,
             onCallAction = { onCallAction(call, it) },
-            onBackPressed = { onBackPressed(call) },
         )
     }
 
     @Composable
     override fun StreamCallActivity.VideoCallContent(call: Call) {
         logger.d { "[VideoCallContent], call_id = ${call.id}" }
-        CallContent(call = call, onCallAction = {
-            onCallAction(call, it)
-        }, onBackPressed = {
-            onBackPressed(call)
-        })
+        CallContent(
+            call = call,
+            onCallAction = { onCallAction(call, it) },
+            onBackPressed = { onBackPressed(call) },
+            pictureInPictureConfiguration = PictureInPictureConfiguration(true),
+        )
     }
 
     @Composable

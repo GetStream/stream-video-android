@@ -40,13 +40,17 @@ import io.getstream.video.android.core.pip.PictureInPictureConfiguration
  * - camera/microphone will be disabled if the lifecycle is onPaused, and not on the PIP mode.
  * - camera/microphone will be enabled if the lifecycle is onResumed, and not on the PIP mode.
  *
+ * When Picture-in-Picture is enabled, the activity enters it on pause and the camera and the microphone
+ * keep running.
+ *
  * @param call The call includes states and will be rendered with participants.
+ * @param pictureInPictureConfiguration Picture-in-Picture configuration, disabled by default.
  */
 @Composable
 public fun MediaPiPLifecycle(
     call: Call,
     pictureInPictureConfiguration: PictureInPictureConfiguration =
-        PictureInPictureConfiguration(true),
+        PictureInPictureConfiguration(false),
 ) {
     val context = LocalContext.current
     val lifecycleOwner: LifecycleOwner = LocalLifecycleOwner.current

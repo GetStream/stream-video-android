@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material.Scaffold
@@ -72,15 +73,20 @@ import io.getstream.video.android.compose.ui.components.call.activecall.internal
 import io.getstream.video.android.compose.ui.components.call.controls.ControlActions
 import io.getstream.video.android.compose.ui.components.call.controls.actions.DefaultOnCallActionHandler
 import io.getstream.video.android.compose.ui.components.call.diagnostics.CallDiagnosticsContent
+import io.getstream.video.android.compose.ui.components.call.internal.NoOpBackPress
+import io.getstream.video.android.compose.ui.components.call.internal.handlesSystemBack
 import io.getstream.video.android.compose.ui.components.call.renderer.LayoutType
 import io.getstream.video.android.compose.ui.components.call.renderer.RegularVideoRendererStyle
 import io.getstream.video.android.compose.ui.components.call.renderer.VideoRendererStyle
 import io.getstream.video.android.compose.ui.components.call.renderer.internal.LocalVideoContentSize
 import io.getstream.video.android.compose.ui.components.video.VideoRenderer
 import io.getstream.video.android.core.Call
+import io.getstream.video.android.core.CallLeaveReason
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.StreamVideo
+import io.getstream.video.android.core.UserActionCause
 import io.getstream.video.android.core.call.state.CallAction
+import io.getstream.video.android.core.call.state.LeaveCall
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfig
 import io.getstream.video.android.core.pip.PictureInPictureConfiguration
 import kotlinx.coroutines.delay
@@ -90,11 +96,15 @@ import kotlinx.coroutines.delay
  * extra UI features to control the call settings, browse participants and more.
  *
  * @param call The call includes states and will be rendered with participants.
- * @param modifier Modifier for styling.
+ * @param modifier Modifier applied to the root of the call UI, including the app bar and the controls.
+ * It is not applied to [pictureInPictureContent].
  * @param layout the type of layout that the call content will display [LayoutType]
- * @param onBackPressed Handler when the user taps on the back button.
+ * @param onBackPressed Handler for the system back press and the app bar back button. When it is not
+ * passed and Picture-in-Picture is disabled, no back handler is registered and the host handles back.
  * @param permissions Android permissions that should be required to render a video call properly.
- * @param onCallAction Handler when the user triggers a Call Control Action.
+ * @param onCallAction Handler when the user triggers a Call Control Action. By default the call is left
+ * on [LeaveCall] and other actions go to [DefaultOnCallActionHandler]. A custom handler replaces this
+ * behavior, so it has to leave the call itself.
  * @param appBarContent Content is shown that calls information or additional actions.
  * @param style Defined properties for styling a single video call track.
  * @param videoRenderer A single video renderer renders each individual participant.
@@ -102,7 +112,9 @@ import kotlinx.coroutines.delay
  * @param videoContent Content is shown that renders all participants' videos.
  * @param videoOverlayContent Content is shown that will be drawn over the [videoContent], excludes [controlsContent].
  * @param controlsContent Content is shown that allows users to trigger different actions to control a joined call.
- * @param pictureInPictureConfiguration User can provide Picture-In-Picture configuration.
+ * @param pictureInPictureConfiguration Picture-in-Picture configuration, disabled by default. When
+ * disabled, the camera and the microphone are paused while the activity is paused. When enabled, the
+ * activity has to declare `android:supportsPictureInPicture="true"`.
  * @param pictureInPictureContent Content shown when the user enters Picture in Picture mode, if it's been enabled in the app.
  * @param closedCaptionUi You can pass your composable lambda here to render Closed Captions
  * @param videoModerationBlurUi You can pass your composable lambda here to render your own UI on top of Blurry video
@@ -114,8 +126,8 @@ public fun CallContent(
     modifier: Modifier = Modifier,
     layout: LayoutType = LayoutType.DYNAMIC,
     permissions: VideoPermissionsState = rememberCallPermissionsState(call = call),
-    onBackPressed: () -> Unit = {},
-    onCallAction: (CallAction) -> Unit = { DefaultOnCallActionHandler.onCallAction(call, it) },
+    onBackPressed: () -> Unit = NoOpBackPress,
+    onCallAction: (CallAction) -> Unit = { defaultOnCallContentAction(call, it) },
     appBarContent: @Composable (call: Call) -> Unit = {
         DefaultAppBarSlot(call, onBackPressed, onCallAction)
     },
@@ -139,7 +151,7 @@ public fun CallContent(
         DefaultControlsSlot(call, onCallAction)
     },
     pictureInPictureConfiguration: PictureInPictureConfiguration =
-        PictureInPictureConfiguration(true),
+        PictureInPictureConfiguration(false),
     pictureInPictureContent: @Composable (Call) -> Unit = {
         DefaultPictureInPictureSlot(it)
     },
@@ -166,20 +178,23 @@ public fun CallContent(
 
     MediaPiPLifecycle(call = call, pictureInPictureConfiguration)
 
-    BackHandler {
-        handlePictureInPictureBackPress(
-            context = context,
-            call = call,
-            pictureInPictureConfiguration = pictureInPictureConfiguration,
-            tag = "CallContent",
-            onBackPressed = onBackPressed,
-        )
+    if (pictureInPictureConfiguration.enable || onBackPressed.handlesSystemBack) {
+        BackHandler {
+            handlePictureInPictureBackPress(
+                context = context,
+                call = call,
+                pictureInPictureConfiguration = pictureInPictureConfiguration,
+                tag = "CallContent",
+                onBackPressed = onBackPressed,
+            )
+        }
     }
 
     if (isInPictureInPicture && pictureInPictureConfiguration.enable) {
         pictureInPictureContent(call)
     } else {
         Scaffold(
+            modifier = modifier,
             backgroundColor = VideoTheme.colors.backgroundCoreApp,
             contentColor = VideoTheme.colors.textPrimary,
             topBar = {
@@ -207,7 +222,8 @@ public fun CallContent(
                 )
                 var showDiagnostics by remember { mutableStateOf(false) }
                 Row(
-                    modifier = modifier
+                    modifier = Modifier
+                        .fillMaxSize()
                         .background(color = VideoTheme.colors.backgroundCoreApp)
                         .padding(paddings)
                         .pointerInput(Unit) {
@@ -238,6 +254,18 @@ public fun CallContent(
                 ModerationWarningRootUi(call, videoModerationWarningUi)
             },
         )
+    }
+}
+
+/**
+ * The default handler does not leave the call on [LeaveCall], because custom handlers delegate to it
+ * after leaving on their own. [CallContent] leaves only when no custom handler is passed.
+ */
+private fun defaultOnCallContentAction(call: Call, action: CallAction) {
+    if (action is LeaveCall) {
+        call.leave(CallLeaveReason.UserAction(UserActionCause.CANCELLED_BY_SELF))
+    } else {
+        DefaultOnCallActionHandler.onCallAction(call, action)
     }
 }
 

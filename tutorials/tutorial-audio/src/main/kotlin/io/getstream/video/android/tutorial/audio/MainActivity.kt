@@ -42,6 +42,7 @@ import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.audio.AudioRoomContent
 import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.StreamVideo
+import io.getstream.video.android.core.pip.PictureInPictureConfiguration
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -87,8 +88,13 @@ class MainActivity : ComponentActivity() {
                         )
                     } else if (connect == RealtimeConnection.Connected) {
                         AudioRoomContent(
+                            modifier = Modifier.padding(32.dp),
                             call = call,
                             title = "Audio Room Number 05",
+                            // keeps the microphone on when the user leaves the app
+                            pictureInPictureConfiguration = PictureInPictureConfiguration(
+                                enable = true,
+                            ),
                             onLeaveRoom = {
                                 call.leave()
                                 finish()
