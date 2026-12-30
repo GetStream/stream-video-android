@@ -16,8 +16,6 @@
 
 package io.getstream.video.android.core.config
 
-import android.app.Notification
-import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.notifications.NotificationConfig
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfigRegistry
 import io.getstream.video.android.core.notifications.internal.telecom.TelecomConfig
@@ -48,9 +46,6 @@ import io.getstream.video.android.core.sounds.disableVibrationConfig
  * @property rejectCallWhenBusy Automatically rejects incoming calls when the user is already in another
  * call. When enabled, the SDK suppresses incoming call notifications, and `CallRingEvent` is not
  * propagated if there is an active or ongoing ringing call.
- * @property ringNotification Intended to replace the notification for incoming calls. The SDK does not
- * read this value at the moment, so setting it has no effect. Set
- * [NotificationConfig.notificationHandler] to customize notifications.
  */
 public data class StreamNotificationsConfig @JvmOverloads constructor(
     public val notificationConfig: NotificationConfig = NotificationConfig(),
@@ -61,5 +56,4 @@ public data class StreamNotificationsConfig @JvmOverloads constructor(
     public val telecomConfig: TelecomConfig? = null,
     public val ringStatePolling: RingStatePollingConfig? = RingStatePollingConfig(),
     public val rejectCallWhenBusy: Boolean = false,
-    public val ringNotification: ((call: Call) -> Notification?)? = null,
 )
