@@ -334,7 +334,7 @@ internal class CallJoinCoordinator(
                     "The reason is that [Call.join()] will by default start an ongoing call foreground service,\n" +
                     "To start this service and send the appropriate audio/video tracks the permissions are required,\n" +
                     "otherwise the service will fail to start, resulting in a crash.\n" +
-                    "You can re-define your permissions and their expected state by overriding the [permissionCheck] in [StreamVideoBuilder]\n"
+                    "You can re-define your permissions and their expected state by overriding the [permissionCheck] in [StreamMediaConfig]\n"
             }
         }
         // if we are a guest user, make sure we wait for the token before running the join flow

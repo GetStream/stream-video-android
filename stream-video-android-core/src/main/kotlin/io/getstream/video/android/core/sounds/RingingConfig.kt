@@ -34,16 +34,22 @@ import io.getstream.video.android.core.utils.safeCallWithDefault
  * Example using raw resources:
  * ```kotlin
  * StreamVideoBuilder(
- *     ringingConfig = resRingingConfig(context, R.raw.my_incoming_sound, R.raw.my_outgoing_sound),
- *     mutedRingingConfig = defaultMutedRingingConfig(),
+ *     // ...
+ *     notifications = StreamNotificationsConfig(
+ *         ringingConfig = resRingingConfig(context, R.raw.my_incoming_sound, R.raw.my_outgoing_sound),
+ *         mutedRingingConfig = defaultMutedRingingConfig(),
+ *     ),
  * )
  * ```
  *
  * Example using URIs:
  * ```kotlin
  * StreamVideoBuilder(
- *     ringingConfig = uriRingingConfig(incomingUri, outgoingUri),
- *     mutedRingingConfig = defaultMutedRingingConfig(),
+ *     // ...
+ *     notifications = StreamNotificationsConfig(
+ *         ringingConfig = uriRingingConfig(incomingUri, outgoingUri),
+ *         mutedRingingConfig = defaultMutedRingingConfig(),
+ *     ),
  * )
  * ```
  *

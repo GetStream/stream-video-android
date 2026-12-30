@@ -149,7 +149,7 @@ If the network drops and the reconnect loop was never started (because the trigg
 | `MAX_RECONNECT_ATTEMPTS` | 10 | Client | Absolute cap on total loop iterations (all strategies combined) |
 | `RECONNECT_DELAY_MS` | 500 ms | Client | Delay between consecutive reconnect attempts |
 | `fastReconnectDeadlineSeconds` | ~10 s (default) | SFU (via `JoinCallResponse`) | Time window in which the SFU preserves session state for fast reconnect |
-| `leaveAfterDisconnectSeconds` | 30 s | Client (configurable via `StreamVideoBuilder`) | Max time the client waits before leaving the call after network loss |
+| `leaveAfterDisconnectSeconds` | 30 s | Client (configurable via `StreamConnectionConfig`) | Max time the client waits before leaving the call after network loss |
 | `DEFAULT_SOCKET_TIMEOUT` | 10 s | Client | Timeout for SFU WebSocket connection handshake |
 
 ---

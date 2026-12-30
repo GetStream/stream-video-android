@@ -25,6 +25,7 @@ import io.getstream.android.push.PushProvider
 import io.getstream.android.push.firebase.FirebasePushDeviceGenerator
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoBuilder
+import io.getstream.video.android.core.config.StreamNotificationsConfig
 import io.getstream.video.android.core.notifications.NotificationConfig
 import io.getstream.video.android.model.Device
 import io.getstream.video.android.model.User
@@ -78,19 +79,21 @@ class RingingApp : Application() {
                     apiKey = apiKey,
                     user = user.delegate,
                     token = token,
-                    notificationConfig = NotificationConfig(
-                        // Make the notification low priority if the app is in foreground, so its not visible as a popup, since we want to handle
-                        // the incoming call in full screen when app is running.
-                        hideRingingNotificationInForeground = true,
-                        // Make sure that the provider name is equal to the "Name" of the configuration in Stream Dashboard.
-                        pushDeviceGenerators = listOf(
-                            FirebasePushDeviceGenerator(
-                                context = context,
-                                providerName = "firebase",
+                    notifications = StreamNotificationsConfig(
+                        notificationConfig = NotificationConfig(
+                            // Make the notification low priority if the app is in foreground, so its not visible as a popup, since we want to handle
+                            // the incoming call in full screen when app is running.
+                            hideRingingNotificationInForeground = true,
+                            // Make sure that the provider name is equal to the "Name" of the configuration in Stream Dashboard.
+                            pushDeviceGenerators = listOf(
+                                FirebasePushDeviceGenerator(
+                                    context = context,
+                                    providerName = "firebase",
+                                ),
                             ),
-                        ),
-                        notificationHandler = CustomNotificationHandler(
-                            context.applicationContext as Application,
+                            notificationHandler = CustomNotificationHandler(
+                                context.applicationContext as Application,
+                            ),
                         ),
                     ),
                 ).build()

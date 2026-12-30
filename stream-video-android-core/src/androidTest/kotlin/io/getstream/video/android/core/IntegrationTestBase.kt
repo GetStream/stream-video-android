@@ -25,6 +25,7 @@ import io.getstream.log.Priority
 import io.getstream.log.StreamLog
 import io.getstream.log.streamLog
 import io.getstream.result.Result
+import io.getstream.video.android.core.config.StreamDiagnosticsConfig
 import io.getstream.video.android.core.logging.LoggingLevel
 import io.getstream.video.android.model.User
 import kotlinx.coroutines.CoroutineScope
@@ -162,7 +163,9 @@ open class IntegrationTestBase(connectCoordinatorWS: Boolean = true) : TestBase(
             apiKey = "hd8szvscpxvd",
             testData.users["thierry"]!!,
             testData.tokens["thierry"]!!,
-            loggingLevel = LoggingLevel(priority = Priority.VERBOSE),
+            diagnostics = StreamDiagnosticsConfig(
+                loggingLevel = LoggingLevel(priority = Priority.VERBOSE),
+            ),
         )
 //        if (BuildConfig.CORE_TEST_LOCAL == "1") {
 //            builder.videoDomain = "localhost"

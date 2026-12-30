@@ -103,8 +103,7 @@ internal class StreamVideoBuilderDispatchTest {
             apiKey = "apikey",
             user = user,
             token = "user-token",
-            localCoordinatorAddress = "10.0.2.2:3030",
-        )
+        ).forceLocalCoordinatorAddress("10.0.2.2:3030")
         var capturedUrl: String? = null
         builder.streamClientFactory = { args ->
             capturedUrl = args.resolvedWssUrl

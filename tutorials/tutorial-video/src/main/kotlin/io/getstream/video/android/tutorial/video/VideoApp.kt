@@ -21,6 +21,7 @@ import android.util.Log
 import io.getstream.log.Priority
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoBuilder
+import io.getstream.video.android.core.config.StreamDiagnosticsConfig
 import io.getstream.video.android.core.logging.LoggingLevel
 import io.getstream.video.android.model.User
 
@@ -82,8 +83,10 @@ class VideoApp : Application() {
                 apiKey = TutorialCredentials.apiKey,
                 user = user,
                 token = TutorialCredentials.userToken,
-                loggingLevel = LoggingLevel(
-                    priority = if (BuildConfig.DEBUG) Priority.DEBUG else Priority.ERROR,
+                diagnostics = StreamDiagnosticsConfig(
+                    loggingLevel = LoggingLevel(
+                        priority = if (BuildConfig.DEBUG) Priority.DEBUG else Priority.ERROR,
+                    ),
                 ),
             ).build()
         }

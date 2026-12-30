@@ -24,6 +24,7 @@ import io.getstream.result.Error
 import io.getstream.video.android.core.base.TestBase
 import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.SfuConnectionResult
+import io.getstream.video.android.core.config.StreamConnectionConfig
 import io.getstream.video.android.core.errors.VideoErrorCode
 import io.getstream.video.android.model.User
 import io.getstream.video.android.model.UserType
@@ -54,7 +55,7 @@ class ClientAndAuthTest : TestBase() {
             apiKey = authData!!.apiKey,
             user = testData.users["thierry"]!!,
             token = testData.tokens["thierry"]!!,
-            ensureSingleInstance = false,
+            connection = StreamConnectionConfig(ensureSingleInstance = false),
         )
         val client = builder.build()
         client.cleanup()
@@ -69,7 +70,7 @@ class ClientAndAuthTest : TestBase() {
             user = User(
                 type = UserType.Anonymous,
             ),
-            ensureSingleInstance = false,
+            connection = StreamConnectionConfig(ensureSingleInstance = false),
         )
         val client = builder.build()
         client.cleanup()
@@ -86,8 +87,10 @@ class ClientAndAuthTest : TestBase() {
                 id = "guest-${System.currentTimeMillis()}",
                 type = UserType.Guest,
             ),
-            ensureSingleInstance = false,
-            connectOnInit = false,
+            connection = StreamConnectionConfig(
+                connectOnInit = false,
+                ensureSingleInstance = false,
+            ),
         ).build()
         client.cleanup()
     }
@@ -109,8 +112,10 @@ class ClientAndAuthTest : TestBase() {
                 id = "guest-${System.currentTimeMillis()}",
                 type = UserType.Guest,
             ),
-            ensureSingleInstance = false,
-            connectOnInit = false,
+            connection = StreamConnectionConfig(
+                connectOnInit = false,
+                ensureSingleInstance = false,
+            ),
         ).build()
 
         // connect() internally awaits guestUserJob (which fetches the JWT from POST /video/guest)
@@ -145,8 +150,10 @@ class ClientAndAuthTest : TestBase() {
             apiKey = authData!!.apiKey,
             user = testData.users["thierry"]!!,
             token = authData!!.token,
-            ensureSingleInstance = false,
-            connectOnInit = false,
+            connection = StreamConnectionConfig(
+                connectOnInit = false,
+                ensureSingleInstance = false,
+            ),
         ).build()
         val callId = randomUUID()
         val authCall = authClient.call("default", callId)
@@ -164,8 +171,10 @@ class ClientAndAuthTest : TestBase() {
                 id = "guest-${System.currentTimeMillis()}",
                 type = UserType.Guest,
             ),
-            ensureSingleInstance = false,
-            connectOnInit = false,
+            connection = StreamConnectionConfig(
+                connectOnInit = false,
+                ensureSingleInstance = false,
+            ),
         ).build()
 
         val connectResult = withContext(Dispatchers.Default) {

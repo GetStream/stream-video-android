@@ -503,7 +503,7 @@ internal open class SfuSocket(
         /**
          * Fallback deadline for the SFU to deliver its JoinCallResponse *after* the
          * transport WebSocket has opened, used when no value is supplied. In production
-         * this is driven by StreamVideoBuilder.connectionTimeoutInMs (same value as the
+         * this is driven by StreamConnectionConfig.connectionTimeoutInMs (same value as the
          * OkHttp connect timeout). The WS upgrade is bounded separately by OkHttp; this
          * only bounds the post-open handshake wait that OkHttp does not cover.
          */
