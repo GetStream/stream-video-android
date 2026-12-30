@@ -42,7 +42,6 @@ import io.getstream.android.video.generated.models.VideoEvent
 import io.getstream.log.taggedLogger
 import io.getstream.result.Result
 import io.getstream.result.extractCause
-import io.getstream.result.flatMap
 import io.getstream.result.onErrorSuspend
 import io.getstream.result.onSuccessSuspend
 import io.getstream.video.android.core.BackendCause
@@ -71,7 +70,6 @@ import io.getstream.video.android.core.model.RejectReason
 import io.getstream.video.android.core.notifications.NotificationHandler
 import io.getstream.video.android.core.notifications.dispatchers.DefaultNotificationDispatcher
 import io.getstream.video.android.core.notifications.internal.service.StreamForegroundPermissionUtil
-import io.getstream.video.android.core.notifications.internal.telecom.TelecomCallController
 import io.getstream.video.android.model.StreamCallId
 import io.getstream.video.android.model.streamCallId
 import io.getstream.video.android.ui.common.StreamCallActivity.Companion.callIntent
@@ -1013,7 +1011,7 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
         onSuccess: (suspend (Call) -> Unit)?,
         onError: (suspend (Exception) -> Unit)?,
     ) {
-        acceptOrJoinNewCall(call, onSuccess, onError) { availableCall ->
+        acceptOrJoinNewCall(call, onSuccess, onError, reenterJoinAndRing = true) { availableCall ->
             logger.d { "Join call, ${call.cid}" }
             val joinAndRing = intent.getBooleanExtra(EXTRA_JOIN_AND_RING, false)
             if (joinAndRing) {
@@ -1045,11 +1043,7 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
     ) {
         logger.d { "[accept] #ringing; call.cid: ${call.cid}" }
         acceptOrJoinNewCall(call, onSuccess, onError) {
-            val result = call.acceptThenJoin()
-                .onSuccess {
-                    TelecomCallController(applicationContext)
-                        .onAnswer(call)
-                }
+            val result = call.acceptAndJoin(callJoinInterceptor = callJoinInterceptor)
                 .onError { error ->
                     lifecycleScope.launch {
                         onError?.invoke(Exception(error.message))
@@ -1419,6 +1413,7 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
         call: Call,
         onSuccess: (suspend (Call) -> Unit)?,
         onError: (suspend (Exception) -> Unit)?,
+        reenterJoinAndRing: Boolean = false,
         what: suspend (Call) -> Result<RtcSession>,
     ) {
         logger.d { "Accept or join, ${call.cid}" }
@@ -1442,10 +1437,21 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
                     val result = what(call)
                     result.onOutcome(call, onSuccess, onError)
                 } else {
-                    // Already accepted and joined
-                    logger.d { "Already joined, ${call.cid}" }
-                    withContext(Dispatchers.Main) {
-                        onSuccess?.invoke(call)
+                    val joinAndRing = reenterJoinAndRing &&
+                        intent.getBooleanExtra(EXTRA_JOIN_AND_RING, false)
+                    if (joinAndRing) {
+                        // Join marks the call active before ring/media finish. A recreated
+                        // activity must re-enter joinAndRing so it can await the call-scoped
+                        // flight instead of treating the call as a completed meeting join.
+                        logger.d { "[joinAndRing] Already joined, awaiting join-and-ring, ${call.cid}" }
+                        val result = what(call)
+                        result.onOutcome(call, onSuccess, onError)
+                    } else {
+                        // Already accepted and joined
+                        logger.d { "Already joined, ${call.cid}" }
+                        withContext(Dispatchers.Main) {
+                            onSuccess?.invoke(call)
+                        }
                     }
                 }
             } else {
@@ -1487,11 +1493,6 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
      * needs to wait for a transition time
      */
     protected open fun getCallTransitionTime(): Long = 0L
-
-    private suspend fun Call.acceptThenJoin() =
-        withContext(Dispatchers.IO) {
-            accept().flatMap { join(callJoinInterceptor = callJoinInterceptor) }
-        }
 
     public fun safeFinish() {
         if (!this.isFinishing && !isFinishingSafely) {

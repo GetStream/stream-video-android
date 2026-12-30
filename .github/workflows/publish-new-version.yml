@@ -48,7 +48,7 @@ jobs:
     permissions:
       contents: read
     needs: pre_release_check
-    uses: GetStream/stream-build-conventions-android/.github/workflows/release.yml@4d7654217ac735fff9a30822f0e6c0f510d629b5 # v1.9.0
+    uses: GetStream/stream-build-conventions-android/.github/workflows/release.yml@f881c15e7995320ec84e055a145321e9e963d4bc # v1.12.0
     with:
       release-bot-client-id: ${{ vars.ANDROID_RELEASE_BOT_CLIENT_ID }}
       bump: ${{ inputs.bump }}

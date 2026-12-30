@@ -2550,8 +2550,6 @@ class MediaManagerImpl(
      */
     private var released = false
 
-    internal fun isReleased(): Boolean = synchronized(mediaLock) { released }
-
     /**
      * Runs [block] on the audio track when one exists or can be created. After [cleanup], does not
      * lazy-create a new track — a no-op if none exists (e.g. deferred mic-disable after leave).
