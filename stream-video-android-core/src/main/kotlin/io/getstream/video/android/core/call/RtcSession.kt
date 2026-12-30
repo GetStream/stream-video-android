@@ -271,7 +271,7 @@ internal sealed class FastReconnectResult {
     ) : FastReconnectResult()
 }
 
-public open class RtcSession internal constructor(
+internal open class RtcSession(
     client: StreamVideo,
     private val sessionCounter: Int = 0,
     private val powerManager: PowerManager?,

@@ -210,7 +210,7 @@ internal class ServiceLauncher(private val client: StreamVideoClient) {
                                         displayName = formattedCallDisplayName,
                                         address = addressUri,
                                         isIncoming = false,
-                                        isVideoCall = call.isVideoEnabled(),
+                                        isVideoCall = call.state.isVideoEnabled(),
                                         onRegistered = { deferred.complete(true) },
                                         onException = { deferred.complete(false) },
                                     )

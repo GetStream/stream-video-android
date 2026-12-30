@@ -69,7 +69,7 @@ class TelecomCallController(val context: Context) {
     }
 
     private fun isVideoCall(call: Call): Boolean {
-        return call.hasCapability(OwnCapability.SendVideo) || call.isVideoEnabled()
+        return call.hasCapability(OwnCapability.SendVideo) || call.state.isVideoEnabled()
     }
 
     private fun performAction(call: Call, block: (TelecomCall) -> Unit) {

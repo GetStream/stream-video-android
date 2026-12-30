@@ -472,7 +472,7 @@ class SfuConnectionRetryTest {
 
             val nonConnectedStates = listOf(
                 RealtimeConnection.InProgress,
-                RealtimeConnection.Joined(session),
+                RealtimeConnection.Joined,
                 RealtimeConnection.Reconnecting,
                 RealtimeConnection.Migrating,
                 RealtimeConnection.Disconnected,

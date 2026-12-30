@@ -304,7 +304,7 @@ class ServiceLauncherTest {
         every { call.scope } returns testScope
         every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
         every { call.cid } returns "default:cid-123"
-        every { call.isVideoEnabled() } returns true
+        every { callState.isVideoEnabled() } returns true
         coEvery {
             jetpackTelecomRepository.registerCall(any(), any(), false, true, any(), any())
         } coAnswers {
@@ -351,7 +351,7 @@ class ServiceLauncherTest {
             every { call.scope } returns testScope
             every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
             every { call.cid } returns "default:cid-123"
-            every { call.isVideoEnabled() } returns false
+            every { callState.isVideoEnabled() } returns false
             coEvery {
                 jetpackTelecomRepository.registerCall(any(), any(), false, false, any(), any())
             } coAnswers {
@@ -386,7 +386,7 @@ class ServiceLauncherTest {
             every { call.scope } returns callScope
             every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
             every { call.cid } returns "default:cid-123"
-            every { call.isVideoEnabled() } returns false
+            every { callState.isVideoEnabled() } returns false
 
             serviceLauncher.showOutgoingCall(call, "outgoing_call")
             val registration = assertNotNull(storedRegistration)
@@ -417,7 +417,7 @@ class ServiceLauncherTest {
             every { call.scope } returns cancelledScope
             every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
             every { call.cid } returns "default:cid-123"
-            every { call.isVideoEnabled() } returns false
+            every { callState.isVideoEnabled() } returns false
 
             serviceLauncher.showOutgoingCall(call, "outgoing_call")
             testScheduler.advanceUntilIdle()
@@ -466,7 +466,7 @@ class ServiceLauncherTest {
             every { call.state } returns callState
             every { streamVideo.callServiceConfigRegistry.get(any()) } returns callServiceConfig
             every { call.cid } returns "default:cid-123"
-            every { call.isVideoEnabled() } returns true
+            every { callState.isVideoEnabled() } returns true
             every { anyConstructed<TelecomPermissions>().canUseTelecom(any(), any()) } returns false
 
             serviceLauncher.showOutgoingCall(call, "outgoing_call")

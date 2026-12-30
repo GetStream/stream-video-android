@@ -54,7 +54,7 @@ class CallFieldDeclarationOrderTest {
             it.contains("val eventManager = CallEventManager(")
         }
         val eventsLine = lines.indexOfFirst {
-            it.contains("val events: MutableSharedFlow<VideoEvent> = eventManager.events")
+            it.contains("val events: SharedFlow<VideoEvent> = eventManager.events")
         }
         val stateLine = lines.indexOfFirst {
             it.contains("val state = CallState(")

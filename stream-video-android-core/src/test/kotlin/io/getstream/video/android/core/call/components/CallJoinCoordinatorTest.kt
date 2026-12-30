@@ -1560,6 +1560,57 @@ class CallJoinCoordinatorTest {
     }
 
     @Test
+    fun `joinAndRing rings with the video param when it differs from the settings`() =
+        runTest(testDispatcher) {
+            every { state.settings } returns MutableStateFlow(settingsWithVideo(enabled = true))
+            stubSuccessfulJoinAndRing()
+
+            coordinator().joinAndRing(members = listOf("u1"), video = false)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { apiClient.ring(RingCallRequest(false, listOf("u1"))) }
+        }
+
+    @Test
+    fun `joinAndRing rings as video when asked to and the settings disable video`() =
+        runTest(testDispatcher) {
+            every { state.settings } returns MutableStateFlow(settingsWithVideo(enabled = false))
+            stubSuccessfulJoinAndRing()
+
+            coordinator().joinAndRing(members = listOf("u1"), video = true)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { apiClient.ring(RingCallRequest(true, listOf("u1"))) }
+        }
+
+    @Test
+    fun `joinAndRing without a video param uses the settings that arrive with the join`() =
+        runTest(testDispatcher) {
+            val settings = MutableStateFlow<CallSettingsResponse?>(null)
+            every { state.settings } returns settings
+            stubSuccessfulJoinAndRing()
+            coEvery { mockSession.connectInternal() } coAnswers {
+                settings.value = settingsWithVideo(enabled = true)
+                SfuConnectionResult.Success
+            }
+
+            coordinator().joinAndRing(members = listOf("u1"))
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { apiClient.ring(RingCallRequest(true, listOf("u1"))) }
+        }
+
+    private fun settingsWithVideo(enabled: Boolean): CallSettingsResponse =
+        mockk(relaxed = true) { every { video.enabled } returns enabled }
+
+    private fun stubSuccessfulJoinAndRing() {
+        stubJoinCall(Success(mockJoinResponse))
+        coEvery { mockSession.connectInternal() } returns SfuConnectionResult.Success
+        coEvery { apiClient.ring(any<RingCallRequest>()) } returns
+            Success(mockk<RingCallResponse>(relaxed = true))
+    }
+
+    @Test
     fun `joinAndRing leaves the call when ringing fails`() = runTest(testDispatcher) {
         val callSettings = mockk<CallSettingsResponse>(relaxed = true)
         every { state.settings } returns MutableStateFlow(callSettings)

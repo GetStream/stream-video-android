@@ -113,7 +113,7 @@ data class CameraDeviceWrapped(
     val direction: CameraDirection?,
 )
 
-class SpeakerManager(
+class SpeakerManager internal constructor(
     val mediaManager: MediaManagerImpl,
     val microphoneManager: MicrophoneManager,
     val initialVolume: Int? = null,
@@ -789,7 +789,7 @@ class ScreenShareManager internal constructor(
  * microphone.selectedDevice // the selected device
  * microphone.speakerPhoneEnabled // the status of the speaker. true/false
  */
-class MicrophoneManager(
+class MicrophoneManager internal constructor(
     val mediaManager: MediaManagerImpl,
     val audioUsageProvider: (() -> Int),
 ) {
@@ -2029,7 +2029,7 @@ public sealed class CameraDirection {
  * camera.resolution // the selected camera resolution
  *
  */
-class CameraManager(
+class CameraManager internal constructor(
     public val mediaManager: MediaManagerImpl,
     public val eglBaseContext: EglBase.Context,
     public val cameraCharacteristicsValidator: CameraCharacteristicsValidator,
@@ -2462,7 +2462,7 @@ class CameraManager(
  * @see AudioSwitch
  * @see BluetoothHeadsetManager
  */
-class MediaManagerImpl(
+class MediaManagerImpl internal constructor(
     val context: Context,
     val call: Call,
     val scope: CoroutineScope,
