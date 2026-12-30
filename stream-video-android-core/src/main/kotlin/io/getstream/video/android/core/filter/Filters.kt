@@ -60,10 +60,6 @@ public object Filters {
         EqualsFilterObject(fieldName, value)
 
     @JvmStatic
-    public fun ne(fieldName: String, value: Any): FilterObject =
-        NotEqualsFilterObject(fieldName, value)
-
-    @JvmStatic
     public fun greaterThan(fieldName: String, value: Any): FilterObject =
         GreaterThanFilterObject(fieldName, value)
 
@@ -90,18 +86,6 @@ public object Filters {
     @JvmStatic
     public fun `in`(fieldName: String, vararg values: Number): FilterObject =
         InFilterObject(fieldName, values.toSet())
-
-    @JvmStatic
-    public fun nin(fieldName: String, vararg values: String): FilterObject =
-        NotInFilterObject(fieldName, values.toSet())
-
-    @JvmStatic
-    public fun nin(fieldName: String, values: List<Any>): FilterObject =
-        NotInFilterObject(fieldName, values.toSet())
-
-    @JvmStatic
-    public fun nin(fieldName: String, vararg values: Number): FilterObject =
-        NotInFilterObject(fieldName, values.toSet())
 
     @JvmStatic
     public fun autocomplete(fieldName: String, value: String): FilterObject =

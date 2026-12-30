@@ -58,11 +58,6 @@ public data class NotExistsFilterObject internal constructor(val fieldName: Stri
 public data class EqualsFilterObject internal constructor(val fieldName: String, val value: Any) :
     FilterObject()
 
-public data class NotEqualsFilterObject internal constructor(
-    val fieldName: String,
-    val value: Any,
-) : FilterObject()
-
 public data class GreaterThanFilterObject internal constructor(
     val fieldName: String,
     val value: Any,
@@ -83,11 +78,6 @@ public data class LessThanOrEqualsFilterObject internal constructor(
 
 public data class InFilterObject internal constructor(val fieldName: String, val values: Set<Any>) :
     FilterObject()
-
-public data class NotInFilterObject internal constructor(
-    val fieldName: String,
-    val values: Set<Any>,
-) : FilterObject()
 
 public data class DistinctFilterObject internal constructor(val memberIds: Set<String>) :
     FilterObject()
