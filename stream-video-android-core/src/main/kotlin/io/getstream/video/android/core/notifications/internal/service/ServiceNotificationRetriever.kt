@@ -63,11 +63,11 @@ internal class ServiceNotificationRetriever {
         logger.d {
             "[getNotificationPair] trigger: $trigger, callId: ${streamCallId.id}, callDisplayName: $intentCallDisplayName"
         }
-        val call = streamVideo.call(streamCallId.type, streamCallId.id)
+        val call = streamVideo.findCall(streamCallId.type, streamCallId.id)
         val notificationData: Pair<Notification?, Int> = when (trigger) {
             TRIGGER_ONGOING_CALL -> {
                 logger.d { "[getNotificationPair] Creating ongoing call notification" }
-                val notificationId = call.state.notificationIdFlow.value
+                val notificationId = call?.state?.notificationIdFlow?.value
                     ?: streamCallId.getNotificationId(NotificationType.Ongoing)
 
                 Pair(
@@ -83,7 +83,7 @@ internal class ServiceNotificationRetriever {
             TRIGGER_INCOMING_CALL -> {
                 val shouldHaveContentIntent = streamVideo.state.activeCall.value == null
                 logger.d { "[getNotificationPair] Creating incoming call notification" }
-                val notificationId = call.state.notificationIdFlow.value
+                val notificationId = call?.state?.notificationIdFlow?.value
                     ?: streamCallId.getNotificationId(NotificationType.Incoming)
 
                 Pair(
@@ -100,7 +100,7 @@ internal class ServiceNotificationRetriever {
 
             TRIGGER_OUTGOING_CALL -> {
                 logger.d { "[getNotificationPair] Creating outgoing call notification" }
-                val notificationId = call.state.notificationIdFlow.value
+                val notificationId = call?.state?.notificationIdFlow?.value
                     ?: streamCallId.getNotificationId(NotificationType.Outgoing)
 
                 Pair(
@@ -137,18 +137,18 @@ internal class ServiceNotificationRetriever {
         streamVideo: StreamVideo,
         streamCallId: StreamCallId,
     ): Int {
-        val call = streamVideo.call(streamCallId.type, streamCallId.id)
+        val call = streamVideo.findCall(streamCallId.type, streamCallId.id)
         return when (trigger) {
             TRIGGER_ONGOING_CALL ->
-                call.state.notificationIdFlow.value
+                call?.state?.notificationIdFlow?.value
                     ?: streamCallId.getNotificationId(NotificationType.Ongoing)
 
             TRIGGER_INCOMING_CALL ->
-                call.state.notificationIdFlow.value
+                call?.state?.notificationIdFlow?.value
                     ?: streamCallId.getNotificationId(NotificationType.Incoming)
 
             TRIGGER_OUTGOING_CALL ->
-                call.state.notificationIdFlow.value
+                call?.state?.notificationIdFlow?.value
                     ?: streamCallId.getNotificationId(NotificationType.Outgoing)
 
             TRIGGER_REMOVE_INCOMING_CALL -> streamCallId.getNotificationId(

@@ -112,7 +112,7 @@ internal class CallServiceLifecycleManager {
     fun endCall(scope: CoroutineScope, callId: StreamCallId?) {
         callId?.let { id ->
             StreamVideo.Companion.instanceOrNull()?.let { streamVideo ->
-                val call = streamVideo.call(id.type, id.id)
+                val call = streamVideo.findCall(id.type, id.id) ?: return@let
                 val ringingState = call.state.ringingState.value
 
                 when (ringingState) {

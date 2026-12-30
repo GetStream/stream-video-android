@@ -16,6 +16,8 @@
 
 package io.getstream.video.android.core.call.components
 
+import io.getstream.video.android.core.Call
+
 /**
  * Registers and deregisters a call in the client-level registries — the client's ringing and
  * active call slots, the system telecom bookkeeping, and the client's per-call cleanup.
@@ -52,4 +54,7 @@ internal interface ClientCallRegistry {
      * the client's per-call cleanup. Called once, while leaving.
      */
     fun detach()
+
+    /** Returns true when [other] is the exact [Call] instance this registry belongs to. */
+    fun isSameCall(other: Call): Boolean
 }

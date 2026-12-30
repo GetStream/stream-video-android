@@ -29,14 +29,14 @@ import kotlinx.coroutines.launch
 internal class IncomingCallTelecomAction(private val streamVideo: StreamVideo) {
 
     fun onAnswer(callId: StreamCallId) {
-        val pendingIntentMap = streamVideo.call(callId.type, callId.id)
-            .state.incomingNotificationData.pendingIntentMap
+        val call = streamVideo.findCall(callId.type, callId.id) ?: return
+        val pendingIntentMap = call.state.incomingNotificationData.pendingIntentMap
 
         pendingIntentMap[IncomingNotificationAction.Accept]?.send()
     }
 
     fun onDisconnect(callId: StreamCallId) {
-        val call = streamVideo.call(callId.type, callId.id)
+        val call = streamVideo.findCall(callId.type, callId.id) ?: return
         when (call.state.ringingState.value) {
             is RingingState.Outgoing -> {
                 call.scope.launch {
@@ -50,15 +50,14 @@ internal class IncomingCallTelecomAction(private val streamVideo: StreamVideo) {
             }
 
             is RingingState.Active -> {
-                streamVideo.call(callId.type, callId.id).leave(
+                call.leave(
                     CallLeaveReason.UserAction(
                         UserActionCause.WEARABLE_CANCEL,
                     ),
                 )
             }
             is RingingState.Incoming -> {
-                val pendingIntentMap = streamVideo.call(callId.type, callId.id)
-                    .state.incomingNotificationData.pendingIntentMap
+                val pendingIntentMap = call.state.incomingNotificationData.pendingIntentMap
 
                 pendingIntentMap[IncomingNotificationAction.Reject]?.send()
             }

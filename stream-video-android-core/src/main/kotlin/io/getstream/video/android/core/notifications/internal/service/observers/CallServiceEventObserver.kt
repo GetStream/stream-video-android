@@ -42,14 +42,14 @@ internal class CallServiceEventObserver(
      */
     fun observe(onServiceStop: () -> Unit, onRemoveIncoming: () -> Unit) {
         observeCallEvents(onServiceStop, onRemoveIncoming)
-        observeConnectionState(onServiceStop)
+        observeConnectionState()
     }
 
     /**
      * Observes call events (accepted, rejected, ended, missed).
      */
     private fun observeCallEvents(onServiceStop: () -> Unit, onRemoveIncoming: () -> Unit) {
-        call.scope.launch {
+        scope.launch {
             call.events.collect { event ->
                 handleCallEvent(event, onServiceStop, onRemoveIncoming)
             }
@@ -133,8 +133,8 @@ internal class CallServiceEventObserver(
     /**
      * Observes connection state changes.
      */
-    private fun observeConnectionState(onServiceStop: () -> Unit) {
-        call.scope.launch {
+    private fun observeConnectionState() {
+        scope.launch {
             call.state.connection.collectLatest { event ->
                 if (event is RealtimeConnection.Failed) {
                     handleConnectionFailure()
@@ -147,7 +147,7 @@ internal class CallServiceEventObserver(
      * Handles connection failure for ringing calls.
      */
     private fun handleConnectionFailure() {
-        if (call.id == streamVideo.state.ringingCall.value?.id) {
+        if (call === streamVideo.state.ringingCall.value) {
             streamVideo.state.removeRingingCall(call)
             streamVideo.onCallCleanUp(call)
         }

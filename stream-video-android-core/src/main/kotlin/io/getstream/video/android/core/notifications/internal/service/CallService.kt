@@ -147,11 +147,11 @@ internal open class CallService : Service() {
         if (shouldStopService) {
             intentCallId?.let {
                 StreamVideo.instanceOrNull()?.let { streamVideo ->
-                    val call = streamVideo.call(intentCallId.type, intentCallId.id)
+                    val call = streamVideo.findCall(intentCallId.type, intentCallId.id)
 
-                    isCallExpired = call.state.ringingState.value is RingingState.Idle
+                    isCallExpired = call == null || call.state.ringingState.value is RingingState.Idle
                     logger.d {
-                        "[isIntentForExpiredCall] isCallExpired:$isCallExpired, call_id: ${intentCallId.cid}, ringing state: ${call.state.ringingState.value}, "
+                        "[isIntentForExpiredCall] isCallExpired:$isCallExpired, call_id: ${intentCallId.cid}, ringing state: ${call?.state?.ringingState?.value}, "
                     }
                 }
             }
@@ -206,6 +206,11 @@ internal open class CallService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        if (params.trigger == TRIGGER_REMOVE_INCOMING_CALL) {
+            handleRemoveIncomingCall(params.streamVideo, params.callId)
+            return START_NOT_STICKY
+        }
+
         maybeHandleMediaIntent(intent, params.callId)
         val notificationId = serviceNotificationRetriever.getNotificationId(
             params.trigger,
@@ -339,7 +344,7 @@ internal open class CallService : Service() {
 
         return when (trigger) {
             TRIGGER_INCOMING_CALL -> {
-                showIncomingCall(callId, notificationId, notification)
+                showIncomingCall(call, callId, notificationId, notification)
                 CallServiceHandleNotificationResult.START
             }
 
@@ -521,6 +526,7 @@ internal open class CallService : Service() {
     }
 
     private fun showIncomingCall(
+        call: Call,
         callId: StreamCallId,
         notificationId: Int,
         notification: Notification,
@@ -530,8 +536,7 @@ internal open class CallService : Service() {
             val hasActiveCall = client.state.activeCall.value != null
 
             if (!hasActiveCall) {
-                client.call(callId.type, callId.id)
-                    .state.updateNotification(notificationId, notification)
+                call.state.updateNotification(notificationId, notification)
 
                 startForegroundWithServiceType(
                     notificationId,
@@ -545,6 +550,22 @@ internal open class CallService : Service() {
             } else {
                 notificationManager.justNotify(this, callId, notificationId, notification)
             }
+        }
+    }
+
+    private fun handleRemoveIncomingCall(
+        streamVideo: StreamVideoClient,
+        callId: StreamCallId,
+    ) {
+        logger.d { "[handleRemoveIncomingCall] call_cid:${callId.cid}" }
+        val existingCall = streamVideo.findCall(callId.type, callId.id)
+        if (serviceStateController.currentCallId?.cid == callId.cid) {
+            stopServiceGracefully()
+        } else {
+            val notificationId =
+                existingCall?.state?.notificationIdFlow?.value
+                    ?: callId.getNotificationId(NotificationType.Incoming)
+            NotificationManagerCompat.from(this).cancel(notificationId)
         }
     }
 

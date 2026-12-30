@@ -18,12 +18,17 @@ package io.getstream.video.android.core
 
 import io.getstream.android.core.api.model.connection.StreamConnectedUser
 import io.getstream.android.core.api.model.connection.StreamConnectionState
+import io.getstream.video.android.core.notifications.internal.service.CallServiceConfig
+import io.getstream.video.android.core.notifications.internal.service.CallServiceConfigRegistry
+import io.getstream.video.android.core.sounds.CallSoundAndVibrationPlayer
 import io.getstream.video.android.model.User
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.Test
 import java.util.Date
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 /**
@@ -62,10 +67,85 @@ internal class ClientStateTest {
         }
     }
 
-    private fun clientState(): ClientState {
+    @Test
+    fun `removeActiveCall ignores a different instance with the same cid`() {
+        val (state, _) = clientStateWithSoundPlayer()
+        val staleCall = mockCall(type = "default", id = "same-id")
+        val currentCall = mockCall(type = "default", id = "same-id")
+        state.setActiveCall(currentCall)
+
+        state.removeActiveCall(staleCall)
+
+        assertSame(currentCall, state.activeCall.value)
+
+        state.removeActiveCall(currentCall)
+
+        assertNull(state.activeCall.value)
+    }
+
+    @Test
+    fun `removeRingingCall ignores a different instance with the same cid`() {
+        val (state, soundPlayer) = clientStateWithSoundPlayer()
+        val staleCall = mockCall(type = "default", id = "same-id")
+        val currentCall = mockCall(type = "default", id = "same-id")
+        state.addRingingCall(currentCall, RingingState.Incoming())
+
+        state.removeRingingCall(staleCall)
+
+        assertSame(currentCall, state.ringingCall.value)
+        verify(exactly = 0) { soundPlayer.stopCallSound() }
+
+        state.removeRingingCall(currentCall)
+
+        assertNull(state.ringingCall.value)
+        verify(exactly = 1) { soundPlayer.stopCallSound() }
+    }
+
+    @Test
+    fun `transitionToAcceptCall ignores a different instance with the same cid`() {
+        val (state, soundPlayer) = clientStateWithSoundPlayer()
+        val staleCall = mockCall(type = "default", id = "same-id")
+        val currentCall = mockCall(type = "default", id = "same-id")
+        state.addRingingCall(currentCall, RingingState.Incoming())
+
+        state.transitionToAcceptCall(staleCall)
+
+        assertSame(currentCall, state.ringingCall.value)
+        verify(exactly = 0) { soundPlayer.stopCallSound() }
+
+        state.transitionToAcceptCall(currentCall)
+
+        assertNull(state.ringingCall.value)
+        verify(exactly = 1) { soundPlayer.stopCallSound() }
+    }
+
+    private fun clientState(): ClientState = clientStateWithSoundPlayer().first
+
+    private fun clientStateWithSoundPlayer(): Pair<ClientState, CallSoundAndVibrationPlayer> {
+        val soundPlayer = mockk<CallSoundAndVibrationPlayer>(relaxed = true)
+        val configRegistry = mockk<CallServiceConfigRegistry>(relaxed = true)
+        every { configRegistry.get(any()) } returns CallServiceConfig(
+            runCallServiceInForeground = false,
+        )
         val streamVideo = mockk<StreamVideoClient>(relaxed = true)
         every { streamVideo.user } returns User(id = "user-1")
-        return ClientState(streamVideo)
+        every { streamVideo.callSoundAndVibrationPlayer } returns soundPlayer
+        every { streamVideo.callServiceConfigRegistry } returns configRegistry
+        return ClientState(streamVideo) to soundPlayer
+    }
+
+    private fun mockCall(type: String, id: String): Call {
+        val callState = mockk<CallState>(relaxed = true) {
+            every { ringingState } returns kotlinx.coroutines.flow.MutableStateFlow<RingingState>(
+                RingingState.Idle,
+            )
+        }
+        return mockk(relaxed = true) {
+            every { this@mockk.type } returns type
+            every { this@mockk.id } returns id
+            every { this@mockk.cid } returns "$type:$id"
+            every { this@mockk.state } returns callState
+        }
     }
 
     private fun connectedUserFixture(): StreamConnectedUser = StreamConnectedUser(

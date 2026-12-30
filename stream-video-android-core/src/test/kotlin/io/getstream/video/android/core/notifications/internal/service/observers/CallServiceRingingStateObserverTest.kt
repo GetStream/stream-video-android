@@ -36,8 +36,11 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -133,7 +136,7 @@ class CallServiceRingingStateObserverTest {
             call = call,
             soundPlayer = soundPlayer,
             streamVideo = streamVideo,
-            scope = testScope.backgroundScope,
+            scope = testScope,
         )
     }
 
@@ -370,6 +373,36 @@ class CallServiceRingingStateObserverTest {
         advanceUntilIdle()
         advanceTimeBy(100L)
         verify(exactly = 0) { soundPlayer.vibrate(any()) }
+    }
+
+    @Test
+    fun `observe launches collector on the passed scope rather than call scope`() = runTest {
+        val callScope = CoroutineScope(dispatcher + SupervisorJob())
+        val serviceScope = CoroutineScope(dispatcher + SupervisorJob())
+        every { call.scope } returns callScope
+
+        val scopedObserver = CallServiceRingingStateObserver(
+            call = call,
+            soundPlayer = soundPlayer,
+            streamVideo = streamVideo,
+            scope = serviceScope,
+        )
+        scopedObserver.observe { onStopServiceInvoked.add(Unit) }
+        advanceUntilIdle()
+        clearMocks(soundPlayer, answers = false)
+
+        serviceScope.cancel()
+        advanceUntilIdle()
+
+        ringingStateFlow.value = RingingState.Incoming(acceptedByMe = false)
+        advanceUntilIdle()
+
+        verify(exactly = 0) {
+            soundPlayer.vibrate(any())
+            soundPlayer.playCallSound(any(), any())
+        }
+
+        callScope.cancel()
     }
 
     @After

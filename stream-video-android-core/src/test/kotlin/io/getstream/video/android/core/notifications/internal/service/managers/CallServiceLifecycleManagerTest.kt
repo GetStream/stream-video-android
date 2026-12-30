@@ -73,7 +73,7 @@ class CallServiceLifecycleManagerTest {
         Dispatchers.setMain(testDispatcher)
         sut = CallServiceLifecycleManager()
 
-        every { streamVideo.call(any(), any()) } returns call
+        every { streamVideo.findCall(any(), any()) } returns call
         every { call.state } returns callState
         every { callState.ringingState } returns ringingStateFlow
         every { callState.members } returns membersFlow
@@ -219,6 +219,22 @@ class CallServiceLifecycleManagerTest {
         advanceUntilIdle()
 
         verify { streamVideo wasNot Called }
+    }
+
+    @Test
+    fun `endCall does not create a call when the call is not cached`() = testScope.runTest {
+        every { streamVideo.findCall(callId.type, callId.id) } returns null
+        mockkObject(StreamVideo.Companion)
+        every { StreamVideo.instanceOrNull() } returns streamVideo
+
+        sut.endCall(this, callId)
+
+        advanceUntilIdle()
+
+        verify(exactly = 1) { streamVideo.findCall(callId.type, callId.id) }
+        verify(exactly = 0) { streamVideo.call(any(), any()) }
+        verify(exactly = 0) { call.leave(any<CallLeaveReason>()) }
+        coVerify(exactly = 0) { call.reject(any(), any()) }
     }
 
     private fun getCallSuccess(

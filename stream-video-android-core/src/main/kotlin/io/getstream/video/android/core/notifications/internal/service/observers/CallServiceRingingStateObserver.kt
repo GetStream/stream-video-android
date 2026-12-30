@@ -41,7 +41,7 @@ internal class CallServiceRingingStateObserver(
      * Starts observing ringing state changes.
      */
     fun observe(onStopService: () -> Unit) {
-        call.scope.launch {
+        scope.launch {
             call.state.ringingState.collect { state ->
                 logger.i { "Ringing state: $state" }
                 handleRingingState(state, onStopService)

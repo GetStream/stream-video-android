@@ -1428,7 +1428,7 @@ constructor(
         if (payload.containsKey("video")) {
             return payload["video"] == true
         }
-        val call = StreamVideo.instanceOrNull()?.call(callId.type, callId.id)
+        val call = StreamVideo.instanceOrNull()?.findCall(callId.type, callId.id)
         return call?.isVideoEnabled() == true
     }
 }

@@ -22,6 +22,7 @@ import io.getstream.android.push.PushDevice
 import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.log.StreamLog
 import io.getstream.result.Result
+import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.model.EdgeData
 import io.getstream.video.android.core.model.QueriedCalls
 import io.getstream.video.android.core.model.QueriedMembers
@@ -80,6 +81,14 @@ public interface StreamVideo : NotificationHandler {
      * For GetStream Devs: Careful when invoking it during call/service cleanup as it will fill itself in [io.getstream.video.android.core.StreamVideoClient.calls] map
      */
     public fun call(type: String, id: String = ""): Call
+
+    /**
+     * Returns the cached [Call] for [type] and [id] if one exists, or `null` without creating or
+     * caching a new instance. Use this in teardown, notification-dismissal, and read-only paths
+     * where recreating a left call would repopulate the call cache.
+     */
+    @InternalStreamVideoApi
+    public fun findCall(type: String, id: String): Call? = null
 
     /**
      * Queries calls with a given filter predicate and pagination.

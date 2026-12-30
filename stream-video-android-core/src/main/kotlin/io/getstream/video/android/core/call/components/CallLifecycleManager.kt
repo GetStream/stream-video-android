@@ -181,14 +181,15 @@ internal class CallLifecycleManager(
     }
 
     /**
-     * Returns true when this call owns (or may own) process-wide audio routing: either it is the
-     * client's active call, or no call is active (e.g. pre-join preview or failed join). When a
-     * different call is currently active, that call owns [android.media.AudioManager] mode and
-     * audio focus, so this call must not release audio routing on its behalf.
+     * Returns true when this call owns (or may own) process-wide audio routing: either this exact
+     * call instance is the client's active call, or no call is active (e.g. pre-join preview or
+     * failed join). When a different call instance is currently active — even one with the same
+     * cid — that instance owns [android.media.AudioManager] mode and audio focus, so this call
+     * must not release audio routing on its behalf.
      */
     private fun ownsAudioRouting(): Boolean {
         val activeCall = clientImpl.state.activeCall.value
-        return activeCall == null || activeCall.cid == cid
+        return activeCall == null || callRegistry.isSameCall(activeCall)
     }
 
     private fun clearPlayback() {

@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -1501,5 +1502,28 @@ class StreamDefaultNotificationHandlerTest {
         // Then
         assertNotNull(result)
         verify { anyConstructed<NotificationCompat.Builder>().setSmallIcon(any<Int>()) }
+    }
+
+    @Test
+    fun `isVideoCall returns false without creating a call when not cached`() {
+        testHandler = StreamDefaultNotificationHandler(
+            application = mockApplication,
+            notificationManager = mockNotificationManager,
+            notificationPermissionHandler = mockNotificationPermissionHandler,
+            intentResolver = mockIntentResolver,
+            hideRingingNotificationInForeground = false,
+            initialNotificationBuilderInterceptor = mockInitialInterceptor,
+            updateNotificationBuilderInterceptor = mockUpdateInterceptor,
+            permissionChecker = { _, _ -> PackageManager.PERMISSION_GRANTED },
+        )
+        val streamVideo = mockk<StreamVideoClient>(relaxed = true)
+        every { StreamVideo.instanceOrNull() } returns streamVideo
+        every { streamVideo.findCall(testCallId.type, testCallId.id) } returns null
+
+        val result = testHandler.isVideoCall(testCallId, emptyMap())
+
+        assertFalse(result)
+        verify(exactly = 1) { streamVideo.findCall(testCallId.type, testCallId.id) }
+        verify(exactly = 0) { streamVideo.call(any(), any()) }
     }
 }
