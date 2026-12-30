@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.padding(32.dp),
                             call = call,
                             title = "Audio Room Number 05",
-                            // keeps the microphone on when the user leaves the app
+                            // keeps the room visible when the user leaves the app
                             pictureInPictureConfiguration = PictureInPictureConfiguration(
                                 enable = true,
                             ),

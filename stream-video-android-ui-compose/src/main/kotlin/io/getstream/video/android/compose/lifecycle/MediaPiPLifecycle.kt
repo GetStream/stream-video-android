@@ -34,14 +34,19 @@ import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.pip.PictureInPictureConfiguration
 
 /**
- * Register a call media lifecycle that controls camera and microphone depending on lifecycles.
+ * Register a call media lifecycle that controls the camera depending on lifecycles.
  * The default behavior is like so:
  *
- * - camera/microphone will be disabled if the lifecycle is onPaused, and not on the PIP mode.
- * - camera/microphone will be enabled if the lifecycle is onResumed, and not on the PIP mode.
+ * - the camera is paused if the lifecycle is onPaused, and not on the PIP mode.
+ * - the camera is restored if the lifecycle is onResumed, not on the PIP mode, and it is still enabled.
+ * - the microphone and the remote audio are not changed.
  *
- * When Picture-in-Picture is enabled, the activity enters it on pause and the camera and the microphone
- * keep running.
+ * When Picture-in-Picture is enabled, the activity enters it on pause and the camera keeps running.
+ *
+ * Android silences the microphone of an app in background unless a foreground service with the microphone
+ * type is running. The call service provides it when `runCallServiceInForeground` is enabled for the call
+ * type and all the permissions of its service class are granted. The default service class also needs the
+ * camera permission.
  *
  * @param call The call includes states and will be rendered with participants.
  * @param pictureInPictureConfiguration Picture-in-Picture configuration, disabled by default.
@@ -71,8 +76,10 @@ public fun MediaPiPLifecycle(
                 if (activity == currentActivity) {
                     val isInPictureInPicture = context.isInPictureInPictureMode
                     if (!isInPictureInPicture && !pictureInPictureConfiguration.enable) {
-                        call.camera.resume(fromUser = false)
-                        call.microphone.resume(fromUser = false)
+                        // The camera can be turned off, or the call left, while in background.
+                        if (call.camera.isEnabled.value) {
+                            call.camera.resume(fromUser = false)
+                        }
                     }
                 }
             }
@@ -82,7 +89,6 @@ public fun MediaPiPLifecycle(
                     val isInPictureInPicture = context.isInPictureInPictureMode
                     if (!isInPictureInPicture && !pictureInPictureConfiguration.enable) {
                         call.camera.pause(fromUser = false)
-                        call.microphone.pause(fromUser = false)
                     } else if (!isInPictureInPicture) {
                         Handler(Looper.getMainLooper()).post {
                             try {

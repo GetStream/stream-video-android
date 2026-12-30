@@ -113,8 +113,9 @@ import kotlinx.coroutines.delay
  * @param videoOverlayContent Content is shown that will be drawn over the [videoContent], excludes [controlsContent].
  * @param controlsContent Content is shown that allows users to trigger different actions to control a joined call.
  * @param pictureInPictureConfiguration Picture-in-Picture configuration, disabled by default. When
- * disabled, the camera and the microphone are paused while the activity is paused. When enabled, the
- * activity has to declare `android:supportsPictureInPicture="true"`.
+ * disabled, the camera is paused while the activity is paused and the audio keeps running, see
+ * [MediaPiPLifecycle]. When enabled, the activity has to declare
+ * `android:supportsPictureInPicture="true"`.
  * @param pictureInPictureContent Content shown when the user enters Picture in Picture mode, if it's been enabled in the app.
  * @param closedCaptionUi You can pass your composable lambda here to render Closed Captions
  * @param videoModerationBlurUi You can pass your composable lambda here to render your own UI on top of Blurry video

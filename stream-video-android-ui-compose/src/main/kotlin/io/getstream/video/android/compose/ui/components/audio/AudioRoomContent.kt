@@ -61,8 +61,9 @@ import io.getstream.video.android.core.pip.PictureInPictureConfiguration
  * @param onBackPressed Handler for the system back press. When it is not passed and Picture-in-Picture is
  * disabled, no back handler is registered and the host handles back.
  * @param pictureInPictureConfiguration Picture-in-Picture configuration, disabled by default. When
- * disabled, the microphone is paused while the activity is paused. When enabled, the activity has to
- * declare `android:supportsPictureInPicture="true"`.
+ * disabled, the audio keeps running while the activity is paused, see [MediaPiPLifecycle] for what the
+ * microphone needs in background. When enabled, the activity has to declare
+ * `android:supportsPictureInPicture="true"`.
  * @param pictureInPictureContent Content shown when the user enters Picture in Picture mode, if it's been enabled in the app.
  * @param audioContent Content is shown by rendering audio when we're connected to a call successfully.
  */
