@@ -137,7 +137,6 @@ import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.WebsocketReconnectStrategy
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 @Deprecated(
@@ -325,29 +324,43 @@ public class Call(
      */
     private val eglLock = Any()
     private var eglBaseOrNull: EglBase? = null
+    private var eglUsers = 0
+    private var eglReleaseRequested = false
+    internal var eglBaseFactory: () -> EglBase = { EglBase.create() }
+
     internal val eglBase: EglBase
         get() = synchronized(eglLock) {
-            eglBaseOrNull ?: EglBase.create().also {
+            eglBaseOrNull ?: eglBaseFactory().also {
                 eglBaseOrNull = it
-                eglReleased.set(false)
-                eglReleaseRequested.set(false)
             }
         }
-    private val eglUsers = AtomicInteger(0)
-    private val eglReleaseRequested = AtomicBoolean(false)
-    private val eglReleased = AtomicBoolean(false)
 
-    /** A video renderer started using [eglBase]. Paired with [releaseEglBaseUser]. */
-    internal fun retainEglBase() {
-        eglUsers.incrementAndGet()
-    }
+    /**
+     * Returns the shared [EglBase] for a video renderer, incrementing the active user count only
+     * when [registerRelease] returns true (first init for that view). Returns null once
+     * [requestEglBaseRelease] has run so teardown cannot create a context that is never freed.
+     */
+    internal fun retainEglBaseForRenderer(registerRelease: () -> Boolean): EglBase? =
+        synchronized(eglLock) {
+            if (eglReleaseRequested) return null
+            val base = eglBaseOrNull ?: eglBaseFactory().also { eglBaseOrNull = it }
+            if (registerRelease()) {
+                eglUsers++
+            }
+            base
+        }
 
     /** A video renderer released the child context created from [eglBase]. */
     internal fun releaseEglBaseUser() {
-        val remaining = eglUsers.decrementAndGet()
-        if (remaining <= 0 && eglReleaseRequested.get()) {
-            releaseEglBaseNow()
+        val toRelease = synchronized(eglLock) {
+            eglUsers = (eglUsers - 1).coerceAtLeast(0)
+            if (eglUsers == 0 && eglReleaseRequested) {
+                eglBaseOrNull.also { eglBaseOrNull = null }
+            } else {
+                null
+            }
         }
+        toRelease?.let { safeCall { it.release() } }
     }
 
     /**
@@ -355,20 +368,15 @@ public class Call(
      * context; that renderer releases the root when it detaches.
      */
     internal fun requestEglBaseRelease() {
-        eglReleaseRequested.set(true)
-        if (eglUsers.get() <= 0) {
-            releaseEglBaseNow()
+        val toRelease = synchronized(eglLock) {
+            eglReleaseRequested = true
+            if (eglUsers == 0) {
+                eglBaseOrNull.also { eglBaseOrNull = null }
+            } else {
+                null
+            }
         }
-    }
-
-    private fun releaseEglBaseNow() {
-        if (!eglReleased.compareAndSet(false, true)) return
-        val current = synchronized(eglLock) {
-            val held = eglBaseOrNull
-            eglBaseOrNull = null
-            held
-        } ?: return
-        safeCall { current.release() }
+        toRelease?.let { safeCall { it.release() } }
     }
 
     /** Delegate that restarts ICE when the publisher/subscriber connections drop. */
@@ -639,11 +647,10 @@ public class Call(
         scope = scope,
         sessionManager = sessionManager,
         callAnalytics = callAnalytics,
-        eglBase = { eglBase },
+        retainEglBaseForRenderer = { registerRelease -> retainEglBaseForRenderer(registerRelease) },
         callSessionId = { sessionId },
         hasLeaveStarted = { lifecycle.hasLeaveStarted() },
         withLeaveLock = { block -> lifecycle.withLeaveLock(block) },
-        retainEglBase = { retainEglBase() },
         releaseEglBaseUser = { releaseEglBaseUser() },
     )
 

@@ -317,6 +317,53 @@ class ScreenShareManagerTest {
         assertThat(fixture.status.value).isEqualTo(DeviceStatus.Enabled)
     }
 
+    @Test
+    fun `calling cleanup twice only disposes surfaceTextureHelper and capturer once`() {
+        val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
+        val fixture = fixture(capturer)
+        val helper = field(fixture.manager, "surfaceTextureHelper") as SurfaceTextureHelper
+
+        fixture.manager.enable(Intent("test.PROJECTION"))
+        assertThat(fixture.manager.hasSurfaceTextureHelper()).isTrue()
+
+        fixture.manager.cleanup()
+        assertThat(fixture.manager.hasSurfaceTextureHelper()).isFalse()
+
+        fixture.manager.cleanup()
+
+        verify(exactly = 1) { helper.dispose() }
+        verify(exactly = 1) { capturer.dispose() }
+    }
+
+    @Test
+    fun `cleanup marks surfaceTextureHelper disposed even if dispose throws`() {
+        val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
+        val fixture = fixture(capturer)
+        val helper = field(fixture.manager, "surfaceTextureHelper") as SurfaceTextureHelper
+        every { helper.dispose() } throws RuntimeException("egl error")
+
+        fixture.manager.cleanup()
+        fixture.manager.cleanup()
+
+        assertThat(fixture.manager.hasSurfaceTextureHelper()).isFalse()
+        verify(exactly = 1) { helper.dispose() }
+    }
+
+    @Test
+    fun `enable after mediaManager is released does not start screen share or bind service`() {
+        val capturer = mockk<ScreenCapturerAndroid>(relaxed = true)
+        val fixture = fixture(capturer)
+        val mediaManager = fixture.manager.mediaManager
+        every { mediaManager.isReleased() } returns true
+
+        fixture.manager.enable(Intent("test.PROJECTION"), includeAudio = true)
+
+        assertThat(fixture.status.value).isNotEqualTo(DeviceStatus.Enabled)
+        assertThat(fixture.manager.audioEnabled.value).isFalse()
+        verify(exactly = 0) { capturer.startCapture(any(), any(), any()) }
+        verify(exactly = 0) { fixture.context.bindService(any(), any(), any<Int>()) }
+    }
+
     private fun fixture(capturer: ScreenCapturerAndroid): Fixture {
         val context = mockk<Context>(relaxed = true)
         val mediaManager = mockk<MediaManagerImpl>(relaxed = true)

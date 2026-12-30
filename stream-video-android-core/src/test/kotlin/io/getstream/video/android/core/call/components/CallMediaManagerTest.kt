@@ -462,4 +462,28 @@ class CallMediaManagerTest {
 
         manager.recreatePeerConnectionFactory()
     }
+
+    @Test
+    fun `cleanup disposes the factory even when it holds the shared audio processor`() {
+        val factory = mockk<StreamPeerConnectionFactory>(relaxed = true)
+        every { factory.hasAudioProcessingAttached() } returns true
+        val manager = manager()
+        manager.peerConnectionFactory = factory
+
+        manager.cleanup()
+
+        verify(exactly = 1) { factory.dispose() }
+    }
+
+    @Test
+    fun `calling cleanup twice only disposes the peerConnectionFactory once`() {
+        val factory = mockk<StreamPeerConnectionFactory>(relaxed = true)
+        val manager = manager()
+        manager.peerConnectionFactory = factory
+
+        manager.cleanup()
+        manager.cleanup()
+
+        verify(exactly = 1) { factory.dispose() }
+    }
 }

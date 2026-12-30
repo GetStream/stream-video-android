@@ -393,9 +393,8 @@ internal class CallMediaManager(
      * Flips the wanted audio-processing state, applying it if a factory exists.
      *
      * Goes through [setAudioProcessingEnabled] rather than the factory so a toggle before joining
-     * cannot build one: a factory created there captures the pre-join audio bitrate profile, and
-     * one holding the shared processor is kept rather than released, so the profile would be
-     * pinned for the rest of the call.
+     * cannot build one: a factory created there captures the pre-join audio bitrate profile and
+     * would need to be rebuilt once join supplies the call's settings.
      */
     fun toggleAudioProcessing(): Boolean {
         setAudioProcessingEnabled(!desiredAudioProcessingEnabled)
