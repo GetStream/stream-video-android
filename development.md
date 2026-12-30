@@ -354,4 +354,28 @@ You can release a new SDK version following the steps below:
 1. Increase the [patch number](https://github.com/GetStream/stream-video-android/blob/develop/buildSrc/src/main/kotlin/io/getstream/video/android/Configuration.kt#L9)
 2. Increase the [version code](https://github.com/GetStream/stream-video-android/blob/develop/buildSrc/src/main/kotlin/io/getstream/video/android/Configuration.kt#L11) by 1
 3. Merge them into the `develop` and `main`
-4. [Release on GitHub](https://github.com/GetStream/stream-video-android/releases) with the new version name against the `main` branch. You should make sure the **target branch** is `main`. 
+4. [Release on GitHub](https://github.com/GetStream/stream-video-android/releases) with the new version name against the `main` branch. You should make sure the **target branch** is `main`.
+
+### Playback PCM processing
+
+The core SDK installs `CallRouteMonoMixer` through
+`JavaAudioDeviceModule.Builder.setPlaybackAudioProcessor`. The callback runs synchronously on
+WebRTC's playback thread before `android.media.AudioTrack.write`, after native mixing of remote
+tracks. It receives the current Android track and borrowed interleaved native-endian PCM16.
+The mixer modifies only the supplied valid bytes and retains no PCM buffer or view.
+
+The SDK owns the route and manufacturer policy: Bluetooth SCO is downmixed on every device;
+built-in speaker and earpiece are downmixed on Samsung only in communication mode. Other routes
+retain stereo. Route checks occur once per ten 10 ms buffers, or immediately after track
+recreation. Muted playback bypasses the callback. A processor exception silences that frame and
+disables the processor until the playback thread restarts; following frames play unprocessed.
+
+This change depends on the playback processor API in
+[WebRTC PR #174](https://github.com/GetStream/webrtc/pull/174). The configured
+`156.0.13-SNAPSHOT` coordinate is prospective and must be confirmed and published by the release
+owner before this change is ready to merge. No local AAR substitution is part of the SDK change.
+
+For device validation, compare processor enabled/disabled with distinct left-only and right-only
+signals over SCO, speaker, and earpiece in communication mode; check that A2DP and normal-mode
+speaker retain stereo. Exercise mute, route reconnects, and output recreation. Unit tests do not
+establish how a physical audio driver routes the channels.

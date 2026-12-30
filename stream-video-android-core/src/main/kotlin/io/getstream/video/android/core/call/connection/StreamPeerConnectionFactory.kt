@@ -27,6 +27,7 @@ import androidx.core.content.getSystemService
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.MediaManagerImpl
 import io.getstream.video.android.core.api.SignalServerService
+import io.getstream.video.android.core.call.audio.CallRouteMonoMixer
 import io.getstream.video.android.core.call.components.IncomingAudioPreference
 import io.getstream.video.android.core.call.connection.coding.SelectiveVideoDecoderFactory
 import io.getstream.video.android.core.call.utils.addAndConvertBuffers
@@ -527,6 +528,9 @@ public class StreamPeerConnectionFactory(
 
                 captureTimeNs
             }
+            .setPlaybackAudioProcessor(
+                CallRouteMonoMixer(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager),
+            )
             .setUseStereoOutput(true)
             .createAudioDeviceModule().also {
                 it.setMicrophoneMute(false)

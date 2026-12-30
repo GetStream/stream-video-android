@@ -21,6 +21,12 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven(url = "https://plugins.gradle.org/m2/")
+        // Required until the playback processor API ships in a stable WebRTC artifact.
+        maven("https://snapshots.stream-io-repo.com") {
+            content {
+                includeModule("io.getstream", "stream-video-webrtc-android")
+            }
+        }
         maven("https://stream-io-repo.com") {
             content {
                 // Subgroups too: a convention plugin's marker uses the plugin id as its group.
