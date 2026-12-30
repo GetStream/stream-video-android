@@ -57,6 +57,7 @@ class CallLifecycleManagerTest {
     private lateinit var activeCallFlow: MutableStateFlow<Call?>
     private lateinit var media: CallMediaManager
     private lateinit var callRegistry: ClientCallRegistry
+    private lateinit var thisCall: Call
     private val hlsPlaybackStateFlow = MutableStateFlow<HlsPlaybackState?>(null)
     private val hlsPlaybackErrorFlow = MutableStateFlow<HlsPlaybackError?>(null)
 
@@ -67,7 +68,9 @@ class CallLifecycleManagerTest {
         playbackTypeFlow = MutableStateFlow(PlaybackType.Hls("https://hls.example.com/playlist.m3u8"))
         activeCallFlow = MutableStateFlow(null)
         media = mockk(relaxed = true)
+        thisCall = mockCall("livestream:test-call")
         callRegistry = mockk(relaxed = true)
+        every { callRegistry.isSameCall(any()) } answers { firstArg<Call>() === thisCall }
         every { state._connection } returns MutableStateFlow(RealtimeConnection.Connected)
         every { state._playbackType } returns playbackTypeFlow
         every { state._hlsPlaybackState } returns hlsPlaybackStateFlow
@@ -210,7 +213,7 @@ class CallLifecycleManagerTest {
             val session = mockk<RtcSession>(relaxed = true)
             coEvery { session.sendCallStats(any(), any()) } coAnswers { statsGate.await() }
             sessionManager.setActiveSession(session)
-            activeCallFlow.value = mockCall("livestream:test-call")
+            activeCallFlow.value = thisCall
 
             manager().leave("user")
             // Let the launched coroutine reach sendCallStats() and suspend on statsGate.
@@ -275,7 +278,7 @@ class CallLifecycleManagerTest {
             val session = mockk<RtcSession>(relaxed = true)
             coEvery { session.sendCallStats(any(), any()) } coAnswers { statsGate.await() }
             sessionManager.setActiveSession(session)
-            activeCallFlow.value = mockCall("livestream:test-call")
+            activeCallFlow.value = thisCall
             every { callRegistry.detach() } answers { activeCallFlow.value = null }
 
             manager().leave("user")
@@ -322,8 +325,47 @@ class CallLifecycleManagerTest {
         manager().cleanup()
         verify(exactly = 1) { media.cleanup(releaseAudioRouting = false) }
 
-        activeCallFlow.value = mockCall("livestream:test-call")
+        activeCallFlow.value = thisCall
         manager().cleanup()
         verify(exactly = 1) { media.cleanup(releaseAudioRouting = true) }
     }
+
+    @Test
+    fun `leave does not release audio routing when a newer instance of the same cid is active`() =
+        runTest(testDispatcher) {
+            // Different Call instance with the exact same cid as thisCall.
+            activeCallFlow.value = mockCall("livestream:test-call")
+
+            manager().leave("user")
+            advanceUntilIdle()
+
+            verify(exactly = 0) { media.releaseAudioRouting() }
+            verify(exactly = 1) { media.cleanup(releaseAudioRouting = false) }
+            verify(exactly = 0) { media.cleanup(releaseAudioRouting = true) }
+        }
+
+    @Test
+    fun `deferred cleanup does not release audio routing when a newer instance of the same cid joins during stats`() =
+        runTest(testDispatcher) {
+            val statsGate = CompletableDeferred<Unit>()
+            val session = mockk<RtcSession>(relaxed = true)
+            coEvery { session.sendCallStats(any(), any()) } coAnswers { statsGate.await() }
+            sessionManager.setActiveSession(session)
+            activeCallFlow.value = thisCall
+            every { callRegistry.detach() } answers { activeCallFlow.value = null }
+
+            manager().leave("user")
+            runCurrent()
+
+            verify(exactly = 1) { media.releaseAudioRouting() }
+            // A fresh Call instance for the same cid joins before this instance's deferred cleanup runs.
+            activeCallFlow.value = mockCall("livestream:test-call")
+
+            statsGate.complete(Unit)
+            advanceUntilIdle()
+
+            verify(exactly = 1) { media.releaseAudioRouting() }
+            verify(exactly = 1) { media.cleanup(releaseAudioRouting = false) }
+            verify(exactly = 0) { media.cleanup(releaseAudioRouting = true) }
+        }
 }

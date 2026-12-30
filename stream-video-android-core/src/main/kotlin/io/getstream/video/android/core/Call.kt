@@ -265,15 +265,17 @@ public class Call(
         }
 
         override fun detach() {
-            if (id == client.state.activeCall.value?.id) {
+            if (client.state.activeCall.value === this@Call) {
                 client.state.removeActiveCall(this@Call) // Will also stop CallService
             }
-            if (id == client.state.ringingCall.value?.id) {
+            if (client.state.ringingCall.value === this@Call) {
                 client.state.removeRingingCall(this@Call)
             }
             TelecomCallController(client.context).leaveCall(this@Call)
             clientImpl.onCallCleanUp(this@Call)
         }
+
+        override fun isSameCall(other: Call): Boolean = other === this@Call
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1126,6 +1128,17 @@ public class Call(
 
     fun cleanup() {
         lifecycle.cleanup()
+    }
+
+    /**
+     * Tears down a freshly constructed instance that lost a concurrent [StreamVideoClient.call]
+     * race before being published. Cancels init-time coroutines without initializing lazy media or
+     * EGL resources or touching client-wide registries.
+     */
+    internal fun discardUnpublished() {
+        scope.cancel()
+        state.cleanup()
+        scopeProvider.cleanup()
     }
 
     suspend fun ring(): Result<GetCallResponse> = apiClient.ring()

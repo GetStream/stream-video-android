@@ -29,6 +29,7 @@ import io.mockk.MockKAnnotations
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -63,7 +64,7 @@ class ServiceNotificationRetrieverTest {
         every { mockStreamVideoClient.context } returns mockk(relaxed = true)
 
         call = Call(mockStreamVideoClient, "default", "test-call-123", mockk())
-        every { mockStreamVideoClient.call(testCallId.type, testCallId.id) } returns call
+        every { mockStreamVideoClient.findCall(testCallId.type, testCallId.id) } returns call
     }
 
     // Test notification generation logic
@@ -173,5 +174,28 @@ class ServiceNotificationRetrieverTest {
         // Then - Should handle gracefully and return expected result
         assertNull(result.first) // No notification for remove trigger
         assertEquals(testCallId.getNotificationId(NotificationType.Incoming), result.second)
+    }
+
+    @Test
+    fun `getNotificationPair and getNotificationId do not create a call when not cached`() {
+        every { mockStreamVideoClient.findCall(testCallId.type, testCallId.id) } returns null
+
+        val pair = serviceNotificationRetriever.getNotificationPair(
+            context = context,
+            trigger = TRIGGER_REMOVE_INCOMING_CALL,
+            streamVideo = mockStreamVideoClient,
+            streamCallId = testCallId,
+            intentCallDisplayName = null,
+        )
+        val notificationId = serviceNotificationRetriever.getNotificationId(
+            trigger = TRIGGER_ONGOING_CALL,
+            streamVideo = mockStreamVideoClient,
+            streamCallId = testCallId,
+        )
+
+        assertNull(pair.first)
+        assertEquals(testCallId.getNotificationId(NotificationType.Incoming), pair.second)
+        assertEquals(testCallId.getNotificationId(NotificationType.Ongoing), notificationId)
+        verify(exactly = 0) { mockStreamVideoClient.call(any(), any()) }
     }
 }

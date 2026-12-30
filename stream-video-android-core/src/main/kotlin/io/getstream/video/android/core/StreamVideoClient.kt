@@ -102,6 +102,7 @@ import io.getstream.video.android.core.dispatchers.DispatcherProvider
 import io.getstream.video.android.core.errors.VideoErrorCode
 import io.getstream.video.android.core.filter.Filters
 import io.getstream.video.android.core.filter.toMap
+import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
 import io.getstream.video.android.core.internal.module.restoreCoordinatorRequestContextFromCause
 import io.getstream.video.android.core.logging.LoggingLevel
@@ -182,6 +183,7 @@ import okhttp3.Response
 import retrofit2.HttpException
 import java.io.IOException
 import java.util.*
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 internal const val WAIT_FOR_CONNECTION_ID_TIMEOUT = 5000L
@@ -273,7 +275,7 @@ internal class StreamVideoClient internal constructor(
     private val _events = MutableSharedFlow<VideoEvent>(extraBufferCapacity = 150)
     public override val events: SharedFlow<VideoEvent> = _events.asSharedFlow()
 
-    private var calls = mutableMapOf<String, Call>()
+    private val calls = ConcurrentHashMap<String, Call>()
     private val destroyedCalls = LruCache<Int, Call>(100)
     internal val callSoundAndVibrationPlayer = CallSoundAndVibrationPlayer(context)
 
@@ -306,8 +308,8 @@ internal class StreamVideoClient internal constructor(
             logger.d { "[cleanup] Call updates are required, preserve the instance: ${call.cid}" }
             destroyedCalls.put(call.hashCode(), call)
         }
-        logger.d { "[cleanup] Removing call from cache: ${call.cid}" }
-        calls.remove(call.cid)
+        val removed = calls.remove(call.cid, call)
+        logger.d { "[cleanup] Removing call from cache: ${call.cid}, removed: $removed" }
     }
 
     override fun cleanup() {
@@ -540,12 +542,14 @@ internal class StreamVideoClient internal constructor(
         // Re-watch active calls whenever the coordinator socket (re)connects.
         scope.launch(CoroutineName("init#streamClient.connectionState.collect")) {
             streamClient.connectionState.collect { coreState ->
-                val watchedCalls = calls
-                if (coreState is StreamConnectionState.Connected && watchedCalls.isNotEmpty()) {
-                    val filter = Filters.`in`("cid", watchedCalls.values.map { it.cid }).toMap()
-                    queryCalls(filters = filter, watch = true).also {
-                        if (it is Failure) {
-                            logger.e { "Failed to re-watch calls (${it.value}" }
+                if (coreState is StreamConnectionState.Connected) {
+                    val watchedCids = calls.values.map { it.cid }
+                    if (watchedCids.isNotEmpty()) {
+                        val filter = Filters.`in`("cid", watchedCids).toMap()
+                        queryCalls(filters = filter, watch = true).also {
+                            if (it is Failure) {
+                                logger.e { "Failed to re-watch calls (${it.value}" }
+                            }
                         }
                     }
                 }
@@ -1317,16 +1321,25 @@ internal class StreamVideoClient internal constructor(
 
     override fun call(type: String, id: String): Call {
         val idOrRandom = id.ifEmpty { UUID.randomUUID().toString() }
-
         val cid = "$type:$idOrRandom"
-        return if (calls.contains(cid)) {
-            calls[cid]!!
-        } else {
-            val call = Call(this, type, idOrRandom, user)
-            calls[cid] = call
-            call
+        calls[cid]?.let { return it }
+
+        val created = createCall(type, idOrRandom)
+        val existing = calls.putIfAbsent(cid, created)
+        if (existing != null) {
+            created.discardUnpublished()
+            return existing
         }
+        return created
     }
+
+    @InternalStreamVideoApi
+    override fun findCall(type: String, id: String): Call? {
+        if (id.isEmpty()) return null
+        return calls["$type:$id"]
+    }
+
+    internal fun createCall(type: String, id: String): Call = Call(this, type, id, user)
 
     @OptIn(InternalCoroutinesApi::class)
     suspend fun _selectLocation(): Result<String> {

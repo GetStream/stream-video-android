@@ -30,7 +30,10 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -209,5 +212,52 @@ class CallServiceEventObserverTest {
             streamState.removeRingingCall(call)
             streamVideo.onCallCleanUp(call)
         }
+    }
+
+    @Test
+    fun `connection failure does not clean up when a newer ringing call has the same id`() = runTest {
+        val newerCall = mockk<Call>(relaxed = true) {
+            every { id } returns "call-1"
+        }
+        ringingCallFlow.value = newerCall
+
+        observer.observe(onServiceStop, onRemoveIncoming)
+
+        connectionFlow.value = RealtimeConnection.Failed(Throwable("network"))
+
+        advanceUntilIdle()
+
+        verify(exactly = 0) {
+            streamState.removeRingingCall(any())
+            streamVideo.onCallCleanUp(any())
+        }
+    }
+
+    @Test
+    fun `observe launches collectors on the passed scope rather than call scope`() = runTest {
+        val callScope = CoroutineScope(dispatcher + SupervisorJob())
+        val serviceScope = CoroutineScope(dispatcher + SupervisorJob())
+        every { call.scope } returns callScope
+        ringingCallFlow.value = call
+
+        val scopedObserver = CallServiceEventObserver(call, streamVideo, serviceScope)
+        scopedObserver.observe(onServiceStop, onRemoveIncoming)
+        advanceUntilIdle()
+
+        // Cancelling the passed service scope stops both collectors even while call.scope stays alive.
+        serviceScope.cancel()
+        advanceUntilIdle()
+
+        eventsFlow.emit(CallEndedEvent("", mockk(), mockk(), ""))
+        connectionFlow.value = RealtimeConnection.Failed(Throwable("network"))
+        advanceUntilIdle()
+
+        assertFalse(onServiceStopInvoked)
+        verify(exactly = 0) {
+            streamState.removeRingingCall(any())
+            streamVideo.onCallCleanUp(any())
+        }
+
+        callScope.cancel()
     }
 }

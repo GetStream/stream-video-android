@@ -310,6 +310,7 @@ class AudioModeLeaveReleaseTest : IntegrationTestBase(connectCoordinatorWS = fal
             override fun detach() {
                 clientImpl.state.removeActiveCall(call)
             }
+            override fun isSameCall(other: Call): Boolean = other === call
         }
         lateinit var sessionMonitor: SessionMonitor
         lateinit var connectivityMonitor: CallConnectivityMonitor

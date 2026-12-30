@@ -123,8 +123,9 @@ public class VideoRendererView : VideoTextureViewRenderer {
             val trackType = video.type
 
             // inform the call that we no longer want to render this video track
-            val call = StreamVideo.instance().call(type = streamCallId.type, id = streamCallId.id)
-            call.setVisibility(sessionId, trackType, false, viewportId)
+            StreamVideo.instanceOrNull()
+                ?.findCall(type = streamCallId.type, id = streamCallId.id)
+                ?.setVisibility(sessionId, trackType, false, viewportId)
         }
     }
 }

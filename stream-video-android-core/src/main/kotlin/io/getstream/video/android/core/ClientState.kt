@@ -206,14 +206,12 @@ class ClientState(private val client: StreamVideo) {
     }
 
     internal fun removeActiveCall(call: Call) {
+        val isCurrentActiveCall = activeCall.value === call
         logger.d {
-            "[removeActiveCall] call.id == activeCall.value?.id :${call.id == activeCall.value?.id}"
+            "[removeActiveCall] call === activeCall.value: $isCurrentActiveCall"
         }
-        if (call.id == activeCall.value?.id) {
-            _activeCall.value?.let {
-                maybeStopForegroundService(it)
-            }
-            this._activeCall.value = null
+        if (isCurrentActiveCall && _activeCall.compareAndSet(call, null)) {
+            maybeStopForegroundService(call)
             removeRingingCall(call)
         }
     }
@@ -238,22 +236,19 @@ class ClientState(private val client: StreamVideo) {
     }
 
     fun removeRingingCall(call: Call) {
+        val isCurrentRingingCall = ringingCall.value === call
         logger.d {
-            "[removeRingingCall] call.id == ringingCall.value?.id: ${call.id == ringingCall.value?.id}"
+            "[removeRingingCall] call === ringingCall.value: $isCurrentRingingCall"
         }
-        if (call.id == ringingCall.value?.id) {
+        if (isCurrentRingingCall && _ringingCall.compareAndSet(call, null)) {
             (client as StreamVideoClient).callSoundAndVibrationPlayer.stopCallSound()
-            ringingCall.value?.let {
-                maybeStopForegroundService(it)
-            }
-            _ringingCall.value = null
+            maybeStopForegroundService(call)
         }
     }
 
     internal fun transitionToAcceptCall(call: Call) {
-        if (call.id == ringingCall.value?.id) {
+        if (ringingCall.value === call && _ringingCall.compareAndSet(call, null)) {
             (client as StreamVideoClient).callSoundAndVibrationPlayer.stopCallSound()
-            _ringingCall.value = null
         }
     }
 

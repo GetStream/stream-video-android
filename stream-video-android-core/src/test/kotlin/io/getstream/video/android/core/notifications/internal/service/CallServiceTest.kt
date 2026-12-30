@@ -30,11 +30,13 @@ import androidx.core.content.ContextCompat
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.ClientState
+import io.getstream.video.android.core.RingingState
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.notifications.NotificationHandler.Companion.INTENT_EXTRA_CALL_CID
 import io.getstream.video.android.core.notifications.NotificationHandler.Companion.INTENT_EXTRA_CALL_DISPLAY_NAME
 import io.getstream.video.android.core.notifications.NotificationType
+import io.getstream.video.android.core.notifications.internal.service.CallService.Companion.EXTRA_STOP_SERVICE
 import io.getstream.video.android.core.notifications.internal.service.CallService.Companion.TRIGGER_INCOMING_CALL
 import io.getstream.video.android.core.notifications.internal.service.CallService.Companion.TRIGGER_KEY
 import io.getstream.video.android.core.notifications.internal.service.CallService.Companion.TRIGGER_ONGOING_CALL
@@ -365,6 +367,70 @@ class CallServiceTest {
         assertNull(shadowOf(notificationManager).getNotification(incomingNotificationId))
     }
 
+    @Test
+    fun `isIntentForExpiredCall treats an uncached call as expired without creating it`() {
+        mockkObject(StreamVideo.Companion)
+        every { StreamVideo.instanceOrNull() } returns mockStreamVideoClient
+        every { mockStreamVideoClient.findCall(testCallId.type, testCallId.id) } returns null
+
+        val intent = Intent().apply {
+            putExtra(INTENT_EXTRA_CALL_CID, testCallId)
+            putExtra(EXTRA_STOP_SERVICE, true)
+        }
+
+        val result = callService.onStartCommand(intent, 0, 1)
+
+        assertEquals(android.app.Service.START_NOT_STICKY, result)
+        verify(exactly = 1) { mockStreamVideoClient.findCall(testCallId.type, testCallId.id) }
+        verify(exactly = 0) { mockStreamVideoClient.call(any(), any()) }
+    }
+
+    @Test
+    fun `isIntentForExpiredCall returns false when a cached call is still ringing`() {
+        val ringingState = mockk<CallState>(relaxed = true) {
+            every { ringingState } returns MutableStateFlow<RingingState>(RingingState.Incoming())
+        }
+        val cachedCall = mockk<Call>(relaxed = true) {
+            every { state } returns ringingState
+        }
+        mockkObject(StreamVideo.Companion)
+        every { StreamVideo.instanceOrNull() } returns mockStreamVideoClient
+        every { mockStreamVideoClient.findCall(testCallId.type, testCallId.id) } returns cachedCall
+
+        val intent = Intent().apply {
+            putExtra(INTENT_EXTRA_CALL_CID, testCallId)
+            putExtra(EXTRA_STOP_SERVICE, true)
+        }
+
+        assertFalse(callService.isIntentForExpiredCallForTest(intent))
+        verify(exactly = 0) { mockStreamVideoClient.call(any(), any()) }
+    }
+
+    @Test
+    fun `TRIGGER_REMOVE_INCOMING_CALL cancels notification without creating an uncached call`() {
+        callService.attachContext(context)
+        mockkObject(StreamVideo.Companion)
+        every { StreamVideo.instanceOrNull() } returns mockStreamVideoClient
+        every { mockStreamVideoClient.findCall(testCallId.type, testCallId.id) } returns null
+
+        val incomingNotificationId = testCallId.getNotificationId(NotificationType.Incoming)
+        val notificationManager =
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.notify(incomingNotificationId, Notification())
+
+        val intent = Intent().apply {
+            putExtra(INTENT_EXTRA_CALL_CID, testCallId)
+            putExtra(TRIGGER_KEY, TRIGGER_REMOVE_INCOMING_CALL)
+        }
+
+        val result = callService.onStartCommand(intent, 0, 1)
+
+        assertEquals(android.app.Service.START_NOT_STICKY, result)
+        assertNull(shadowOf(notificationManager).getNotification(incomingNotificationId))
+        verify(exactly = 1) { mockStreamVideoClient.findCall(testCallId.type, testCallId.id) }
+        verify(exactly = 0) { mockStreamVideoClient.call(any(), any()) }
+    }
+
     private fun mockCall(route: ServiceRoute): Call {
         val callState = mockk<CallState>(relaxed = true) {
             every { serviceRoute } returns MutableStateFlow(route)
@@ -427,4 +493,13 @@ private fun CallService.removeIncomingCallForTest(call: Call) {
     )
     method.isAccessible = true
     method.invoke(this, call)
+}
+
+private fun CallService.isIntentForExpiredCallForTest(intent: Intent?): Boolean {
+    val method = CallService::class.java.getDeclaredMethod(
+        "isIntentForExpiredCall",
+        Intent::class.java,
+    )
+    method.isAccessible = true
+    return method.invoke(this, intent) as Boolean
 }

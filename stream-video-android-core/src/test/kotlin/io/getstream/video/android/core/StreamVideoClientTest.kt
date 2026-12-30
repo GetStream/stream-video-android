@@ -57,6 +57,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -71,11 +72,17 @@ import retrofit2.HttpException
 import retrofit2.Response
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -299,7 +306,8 @@ class StreamVideoClientTest {
 
         client::class.java.getDeclaredField("calls").apply {
             isAccessible = true
-            set(client, mutableMapOf("video:123" to call))
+            @Suppress("UNCHECKED_CAST")
+            (get(client) as ConcurrentHashMap<String, Call>)["video:123"] = call
         }
 
         client.propagateEventToCall("video:123", event)
@@ -982,6 +990,163 @@ class StreamVideoClientTest {
         assertEquals(-1, error.serverErrorCode)
         assertEquals(500, error.statusCode)
         assertSame(exception, error.cause)
+    }
+
+    @Test
+    fun `findCall returns null without creating when call is not cached`() {
+        val harness = prepareClient()
+
+        assertNull(harness.client.findCall("default", "missing-id"))
+        assertNull(harness.client.findCall("default", ""))
+        // Second lookup still returns null: nothing was cached by the miss.
+        assertNull(harness.client.findCall("default", "missing-id"))
+    }
+
+    @Test
+    fun `findCall returns the cached call when present`() {
+        val harness = prepareClient()
+
+        val created = harness.client.call("default", "room-1")
+
+        assertSame(created, harness.client.findCall("default", "room-1"))
+    }
+
+    @Test
+    fun `onCallCleanUp removes only when the cached instance matches identity`() {
+        val harness = prepareClient()
+        val first = harness.client.call("default", "room-1")
+
+        harness.client.onCallCleanUp(first)
+        assertNull(harness.client.findCall("default", "room-1"))
+
+        val second = harness.client.call("default", "room-1")
+        assertNotSame(first, second)
+
+        // A stale cleanup for the old instance must not evict the newer instance.
+        harness.client.onCallCleanUp(first)
+        assertSame(second, harness.client.findCall("default", "room-1"))
+
+        // Cleanup for the current instance removes it.
+        harness.client.onCallCleanUp(second)
+        assertNull(harness.client.findCall("default", "room-1"))
+    }
+
+    @Test
+    fun `concurrent call creation for the same cid returns one instance and discards the loser`() {
+        val harness = prepareClient()
+        val clientSpy = harness.client
+        val bothInConstructor = CountDownLatch(2)
+        val allowFinish = CountDownLatch(1)
+        val createdInstances = java.util.Collections.synchronizedList(mutableListOf<Call>())
+
+        every { clientSpy.createCall("default", "race-room") } answers {
+            val instance = callOriginal()
+            createdInstances.add(instance)
+            bothInConstructor.countDown()
+            assertTrue(
+                allowFinish.await(5, TimeUnit.SECONDS),
+                "timed out waiting for both threads to construct a Call",
+            )
+            instance
+        }
+
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val firstFuture = executor.submit<Call> { clientSpy.call("default", "race-room") }
+            val secondFuture = executor.submit<Call> { clientSpy.call("default", "race-room") }
+
+            assertTrue(
+                bothInConstructor.await(5, TimeUnit.SECONDS),
+                "both threads should enter Call construction without blocking on a map lock",
+            )
+            allowFinish.countDown()
+
+            val firstResult = firstFuture.get(5, TimeUnit.SECONDS)
+            val secondResult = secondFuture.get(5, TimeUnit.SECONDS)
+
+            assertSame(firstResult, secondResult)
+            assertSame(firstResult, clientSpy.findCall("default", "race-room"))
+            assertEquals(2, createdInstances.size)
+
+            val loser = createdInstances.first { it !== firstResult }
+            assertFalse(loser.scope.isActive, "losing candidate's scope must be cancelled")
+            assertTrue(firstResult.scope.isActive, "winning instance's scope must remain active")
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `call construction does not hold a map lock against nested cache access`() {
+        val harness = prepareClient()
+        val clientSpy = harness.client
+        val invoked = AtomicInteger(0)
+
+        every { clientSpy.createCall("default", "outer") } answers {
+            if (invoked.incrementAndGet() == 1) {
+                // Inside computeIfAbsent this would throw IllegalStateException("Recursive update")
+                // or deadlock on the same bucket.
+                val nested = clientSpy.call("default", "inner")
+                assertSame(nested, clientSpy.findCall("default", "inner"))
+            }
+            callOriginal()
+        }
+
+        val outer = clientSpy.call("default", "outer")
+
+        assertSame(outer, clientSpy.findCall("default", "outer"))
+    }
+
+    @Test
+    fun `concurrent call and onCallCleanUp across threads do not fail`() {
+        val harness = prepareClient()
+        val threads = 4
+        val iterations = 100
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(threads)
+        try {
+            val futures = (0 until threads).map { threadIdx ->
+                executor.submit {
+                    assertTrue(start.await(5, TimeUnit.SECONDS))
+                    for (i in 0 until iterations) {
+                        val id = "room-${i % 10}"
+                        val call = harness.client.call("default", id)
+                        harness.client.findCall("default", id)
+                        if ((i + threadIdx) % 2 == 0) {
+                            harness.client.onCallCleanUp(call)
+                        }
+                    }
+                }
+            }
+            start.countDown()
+            futures.forEach { it.get(10, TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `stale Call detach does not clear a newer active or ringing Call with the same cid`() {
+        val harness = prepareClient()
+        val client = harness.client
+        val first = client.call("default", "room-1")
+        client.onCallCleanUp(first)
+        val second = client.call("default", "room-1")
+        client.state.setActiveCall(second)
+        client.state.addRingingCall(second, RingingState.Incoming())
+
+        val registryField = Call::class.java.getDeclaredField("callRegistry").apply {
+            isAccessible = true
+        }
+        val firstRegistry =
+            registryField.get(
+                first,
+            ) as io.getstream.video.android.core.call.components.ClientCallRegistry
+        firstRegistry.detach()
+
+        assertSame(second, client.state.activeCall.value)
+        assertSame(second, client.state.ringingCall.value)
+        assertSame(second, client.findCall("default", "room-1"))
     }
 
     private fun httpException(code: Int, reason: String, body: String): HttpException {
