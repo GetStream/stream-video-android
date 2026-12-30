@@ -76,7 +76,10 @@ public data class JoinCallRequest (
     public val playbackCapabilities: List<String>? = emptyList(),
 
     @Json(name = "unified_session_id")
-    public val unifiedSessionId: String? = null
+    public val unifiedSessionId: String? = null,
+
+    @Json(name = "ring_id")
+    public val ringId: String? = null
 )
 {
     

@@ -28,6 +28,8 @@ import io.getstream.video.android.core.call.scope.ScopeProvider
 import io.getstream.video.android.core.model.PlaybackType
 import io.getstream.video.android.core.utils.AtomicUnitCall
 import io.getstream.video.android.core.utils.safeCall
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 
@@ -58,6 +60,8 @@ internal class CallLifecycleManager(
     private val connectivityMonitor: () -> CallConnectivityMonitor,
     private val type: String,
     private val id: String,
+    private val onLeaveStarted: () -> Unit = {},
+    private val onCleanup: () -> Unit = {},
 ) {
     private val logger by taggedLogger("Call:LifecycleManager:$type:$id")
 
@@ -94,6 +98,16 @@ internal class CallLifecycleManager(
      */
     fun hasLeaveStarted(): Boolean = atomicLeave.hasBeenCalled
 
+    /** Result of the in-flight or completed [end] request, or null if it never returned. */
+    @Volatile
+    private var completedEndCall: Result<Unit>? = null
+
+    fun endCallResult(): Result<Unit>? = completedEndCall
+
+    fun recordEndCallResult(result: Result<Unit>) {
+        completedEndCall = result
+    }
+
     /**
      * Runs [block] without interleaving it with [leave]. Playback install uses this: it does not
      * suspend, so cancelling the call scope cannot stop it from running after leave has started.
@@ -111,6 +125,11 @@ internal class CallLifecycleManager(
     }
 
     private fun internalLeave(reason: CallLeaveReason) = atomicLeave {
+        // Clear accept caches under the same lock as the post-accept cache writes, so a
+        // finishing accept cannot repopulate them after leave has started.
+        synchronized(leaveLock) {
+            onLeaveStarted()
+        }
         // Barrier only, see [leaveLock]: waits out a grant that is mid-install.
         synchronized(leaveLock) { }
         stopConnectionMonitors()
@@ -118,6 +137,8 @@ internal class CallLifecycleManager(
         sessionMonitor().cancelSfuObservers()
         state._connection.value = RealtimeConnection.Disconnected
         clearPlayback()
+        // The ring this call answered is over once the call is left; a later ring brings its own id.
+        state.clearRingId()
         logger.v { "[leave] #ringing; call_id = $id" }
         if (isDestroyed) {
             logger.w { "[leave] #ringing; Call already destroyed, ignoring" }
@@ -155,21 +176,30 @@ internal class CallLifecycleManager(
 
     /** ends the call for yourself as well as other users */
     suspend fun end(): Result<Unit> {
-        // end the call for everyone
-        val result = clientImpl.endCall(type, id)
-        // cleanup
-        leave(
-            CallLeaveReason.SdkDriven(
-                cause = SdkCause.END_CALL,
-                message = "CALL_ENDED", // Call ended by local user
-            ),
-        )
-        return result
+        // Local leave must still run if the end request is cancelled. apiCall rethrows
+        // CancellationException, and skipping leave would keep capture and audio routing up.
+        try {
+            completedEndCall = null
+            val result = clientImpl.endCall(type, id)
+            // apiCall can turn cancellation into Result.Failure. Do not record that as a
+            // completed end request, or the client-side retry will skip the second endCall.
+            currentCoroutineContext().ensureActive()
+            completedEndCall = result
+            return result
+        } finally {
+            leave(
+                CallLeaveReason.SdkDriven(
+                    cause = SdkCause.END_CALL,
+                    message = "CALL_ENDED", // Call ended by local user
+                ),
+            )
+        }
     }
 
     fun cleanup() {
         // monitor.stop()
         state.cleanup()
+        onCleanup()
         sessionManager.session.value?.cleanup()
         shutDownJobs()
         statsReporter.stop()

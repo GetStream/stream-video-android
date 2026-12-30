@@ -49,7 +49,10 @@ public data class CreateDeviceRequest (
     public val pushProviderName: String? = null,
 
     @Json(name = "voip_token")
-    public val voipToken: Boolean? = null
+    public val voipToken: Boolean? = null,
+
+    @Json(name = "id_type")
+    public val idType: IdType? = null
 )
 {
     
@@ -87,5 +90,36 @@ public data class CreateDeviceRequest (
                 writer.value(value?.value)
             }
         }
-    }    
+    }
+    /**
+    * IdType Enum
+    */
+    public sealed class IdType(public val value: String) {
+            override fun toString(): String = value
+
+            public companion object {
+                public fun fromString(s: String): IdType = when (s) {
+                    "fid" -> Fid
+                    "token" -> Token
+                    else -> Unknown(s)
+                }
+            }
+            public object Fid : IdType("fid")
+            public object Token : IdType("token")
+            public data class Unknown(val unknownValue: String) : IdType(unknownValue)
+
+
+        public class IdTypeAdapter : JsonAdapter<IdType>() {
+            @FromJson
+            override fun fromJson(reader: JsonReader): IdType? {
+                val s = reader.nextString() ?: return null
+                return IdType.fromString(s)
+            }
+
+            @ToJson
+            override fun toJson(writer: JsonWriter, value: IdType?) {
+                writer.value(value?.value)
+            }
+        }
+    }
 }

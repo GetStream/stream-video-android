@@ -73,6 +73,7 @@ import io.getstream.android.video.api.generated.models.MuteUsersResponse
 import io.getstream.android.video.api.generated.models.OwnCapability
 import io.getstream.android.video.api.generated.models.PermissionRequestEvent
 import io.getstream.android.video.api.generated.models.QueryCallMembersResponse
+import io.getstream.android.video.api.generated.models.RingCallResponse
 import io.getstream.android.video.api.generated.models.StartHLSBroadcastingResponse
 import io.getstream.android.video.api.generated.models.StopLiveResponse
 import io.getstream.android.video.api.generated.models.TranscriptionSettingsResponse.ClosedCaptionMode
@@ -736,6 +737,44 @@ public class CallState(
      */
     private var selfRejectAlias: String? = null
     internal var acceptedOnThisDevice: Boolean = false
+
+    /**
+     * Id of the latest ring of this call seen on this device: from a `call.ring` event, a ring
+     * push, or the response to [Call.ring], [Call.create] or [Call.join] with `ring = true`.
+     * Sent back on accept, reject and join so the backend can tell which ring they answer.
+     * A newer ring replaces it, a newer `call.ring` event without an id clears it, and leaving
+     * the call clears it. A ring push without an id leaves it alone. The id is best-effort:
+     * without one the backend answers the newest pending ring.
+     */
+    @Volatile
+    private var currentRingId: String? = null
+
+    /** The ring id to send with accept, reject and join, or null when no ring is known. */
+    internal fun ringId(): String? = currentRingId
+
+    /**
+     * Records the id from a response to a ringing request. A null or blank id means no ring was
+     * sent, so the known id stays.
+     */
+    internal fun updateRingId(ringId: String?) {
+        if (ringId.isNullOrBlank()) return
+        if (currentRingId != ringId) {
+            logger.d { "[updateRingId] #ringing; ringId: $ringId" }
+        }
+        currentRingId = ringId
+    }
+
+    /**
+     * Records a newer ring of this call (a `call.ring` event or ring push). A ring without an id
+     * clears the known one: sending no id is safe, sending an older ring's id is not.
+     */
+    internal fun onRingReceived(ringId: String?) {
+        if (ringId.isNullOrBlank()) clearRingId() else updateRingId(ringId)
+    }
+
+    internal fun clearRingId() {
+        currentRingId = null
+    }
 
     /**
      * This [ClosedCaptionManager] is responsible for handling closed captions during the call.
@@ -2162,6 +2201,8 @@ public class CallState(
     }
 
     fun updateFromResponse(response: GetOrCreateCallResponse) {
+        // Set only when this request rang the members (`ring = true`).
+        updateRingId(response.ringId)
         getOrCreateMembers(response.members, updateRingingState = false)
         _ownCapabilities.value = response.ownCapabilities
         applyCallResponse(response.call)
@@ -2187,10 +2228,17 @@ public class CallState(
     }
 
     fun updateFromResponse(response: JoinCallResponse) {
+        // Set only when this join rang the members (`ring = true`).
+        updateRingId(response.ringId)
         _ownCapabilities.value = response.ownCapabilities
         getOrCreateMembers(response.members, updateRingingState = false)
         applyCallResponse(response.call)
         publishServerSnapshot()
+    }
+
+    /** The response to `ring(RingCallRequest)` carries only the id of the ring it sent. */
+    internal fun updateFromResponse(response: RingCallResponse) {
+        updateRingId(response.ringId)
     }
 
     fun getMember(userId: String): MemberState? {
@@ -2385,6 +2433,8 @@ public class CallState(
         outgoingTelecomRegistration = null
         activeStateGate.cleanup()
         cancelTimeout()
+        callJoinInterceptor = null
+        callJoinInterceptorProvider = null
     }
 
     internal fun updateServiceRoute(route: ServiceRoute) {

@@ -29,6 +29,8 @@ import io.getstream.android.core.api.model.value.StreamUserId
 import io.getstream.android.core.api.socket.listeners.StreamClientListener
 import io.getstream.android.core.api.subscribe.StreamSubscription
 import io.getstream.android.push.PushDevice
+import io.getstream.android.push.PushDeviceIdType
+import io.getstream.android.video.api.generated.models.AcceptCallRequest
 import io.getstream.android.video.api.generated.models.AcceptCallResponse
 import io.getstream.android.video.api.generated.models.BlockUserRequest
 import io.getstream.android.video.api.generated.models.BlockUserResponse
@@ -144,9 +146,11 @@ import io.getstream.video.android.core.utils.toQueriedMembers
 import io.getstream.video.android.core.utils.toUser
 import io.getstream.video.android.model.ApiKey
 import io.getstream.video.android.model.Device
+import io.getstream.video.android.model.StreamCallId
 import io.getstream.video.android.model.User
 import io.getstream.video.android.model.UserType
 import io.getstream.webrtc.ManagedAudioProcessingFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -370,7 +374,18 @@ internal class StreamVideoClient internal constructor(
      * @see StreamVideo.createDevice
      */
     override suspend fun createDevice(pushDevice: PushDevice): Result<Device> {
-        return streamNotificationManager.createDevice(pushDevice)
+        // The SDK can register an installation ID before Firebase Messaging knows it, and a push sent in that window
+        // makes the backend disable the device. Firebase delivers the installation ID here once it knows it.
+        val skipIfRegistered = pushDevice.idType != PushDeviceIdType.FID
+        // Wait for the guest setup, so the device is registered for the guest user.
+        try {
+            guestUserJob?.await()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            return Failure(Error.ThrowableError("Guest user setup failed", e))
+        }
+        return streamNotificationManager.createDevice(pushDevice, skipIfRegistered)
     }
 
     /**
@@ -434,6 +449,8 @@ internal class StreamVideoClient internal constructor(
             val contextual = e.restoreCoordinatorRequestContextFromCause()
             logger.e(contextual) { "[apiCall] IO error: ${contextual.message}" }
             Failure(Error.ThrowableError("Safe call failed with ${contextual.message}", contextual))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.e(e) { "[apiCall] Exception occurred: ${e.message}" }
             Failure(Error.ThrowableError("Safe call failed with ${e.message}", e))
@@ -691,6 +708,10 @@ internal class StreamVideoClient internal constructor(
     internal fun fireEvent(event: VideoEvent, cid: String = "") {
         logger.d { "Event received $event" }
 
+        // Before the busy check: a ring dropped because this user is busy is still rejected,
+        // and that reject has to name the ring it answers.
+        if (event is CallRingEvent) recordRingId(event.callCid, event.ringId)
+
         if (!shouldProcessEvent(event)) return
 
         propagateEventToClientState(event)
@@ -708,6 +729,20 @@ internal class StreamVideoClient internal constructor(
         propagateEventToCall(selectedCid, event)
 
         deliverToDestroyedCalls(event)
+    }
+
+    /**
+     * Records a newer ring of a call (a `call.ring` event or ring push), so that accept, reject
+     * and join can send its id back. A ring without an id clears the id of an older ring, and
+     * creates no call object for it. A ring push without an id is not recorded at all.
+     */
+    internal fun recordRingId(callCid: String, ringId: String?) {
+        val streamCallId = StreamCallId.fromCallCid(callCid)
+        if (ringId.isNullOrBlank()) {
+            calls[streamCallId.cid]?.state?.onRingReceived(null)
+        } else {
+            call(streamCallId.type, streamCallId.id).state.onRingReceived(ringId)
+        }
     }
 
     internal fun shouldProcessEvent(event: VideoEvent): Boolean {
@@ -936,6 +971,7 @@ internal class StreamVideoClient internal constructor(
         e2ee: Boolean? = null,
         playbackCapabilities: List<String>? = null,
         unifiedSessionId: String? = null,
+        ringId: String? = null,
     ): Result<JoinCallResponse> {
         val joinCallRequest = JoinCallRequest(
             create = create,
@@ -955,6 +991,7 @@ internal class StreamVideoClient internal constructor(
             hintHighScaleLivestreamPublisher = hintHighScaleLivestreamPublisher,
             playbackCapabilities = playbackCapabilities,
             unifiedSessionId = unifiedSessionId,
+            ringId = ringId,
         )
 
         val result = apiCall {
@@ -1361,9 +1398,22 @@ internal class StreamVideoClient internal constructor(
         }
     }
 
-    internal suspend fun accept(type: String, id: String): Result<AcceptCallResponse> {
+    /**
+     * Accepts a ring. With a [ringId] the request names the ring being answered. Without one the
+     * request has no body, as before ring ids existed, and the backend picks the newest pending
+     * ring for this user.
+     */
+    internal suspend fun accept(
+        type: String,
+        id: String,
+        ringId: String? = null,
+    ): Result<AcceptCallResponse> {
         return apiCall {
-            coordinatorConnectionModule.api.acceptCall(type, id)
+            if (ringId == null) {
+                coordinatorConnectionModule.api.acceptCall(type, id)
+            } else {
+                coordinatorConnectionModule.api.acceptCall(type, id, AcceptCallRequest(ringId))
+            }
         }
     }
 
@@ -1371,9 +1421,14 @@ internal class StreamVideoClient internal constructor(
         type: String,
         id: String,
         reason: RejectReason? = null,
+        ringId: String? = null,
     ): Result<RejectCallResponse> {
         return apiCall {
-            coordinatorConnectionModule.api.rejectCall(type, id, RejectCallRequest(reason?.alias))
+            coordinatorConnectionModule.api.rejectCall(
+                type,
+                id,
+                RejectCallRequest(reason = reason?.alias, ringId = ringId),
+            )
         }
     }
 

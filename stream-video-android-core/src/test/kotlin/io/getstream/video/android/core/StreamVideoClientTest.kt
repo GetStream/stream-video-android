@@ -24,6 +24,9 @@ import io.getstream.android.core.api.model.connection.StreamConnectionState
 import io.getstream.android.core.api.model.value.StreamToken
 import io.getstream.android.core.api.socket.listeners.StreamClientListener
 import io.getstream.android.core.api.subscribe.StreamSubscription
+import io.getstream.android.push.PushDevice
+import io.getstream.android.push.PushDeviceIdType
+import io.getstream.android.push.PushProvider
 import io.getstream.android.video.api.generated.models.CallAcceptedEvent
 import io.getstream.android.video.api.generated.models.CallRingEvent
 import io.getstream.android.video.api.generated.models.CallSessionStartedEvent
@@ -42,6 +45,7 @@ import io.getstream.video.android.core.notifications.internal.StreamNotification
 import io.getstream.video.android.core.socket.common.token.TokenRepository
 import io.getstream.video.android.core.sounds.RingingCallVibrationConfig
 import io.getstream.video.android.core.sounds.RingingConfig
+import io.getstream.video.android.model.Device
 import io.getstream.video.android.model.User
 import io.getstream.video.android.model.UserType
 import io.mockk.coEvery
@@ -447,6 +451,54 @@ class StreamVideoClientTest {
     }
 
     @Test
+    fun `apiCall rethrows cancellation instead of wrapping it as Failure`() = runTest {
+        val thrown = runCatching {
+            client.apiCall<String> {
+                throw kotlinx.coroutines.CancellationException("Job was cancelled")
+            }
+        }.exceptionOrNull()
+        assertTrue(
+            thrown is kotlinx.coroutines.CancellationException,
+            "expected cancellation, got $thrown",
+        )
+    }
+
+    @Test
+    fun `apiCall rethrows cancellation while the request is suspended`() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val hold = CompletableDeferred<String>()
+        val running = async {
+            client.apiCall {
+                started.complete(Unit)
+                hold.await()
+            }
+        }
+        started.await()
+        // Cancel the inner wait, not the outer Deferred. Cancelling the Deferred makes
+        // await() throw even if apiCall swallowed the CancellationException as Failure.
+        hold.cancel()
+        val thrown = runCatching { running.await() }.exceptionOrNull()
+        assertTrue(
+            thrown is kotlinx.coroutines.CancellationException,
+            "expected cancellation while suspended, got $thrown",
+        )
+    }
+
+    // The guest token is loaded by the token provider while the socket connects, so a failed
+    // guest setup reaches connectAsync as a failed connect. It must become Result.Failure.
+    // Failing the Deferred instead escapes the caller, which then reports init as successful.
+    @Test
+    fun `connectAsync returns failure when guest setup failed`() = runTest {
+        val harness = prepareClient(user = User(id = "guest-1", type = UserType.Guest))
+        coEvery { harness.streamClient.connect() } returns
+            Result.failure(IllegalStateException("Failed to create guest user"))
+
+        val result = harness.client.connectAsync().await()
+
+        assertTrue(result is Failure, "expected Failure, got $result")
+    }
+
+    @Test
     fun `apiCall includes endpoint from interceptor error when OkHttp reports call timeout`() = runTest {
         val intercepted = InterruptedIOException(
             "HEAD hint.stream-io-video.com/ failed: request interrupted — Canceled",
@@ -515,6 +567,86 @@ class StreamVideoClientTest {
         guestJob.complete(Unit)
         registerJob.join()
         coVerify(exactly = 1) { notificationManager.registerPushDevice() }
+    }
+
+    @Test
+    fun `createDevice does not let an FID device be skipped`() = runTest {
+        val notificationManager = client.streamNotificationManager
+        val fidDevice = PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID)
+        val registered = Success(Device("fid1", "firebase", "firebase"))
+        coEvery { notificationManager.createDevice(any(), any()) } returns registered
+
+        val result = client.createDevice(fidDevice)
+
+        assertEquals(registered, result)
+        coVerify { notificationManager.createDevice(fidDevice, skipIfRegistered = false) }
+    }
+
+    @Test
+    fun `createDevice lets a token device be skipped`() = runTest {
+        val notificationManager = client.streamNotificationManager
+        val tokenDevice = PushDevice("token", PushProvider.FIREBASE, "firebase")
+        coEvery { notificationManager.createDevice(any(), any()) } returns
+            Success(Device("token", "firebase", "firebase"))
+
+        client.createDevice(tokenDevice)
+
+        coVerify { notificationManager.createDevice(tokenDevice, skipIfRegistered = true) }
+    }
+
+    @Test
+    fun `createDevice waits for guestUserJob to complete before registering`() = runTest {
+        val notificationManager = client.streamNotificationManager
+        coEvery { notificationManager.createDevice(any(), any()) } returns
+            Success(Device("fid1", "firebase", "firebase"))
+        val guestJob = CompletableDeferred<Unit>()
+        client.guestUserJob = guestJob
+
+        val createJob = launch {
+            client.createDevice(
+                PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID),
+            )
+        }
+
+        runCurrent()
+        coVerify(exactly = 0) { notificationManager.createDevice(any(), any()) }
+
+        guestJob.complete(Unit)
+        createJob.join()
+        coVerify(exactly = 1) { notificationManager.createDevice(any(), any()) }
+    }
+
+    @Test
+    fun `createDevice returns a failure without registering when the guest setup failed`() = runTest {
+        val notificationManager = client.streamNotificationManager
+        client.guestUserJob = CompletableDeferred<Unit>().apply {
+            completeExceptionally(IllegalStateException("Failed to create guest user"))
+        }
+
+        val result = client.createDevice(
+            PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID),
+        )
+
+        assertTrue(result is Failure, "expected Failure, got $result")
+        coVerify(exactly = 0) { notificationManager.createDevice(any(), any()) }
+    }
+
+    @Test
+    fun `createDevice stays cancelled when it is cancelled during the guest setup`() = runTest {
+        client.guestUserJob = CompletableDeferred()
+        var continued = false
+        val createJob = launch {
+            client.createDevice(
+                PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID),
+            )
+            continued = true
+        }
+        runCurrent()
+
+        createJob.cancel()
+        createJob.join()
+
+        assertFalse(continued, "a cancelled createDevice must not return a result")
     }
 
     // userId used to be captured at construction. After AND-1202 it reads through the
