@@ -35,6 +35,8 @@ import io.getstream.video.android.compose.theme.OutgoingCallDetailsContentParams
 import io.getstream.video.android.compose.theme.OutgoingCallHeaderContentParams
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.background.CallBackground
+import io.getstream.video.android.compose.ui.components.call.internal.NoOpBackPress
+import io.getstream.video.android.compose.ui.components.call.internal.SystemBackHandler
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.MemberState
 import io.getstream.video.android.core.call.state.CallAction
@@ -51,7 +53,8 @@ import io.getstream.video.android.model.User.Companion.isLocalUser
  * @param headerContent Content shown for the call header.
  * @param detailsContent Content shown for call details, such as call participant information.
  * @param controlsContent Content shown for controlling call, such as accepting a call or declining a call.
- * @param onBackPressed Handler when the user taps on the back button.
+ * @param onBackPressed Handler for the system back press. When it is not passed, no back handler is
+ * registered and the host handles back.
  * @param onCallAction Handler used when the user interacts with Call UI.
  */
 @Composable
@@ -69,7 +72,7 @@ public fun OutgoingCallContent(
         ) -> Unit
     )? = null,
     controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    onBackPressed: () -> Unit = {},
+    onBackPressed: () -> Unit = NoOpBackPress,
     onCallAction: (CallAction) -> Unit = {},
 ) {
     val members: List<MemberState> by call.state.members.collectAsStateWithLifecycle()
@@ -101,7 +104,8 @@ public fun OutgoingCallContent(
  * @param headerContent Content shown for the call header.
  * @param detailsContent Content shown for call details, such as call participant information.
  * @param controlsContent Content shown for controlling call, such as accepting a call or declining a call.
- * @param onBackPressed Handler when the user taps on the back button.
+ * @param onBackPressed Handler for the system back press. When it is not passed, no back handler is
+ * registered and the host handles back.
  * @param onCallAction Handler used when the user interacts with Call UI.
  */
 @Composable
@@ -120,7 +124,7 @@ public fun OutgoingCallContent(
         ) -> Unit
     )? = null,
     controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    onBackPressed: () -> Unit = {},
+    onBackPressed: () -> Unit = NoOpBackPress,
     onCallAction: (CallAction) -> Unit = {},
 ) {
     val isCameraEnabled by if (LocalInspectionMode.current) {
@@ -133,6 +137,8 @@ public fun OutgoingCallContent(
     } else {
         call.microphone.isEnabled.collectAsStateWithLifecycle()
     }
+
+    SystemBackHandler(onBackPressed)
 
     CallBackground(
         modifier = modifier,

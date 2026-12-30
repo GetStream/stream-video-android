@@ -28,6 +28,7 @@ import io.getstream.video.android.compose.theme.OutgoingCallContentParams
 import io.getstream.video.android.compose.theme.VideoTheme
 import io.getstream.video.android.compose.ui.components.call.activecall.CallContent
 import io.getstream.video.android.compose.ui.components.call.controls.actions.DefaultOnCallActionHandler
+import io.getstream.video.android.compose.ui.components.call.internal.NoOpBackPress
 import io.getstream.video.android.compose.ui.components.call.ringing.incomingcall.IncomingCallContent
 import io.getstream.video.android.compose.ui.components.call.ringing.outgoingcall.OutgoingCallContent
 import io.getstream.video.android.core.Call
@@ -47,7 +48,9 @@ import io.getstream.video.android.core.call.state.CallAction
  * @param headerContent Content shown for the call header.
  * @param detailsContent Content shown for call details, such as call participant information.
  * @param controlsContent Content shown for controlling call, such as accepting a call or declining a call.
- * @param onBackPressed Handler when the user taps on the back button.
+ * @param onBackPressed Handler for the system back press on the default incoming and outgoing screens. When
+ * it is not passed, no back handler is registered and the host handles back. Custom [onIncomingContent] and
+ * [onOutgoingContent] receive it and decide how to use it.
  * @param onCallAction Handler used when the user interacts with Call UI.
  * @param onAcceptedContent Content is shown when the call is accepted.
  * @param onRejectedContent Content is shown when the call is rejected.
@@ -67,7 +70,7 @@ public fun RingingCallContent(
         ) -> Unit
     )? = null,
     controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    onBackPressed: () -> Unit = {},
+    onBackPressed: () -> Unit = NoOpBackPress,
     onCallAction: (CallAction) -> Unit = { DefaultOnCallActionHandler.onCallAction(call, it) },
     onAcceptedContent: @Composable () -> Unit,
     onRejectedContent: @Composable () -> Unit = {},

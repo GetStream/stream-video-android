@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import io.getstream.video.android.compose.ui.components.call.internal.NoOpBackPress
 import io.getstream.video.android.compose.ui.components.call.pinning.ParticipantAction
 import io.getstream.video.android.compose.ui.components.call.renderer.LayoutType
 import io.getstream.video.android.compose.ui.components.call.renderer.MirrorMode
@@ -369,7 +370,8 @@ public data class CallLobbyControlsContentParams(
  * When `null`, [VideoComponentFactory.IncomingCallDetailsContent] is used.
  * @param controlsContent Content shown for controlling the call, such as accepting or declining.
  * When `null`, [VideoComponentFactory.IncomingCallControlsContent] is used.
- * @param onBackPressed Handler when the user taps on the back button.
+ * @param onBackPressed Handler for the system back press. When it is not passed, no back handler is
+ * registered and the host handles back.
  * @param onCallAction Handler used when the user interacts with Call UI.
  */
 public data class IncomingCallContentParams(
@@ -386,7 +388,7 @@ public data class IncomingCallContentParams(
         ) -> Unit
     )? = null,
     val controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    val onBackPressed: () -> Unit = {},
+    val onBackPressed: () -> Unit = NoOpBackPress,
     val onCallAction: (CallAction) -> Unit = {},
 )
 
@@ -444,7 +446,8 @@ public data class IncomingCallControlsContentParams(
  * When `null`, [VideoComponentFactory.OutgoingCallDetailsContent] is used.
  * @param controlsContent Content shown for controlling the call, such as cancelling the call.
  * When `null`, [VideoComponentFactory.OutgoingCallControlsContent] is used.
- * @param onBackPressed Handler when the user taps on the back button.
+ * @param onBackPressed Handler for the system back press. When it is not passed, no back handler is
+ * registered and the host handles back.
  * @param onCallAction Handler used when the user interacts with Call UI.
  */
 public data class OutgoingCallContentParams(
@@ -461,7 +464,7 @@ public data class OutgoingCallContentParams(
         ) -> Unit
     )? = null,
     val controlsContent: (@Composable BoxScope.() -> Unit)? = null,
-    val onBackPressed: () -> Unit = {},
+    val onBackPressed: () -> Unit = NoOpBackPress,
     val onCallAction: (CallAction) -> Unit = {},
 )
 

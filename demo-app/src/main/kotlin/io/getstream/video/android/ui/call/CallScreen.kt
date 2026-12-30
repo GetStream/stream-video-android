@@ -315,10 +315,10 @@ fun CallScreen(
                     CallContent(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(paddings)
                             .background(
                                 color = VideoTheme.colors.backgroundCoreApp,
-                            ),
+                            )
+                            .padding(paddings),
                         call = call,
                         layout = layout,
                         pictureInPictureConfiguration = pictureInPictureConfiguration

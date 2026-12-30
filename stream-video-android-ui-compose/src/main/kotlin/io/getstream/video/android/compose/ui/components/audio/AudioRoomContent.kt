@@ -35,13 +35,14 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.getstream.android.core.ui.design.StreamTokens
 import io.getstream.video.android.compose.lifecycle.MediaPiPLifecycle
 import io.getstream.video.android.compose.permission.VideoPermissionsState
-import io.getstream.video.android.compose.permission.rememberMicrophonePermissionState
+import io.getstream.video.android.compose.permission.rememberAudioCallPermissionsState
 import io.getstream.video.android.compose.pip.handlePictureInPictureBackPress
 import io.getstream.video.android.compose.pip.rememberIsInPipMode
 import io.getstream.video.android.compose.theme.VideoTheme
+import io.getstream.video.android.compose.ui.components.call.internal.NoOpBackPress
+import io.getstream.video.android.compose.ui.components.call.internal.handlesSystemBack
 import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.pip.PictureInPictureConfiguration
@@ -50,14 +51,19 @@ import io.getstream.video.android.core.pip.PictureInPictureConfiguration
  * Represents audio room content based on the call state provided from the [call].
 
  * @param call The call that contains all the participants state and tracks.
- * @param modifier Modifier for styling.
+ * @param modifier Modifier for styling. The content has no outer padding of its own.
  * @param permissions Android permissions that should be required to render a audio call properly.
  * @param title A title that will be shown on the app bar.
  * @param appBarContent Content shown that a call information or an additional actions.
  * @param controlsContent Content is shown that allows users to trigger different actions to control a joined call.
  * @param audioRenderer A single audio renderer renders each individual participant.
  * @param onLeaveRoom A lambda that will be invoked when the leave quietly button was clicked.
- * @param pictureInPictureConfiguration User can provide Picture-In-Picture configuration.
+ * @param onBackPressed Handler for the system back press. When it is not passed and Picture-in-Picture is
+ * disabled, no back handler is registered and the host handles back.
+ * @param pictureInPictureConfiguration Picture-in-Picture configuration, disabled by default. When
+ * disabled, the audio keeps running while the activity is paused, see [MediaPiPLifecycle] for what the
+ * microphone needs in background. When enabled, the activity has to declare
+ * `android:supportsPictureInPicture="true"`.
  * @param pictureInPictureContent Content shown when the user enters Picture in Picture mode, if it's been enabled in the app.
  * @param audioContent Content is shown by rendering audio when we're connected to a call successfully.
  */
@@ -66,7 +72,7 @@ public fun AudioRoomContent(
     modifier: Modifier = Modifier,
     call: Call,
     isShowingAppBar: Boolean = true,
-    permissions: VideoPermissionsState = rememberMicrophonePermissionState(call = call),
+    permissions: VideoPermissionsState = rememberAudioCallPermissionsState(call = call),
     title: String =
         stringResource(
             id = io.getstream.video.android.ui.common.R.string.stream_video_audio_room_title,
@@ -99,9 +105,9 @@ public fun AudioRoomContent(
         )
     },
     onLeaveRoom: (() -> Unit)? = null,
-    onBackPressed: () -> Unit = {},
+    onBackPressed: () -> Unit = NoOpBackPress,
     pictureInPictureConfiguration: PictureInPictureConfiguration =
-        PictureInPictureConfiguration(true),
+        PictureInPictureConfiguration(false),
     pictureInPictureContent: @Composable (
         call: Call,
         orientation: Int,
@@ -127,23 +133,23 @@ public fun AudioRoomContent(
         pictureInPictureConfiguration,
     )
 
-    BackHandler {
-        handlePictureInPictureBackPress(
-            context = context,
-            call = call,
-            pictureInPictureConfiguration = pictureInPictureConfiguration,
-            tag = "AudioRoomContent",
-            onBackPressed = onBackPressed,
-        )
+    if (pictureInPictureConfiguration.enable || onBackPressed.handlesSystemBack) {
+        BackHandler {
+            handlePictureInPictureBackPress(
+                context = context,
+                call = call,
+                pictureInPictureConfiguration = pictureInPictureConfiguration,
+                tag = "AudioRoomContent",
+                onBackPressed = onBackPressed,
+            )
+        }
     }
 
     if (isInPictureInPicture && pictureInPictureConfiguration.enable) {
         pictureInPictureContent(call, orientation)
     } else {
         Scaffold(
-            modifier = modifier
-                .background(VideoTheme.colors.backgroundCoreApp)
-                .padding(StreamTokens.spacing2xl),
+            modifier = modifier.background(VideoTheme.colors.backgroundCoreApp),
             contentColor = VideoTheme.colors.textPrimary,
             topBar = {
                 if (isShowingAppBar) {

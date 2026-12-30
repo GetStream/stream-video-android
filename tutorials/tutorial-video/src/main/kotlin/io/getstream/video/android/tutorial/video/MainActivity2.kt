@@ -66,8 +66,7 @@ class MainActivity2 : ComponentActivity() {
 
             // step4 - apply VideoTheme
             VideoTheme {
-                // CallContent doesn't apply its modifier to the whole screen, so the parent Box
-                // keeps the call UI clear of the system bars and display cutouts.
+                // keeps the content clear of the system bars and display cutouts
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
