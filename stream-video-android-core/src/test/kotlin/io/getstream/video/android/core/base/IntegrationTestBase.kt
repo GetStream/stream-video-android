@@ -53,6 +53,7 @@ import io.getstream.video.android.core.Call
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoBuilder
 import io.getstream.video.android.core.StreamVideoClient
+import io.getstream.video.android.core.config.StreamDiagnosticsConfig
 import io.getstream.video.android.core.logging.HttpLoggingLevel
 import io.getstream.video.android.core.logging.LoggingLevel
 import io.mockk.MockKAnnotations
@@ -130,7 +131,9 @@ open class IntegrationTestBase(val connectCoordinatorWS: Boolean = true) : TestB
             apiKey = authData?.apiKey!!,
             user = testData.users["thierry"]!!,
             token = authData?.token!!,
-            loggingLevel = LoggingLevel(Priority.DEBUG, HttpLoggingLevel.BASIC),
+            diagnostics = StreamDiagnosticsConfig(
+                loggingLevel = LoggingLevel(Priority.DEBUG, HttpLoggingLevel.BASIC),
+            ),
         )
 //        if (BuildConfig.CORE_TEST_LOCAL == "1") {
 //            builder.videoDomain = "localhost"

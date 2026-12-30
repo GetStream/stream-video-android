@@ -16,7 +16,6 @@
 
 package io.getstream.video.android.core
 
-import android.app.Notification
 import android.content.Context
 import android.os.Build
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -37,19 +36,16 @@ import io.getstream.android.core.api.subscribe.StreamSubscriptionManager
 import io.getstream.log.AndroidStreamLogger
 import io.getstream.log.StreamLog
 import io.getstream.log.streamLog
-import io.getstream.video.android.core.call.hls.HlsPlayerFactory
+import io.getstream.video.android.core.config.StreamConnectionConfig
+import io.getstream.video.android.core.config.StreamDiagnosticsConfig
+import io.getstream.video.android.core.config.StreamMediaConfig
+import io.getstream.video.android.core.config.StreamNotificationsConfig
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.internal.module.CoordinatorConnectionModule
-import io.getstream.video.android.core.logging.LoggingLevel
-import io.getstream.video.android.core.model.PreferredVideoPublishOptions
-import io.getstream.video.android.core.notifications.NotificationConfig
 import io.getstream.video.android.core.notifications.internal.StreamNotificationManager
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfigRegistry
 import io.getstream.video.android.core.notifications.internal.storage.DeviceTokenStorage
 import io.getstream.video.android.core.notifications.internal.telecom.TelecomConfig
-import io.getstream.video.android.core.permission.android.DefaultStreamPermissionCheck
-import io.getstream.video.android.core.permission.android.StreamPermissionCheck
-import io.getstream.video.android.core.ringing.RingStatePollingConfig
 import io.getstream.video.android.core.socket.common.scope.ClientScope
 import io.getstream.video.android.core.socket.common.scope.UserScope
 import io.getstream.video.android.core.socket.common.token.TokenRepository
@@ -57,18 +53,13 @@ import io.getstream.video.android.core.socket.coordinator.v2.AnonymousStreamToke
 import io.getstream.video.android.core.socket.coordinator.v2.GuestStreamTokenProvider
 import io.getstream.video.android.core.socket.coordinator.v2.VideoEventSerialization
 import io.getstream.video.android.core.socket.coordinator.v2.WritableUserRepository
-import io.getstream.video.android.core.sounds.MutedRingingConfig
-import io.getstream.video.android.core.sounds.RingingCallVibrationConfig
-import io.getstream.video.android.core.sounds.RingingConfig
 import io.getstream.video.android.core.sounds.defaultResourcesRingingConfig
-import io.getstream.video.android.core.sounds.disableVibrationConfig
 import io.getstream.video.android.core.user.StreamUserRepositoryImpl
 import io.getstream.video.android.core.utils.isAndroid17OrHigher
 import io.getstream.video.android.model.ApiKey
 import io.getstream.video.android.model.User
 import io.getstream.video.android.model.UserToken
 import io.getstream.video.android.model.UserType
-import io.getstream.webrtc.ManagedAudioProcessingFactory
 import kotlinx.coroutines.launch
 import java.net.ConnectException
 import java.util.concurrent.atomic.AtomicReference
@@ -83,11 +74,11 @@ import java.util.concurrent.atomic.AtomicReference
  *      apiKey = apiKey,
  *      user = user,
  *      token = token,
- *      ringingConfig = defaultResourcesRingingConfig(context),
- *      mutedRingingConfig = defaultMutedRingingConfig(true, true),
- *      loggingLevel = LoggingLevel.BODY,
- *
- *      // ...
+ *      notifications = StreamNotificationsConfig(
+ *          ringingConfig = deviceRingtoneRingingConfig(context),
+ *          mutedRingingConfig = defaultMutedRingingConfig(true, true),
+ *      ),
+ *      diagnostics = StreamDiagnosticsConfig(loggingLevel = LoggingLevel(Priority.DEBUG)),
  * ).build()
  *```
  *
@@ -97,44 +88,10 @@ import java.util.concurrent.atomic.AtomicReference
  * @property token The token for this user, generated using your API secret on your server.
  * @property tokenProvider Loads a new user token when the current one expires. The same provider
  * authenticates the coordinator connection and the SFU socket.
- * @property loggingLevel Represents and wraps SDK logging levels for Stream logger, HTTP interceptor and native WebRTC logging.
- * @property notificationConfig The configurations for handling push notification.
- * @property ringNotification Overwrite the default notification logic for incoming calls.
- * @property connectionTimeoutInMs Connection timeout in milliseconds. Applies both to the
- * coordinator/SFU OkHttp clients (HTTP and WebSocket upgrade) and to the SFU join-response
- * wait (time allowed for the SFU to deliver its JoinCallResponse after the socket opens).
- * Defaults to 10s.
- * @property ensureSingleInstance Verify that only 1 version of the video client exists. Prevents integration mistakes.
- * @property videoDomain URL overwrite to allow for testing against a local instance of video.
- * @property localCoordinatorAddress Local coordinator address (IP:port) to be used for testing. Leave null if not needed.
- * @property ringingConfig Sounds played for incoming and outgoing calls. See [io.getstream.video.android.core.sounds.RingingConfig].
- * @property mutedRingingConfig Whether those sounds play while the device is muted. Null keeps the default of staying silent.
- * @property permissionCheck Used to check for system permission based on call capabilities. See [StreamPermissionCheck].
- * @property crashOnMissingPermission Throw an exception or just log an error if [permissionCheck] fails.
- * @property appName Optional name for the application that is using the Stream Video SDK. Used for logging and debugging purposes.
- * @property audioProcessing The audio processor used for custom modifications to audio data within WebRTC.
- * @property callServiceConfigRegistry The audio processor used for custom modifications to audio data within WebRTC.
- * @property leaveAfterDisconnectSeconds The number of seconds to wait before leaving the call after the connection is disconnected.
- * @property ringStatePolling How an outgoing ring falls back to reading its state when the websocket stops delivering ring events. Null disables the fallback.
- * @property callUpdatesAfterLeave Whether to update the call state after leaving the call.
- * @property connectOnInit Determines whether the socket should automatically connect as soon as a user is set.
- *          If `false`, the connection is established only when explicitly requested or when core SDK features
- *          (such as audio or video calls) are used.
- *          When `false` and the socket is not connected, incoming calls will not be delivered via WebSocket events;
- *          the SDK will rely on push notifications instead.
- *          To start receiving WebSocket events, explicitly invoke `client.connect()`.
- * @property rejectCallWhenBusy Automatically rejects incoming calls when the user is already in another call.
- *          When enabled, the SDK suppresses incoming call notifications.
- *          CallRingEvent will not be propagated if there is an active or ongoing ringing call.
- * @property hlsPlayerFactory Builds the player when [io.getstream.video.android.core.Call.join]
- *          is called with `enableHlsPlayback` and the backend serves the call as HLS. Register
- *          `ExoHlsPlayerFactory` from `stream-video-android-hls`. Null by default. The factory
- *          is the player, not the opt-in: a join asks for HLS with `enableHlsPlayback`, and
- *          without a factory that flag is ignored because an HLS grant carries no SFU
- *          credentials. A call joined over HLS stays on HLS until it is left: if the host stops
- *          the HLS broadcast, or the viewer is granted permission to publish, the call is not
- *          moved to WebRTC: leave it and join a new call from [StreamVideo.call] with the same
- *          type and id.
+ * @property notifications Push notifications, ringing and call services. See [StreamNotificationsConfig].
+ * @property media Audio processing, media permissions, publishing and playback. See [StreamMediaConfig].
+ * @property connection Connection behaviour and client lifetime. See [StreamConnectionConfig].
+ * @property diagnostics Logging and stats reporting. See [StreamDiagnosticsConfig].
  *
  * @see build
  * @see ClientState.connection
@@ -149,46 +106,24 @@ public class StreamVideoBuilder @JvmOverloads constructor(
     private val tokenProvider: StreamTokenProvider = StreamTokenProvider {
         StreamToken.fromString(tokenRepository.getToken().ifBlank { token })
     },
-    private val loggingLevel: LoggingLevel = LoggingLevel(),
-    private val notificationConfig: NotificationConfig = NotificationConfig(),
-    private val ringNotification: ((call: Call) -> Notification?)? = null,
-    private val connectionTimeoutInMs: Long = DEFAULT_CONNECTION_TIMEOUT_MS,
-    private var ensureSingleInstance: Boolean = true,
-    private val videoDomain: String = "video.stream-io-api.com",
-    private val callServiceConfigRegistry: CallServiceConfigRegistry? = null,
-    private val localCoordinatorAddress: String? = null,
-    private val ringingConfig: RingingConfig = defaultResourcesRingingConfig(context),
-    private val mutedRingingConfig: MutedRingingConfig? = null,
-    private val vibrationConfig: RingingCallVibrationConfig = disableVibrationConfig(),
-    private val crashOnMissingPermission: Boolean = false,
-    private val permissionCheck: StreamPermissionCheck = DefaultStreamPermissionCheck(),
-    private val appName: String? = null,
-    private val audioProcessing: ManagedAudioProcessingFactory? = null,
-    private val leaveAfterDisconnectSeconds: Long = 30,
-    private val callUpdatesAfterLeave: Boolean = false,
-    private val enableStatsReporting: Boolean = true,
-    @InternalStreamVideoApi
-    private val enableStereoForSubscriber: Boolean = true,
-    private val telecomConfig: TelecomConfig? = null,
-    private val connectOnInit: Boolean = true,
-    private val rejectCallWhenBusy: Boolean = false,
-    private val ringStatePolling: RingStatePollingConfig? = RingStatePollingConfig(),
-    private val hlsPlayerFactory: HlsPlayerFactory? = null,
-    /**
-     * Codec, bitrate and simulcast depth to prefer for the camera on every call.
-     * A call replaces this with [Call.updatePreferredPublishOptions] before [Call.join].
-     * H.264 is requested as baseline, packetization-mode 1.
-     * Currently only the codec has an effect; bitrate and simulcast depth are hints the SFU may
-     * ignore.
-     */
-    private val preferredVideoPublishOptions: PreferredVideoPublishOptions? = null,
+    private val notifications: StreamNotificationsConfig = StreamNotificationsConfig(),
+    private val media: StreamMediaConfig = StreamMediaConfig(),
+    private val connection: StreamConnectionConfig = StreamConnectionConfig(),
+    private val diagnostics: StreamDiagnosticsConfig = StreamDiagnosticsConfig(),
 ) {
+    private companion object {
+        private const val DEFAULT_VIDEO_DOMAIN = "video.stream-io-api.com"
+    }
+
     private val context: Context = context.applicationContext
     private val scope = UserScope(ClientScope())
 
     private var apiUrl: String? = null
     private var wssUrl: String? = null
     private var sfuId: String? = null
+    private var videoDomain: String = DEFAULT_VIDEO_DOMAIN
+    private var localCoordinatorAddress: String? = null
+    private var enableStereoForSubscriber: Boolean = true
 
     /**
      * Seam that constructs the core [StreamClient] instance. Tests substitute this lambda so they
@@ -241,11 +176,43 @@ public class StreamVideoBuilder @JvmOverloads constructor(
     }
 
     /**
+     * Set the domain the API and WSS URLs are built from. [forceApiUrl], [forceWssUrl] and
+     * [forceLocalCoordinatorAddress] take precedence over it.
+     *
+     * For testing purposes only.
+     */
+    @InternalStreamVideoApi
+    public fun forceVideoDomain(value: String): StreamVideoBuilder = apply {
+        videoDomain = value
+    }
+
+    /**
+     * Set the address (IP:port) of a local coordinator. It is reached without TLS and takes
+     * precedence over [forceApiUrl], [forceWssUrl] and [forceVideoDomain].
+     *
+     * For testing purposes only.
+     */
+    @InternalStreamVideoApi
+    public fun forceLocalCoordinatorAddress(value: String): StreamVideoBuilder = apply {
+        localCoordinatorAddress = value
+    }
+
+    /**
+     * Set whether the subscriber peer connection negotiates stereo audio. Enabled by default.
+     *
+     * For testing purposes only.
+     */
+    @InternalStreamVideoApi
+    public fun forceStereoForSubscriber(value: Boolean): StreamVideoBuilder = apply {
+        enableStereoForSubscriber = value
+    }
+
+    /**
      * Builds the [StreamVideo] client.
      *
      * @return The [StreamVideo] client.
      *
-     * @throws RuntimeException If an instance of the client already exists and [ensureSingleInstance] is set to true.
+     * @throws RuntimeException If an instance of the client already exists and [StreamConnectionConfig.ensureSingleInstance] is set to true.
      * @throws IllegalArgumentException If [apiKey] is blank.
      * @throws IllegalArgumentException If [user] type is [UserType.Authenticated] and the [user] id is blank.
      * @throws IllegalArgumentException If [user] type is [UserType.Authenticated] and [token] is empty.
@@ -255,7 +222,7 @@ public class StreamVideoBuilder @JvmOverloads constructor(
         val lifecycle = ProcessLifecycleOwner.get().lifecycle
 
         val existingInstance = StreamVideo.instanceOrNull()
-        if (existingInstance != null && ensureSingleInstance) {
+        if (existingInstance != null && connection.ensureSingleInstance) {
             throw RuntimeException(
                 "Creating 2 instance of the video client will cause bugs with call.state. Before creating a new client, please remove the old one. You can remove the old client using StreamVideo.removeClient()",
             )
@@ -300,8 +267,8 @@ public class StreamVideoBuilder @JvmOverloads constructor(
             scope = scope,
             apiUrl = resolvedApiUrl,
             wssUrl = resolvedWssUrl,
-            connectionTimeoutInMs = connectionTimeoutInMs,
-            loggingLevel = loggingLevel,
+            connectionTimeoutInMs = connection.connectionTimeoutInMs,
+            loggingLevel = diagnostics.loggingLevel,
             userRepository = userRepository,
             apiKey = apiKey,
             lifecycle = lifecycle,
@@ -350,7 +317,7 @@ public class StreamVideoBuilder @JvmOverloads constructor(
                 user = user,
                 apiKey = apiKey,
                 resolvedWssUrl = resolvedWssUrl,
-                appName = appName,
+                appName = diagnostics.appName,
                 appVersion = null,
                 lifecycle = lifecycle,
                 tokenProvider = streamTokenProvider,
@@ -363,14 +330,14 @@ public class StreamVideoBuilder @JvmOverloads constructor(
         val streamNotificationManager = StreamNotificationManager.install(
             context = context,
             scope = scope,
-            notificationConfig = notificationConfig,
+            notificationConfig = notifications.notificationConfig,
             api = coordinatorConnectionModule.api,
             deviceTokenStorage = deviceTokenStorage,
         )
 
         // Set call configuration
         val callConfigRegistry = createCallConfigurationRegistry(
-            callServiceConfigRegistry,
+            notifications.callServiceConfigRegistry,
         )
 
         // Create the client
@@ -386,31 +353,31 @@ public class StreamVideoBuilder @JvmOverloads constructor(
             tokenProvider = streamTokenProvider,
             streamNotificationManager = streamNotificationManager,
             userRepository = userRepository,
-            enableCallNotificationUpdates = notificationConfig.enableCallNotificationUpdates,
+            enableCallNotificationUpdates = notifications.notificationConfig.enableCallNotificationUpdates,
             callServiceConfigRegistry = callConfigRegistry,
-            ringingConfig = ringingConfig,
-            mutedRingingConfig = mutedRingingConfig,
-            permissionCheck = permissionCheck,
-            crashOnMissingPermission = crashOnMissingPermission,
-            appName = appName,
-            audioProcessing = audioProcessing,
-            loggingLevel = loggingLevel,
-            connectionTimeoutInMs = connectionTimeoutInMs,
-            leaveAfterDisconnectSeconds = leaveAfterDisconnectSeconds,
-            ringStatePolling = ringStatePolling,
-            enableCallUpdatesAfterLeave = callUpdatesAfterLeave,
-            enableStatsCollection = enableStatsReporting,
-            vibrationConfig = vibrationConfig,
+            ringingConfig = notifications.ringingConfig ?: defaultResourcesRingingConfig(context),
+            mutedRingingConfig = notifications.mutedRingingConfig,
+            permissionCheck = media.permissionCheck,
+            crashOnMissingPermission = media.crashOnMissingPermission,
+            appName = diagnostics.appName,
+            audioProcessing = media.audioProcessing,
+            loggingLevel = diagnostics.loggingLevel,
+            connectionTimeoutInMs = connection.connectionTimeoutInMs,
+            leaveAfterDisconnectSeconds = connection.leaveAfterDisconnectSeconds,
+            ringStatePolling = notifications.ringStatePolling,
+            enableCallUpdatesAfterLeave = connection.callUpdatesAfterLeave,
+            enableStatsCollection = diagnostics.enableStatsReporting,
+            vibrationConfig = notifications.vibrationConfig,
             enableStereoForSubscriber = enableStereoForSubscriber,
-            telecomConfig = telecomConfig ?: if (isAndroid17OrHigher()) {
+            telecomConfig = notifications.telecomConfig ?: if (isAndroid17OrHigher()) {
                 TelecomConfig(context.packageName)
             } else {
                 null
             },
             tokenRepository = tokenRepository,
-            rejectCallWhenBusy = rejectCallWhenBusy,
-            hlsPlayerFactory = hlsPlayerFactory,
-            preferredVideoPublishOptions = preferredVideoPublishOptions,
+            rejectCallWhenBusy = notifications.rejectCallWhenBusy,
+            hlsPlayerFactory = media.hlsPlayerFactory,
+            preferredVideoPublishOptions = media.preferredVideoPublishOptions,
         )
 
         // Route guest identity adoption into the shared UserRepository now that the client
@@ -425,10 +392,10 @@ public class StreamVideoBuilder @JvmOverloads constructor(
         if (user.type == UserType.Authenticated || user.type == UserType.Guest) {
             scope.launch {
                 try {
-                    if (notificationConfig.autoRegisterPushDevice) {
+                    if (notifications.notificationConfig.autoRegisterPushDevice) {
                         client.registerPushDevice()
                     }
-                    if (connectOnInit) {
+                    if (connection.connectOnInit) {
                         val result = client.connectAsync().await()
                         result.onSuccess {
                             streamLog { "Connection succeeded! (duration: ${result.getOrNull()})" }
@@ -459,7 +426,7 @@ public class StreamVideoBuilder @JvmOverloads constructor(
         if (!StreamLog.isInstalled) {
             // Initialize Stream internal loggers
             StreamLog.install(AndroidStreamLogger())
-            StreamLog.setValidator { priority, _ -> priority.level >= loggingLevel.priority.level }
+            StreamLog.setValidator { priority, _ -> priority.level >= diagnostics.loggingLevel.priority.level }
         }
     }
 

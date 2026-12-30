@@ -18,6 +18,7 @@ package io.getstream.video.android.core
 
 import io.getstream.video.android.core.base.TestBase
 import io.getstream.video.android.core.call.CallType
+import io.getstream.video.android.core.config.StreamConnectionConfig
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfigRegistry
 import io.getstream.video.android.model.User
 import io.mockk.every
@@ -106,7 +107,7 @@ class StreamVideoBuilderTest : TestBase() {
 
             runCatching {
                 StreamVideoBuilder(
-                    ensureSingleInstance = true,
+                    connection = StreamConnectionConfig(ensureSingleInstance = true),
                     context = context,
                     apiKey = authData!!.apiKey,
                     user = User.anonymous(),

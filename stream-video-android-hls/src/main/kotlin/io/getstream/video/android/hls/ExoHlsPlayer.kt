@@ -62,7 +62,7 @@ import kotlin.math.roundToInt
  *     apiKey = apiKey,
  *     user = user,
  *     token = token,
- *     hlsPlayerFactory = ExoHlsPlayerFactory(),
+ *     media = StreamMediaConfig(hlsPlayerFactory = ExoHlsPlayerFactory()),
  * ).build()
  *
  * call.join(enableHlsPlayback = true)

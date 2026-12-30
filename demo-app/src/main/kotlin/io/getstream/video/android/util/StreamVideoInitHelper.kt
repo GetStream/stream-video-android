@@ -34,6 +34,10 @@ import io.getstream.video.android.app
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoBuilder
 import io.getstream.video.android.core.call.CallType
+import io.getstream.video.android.core.config.StreamConnectionConfig
+import io.getstream.video.android.core.config.StreamDiagnosticsConfig
+import io.getstream.video.android.core.config.StreamMediaConfig
+import io.getstream.video.android.core.config.StreamNotificationsConfig
 import io.getstream.video.android.core.internal.InternalStreamVideoApi
 import io.getstream.video.android.core.logging.LoggingLevel
 import io.getstream.video.android.core.model.VideoCodec
@@ -417,85 +421,86 @@ object StreamVideoInitHelper {
             apiKey = apiKey,
             user = user,
             token = token,
-            loggingLevel = loggingLevel,
-            ensureSingleInstance = false,
-            localCoordinatorAddress = localCoordinatorAddress,
-            callServiceConfigRegistry = callServiceConfigRegistry,
-            vibrationConfig = enableRingingCallVibrationConfig(),
-            notificationConfig = testNotificationConfig ?: NotificationConfig(
-                pushDeviceGenerators = listOf(
-                    FirebasePushDeviceGenerator(
-                        context = context,
-                        providerName = "firebase",
+            notifications = StreamNotificationsConfig(
+                notificationConfig = testNotificationConfig ?: NotificationConfig(
+                    pushDeviceGenerators = listOf(
+                        FirebasePushDeviceGenerator(
+                            context = context,
+                            providerName = "firebase",
+                        ),
                     ),
-                ),
-                hideRingingNotificationInForeground = true,
-                notificationHandler = CompatibilityStreamNotificationHandler(
-                    application = context.app,
-                    mediaSessionCallback = PausePlayMediaSessionCallback(),
-                    updateNotificationBuilderInterceptor = LiveStreamMediaNotificationInterceptor(context),
                     hideRingingNotificationInForeground = true,
-                    intentResolver = DefaultStreamIntentResolver(
-                        context,
-                        object : DefaultNotificationIntentBundleResolver() {
+                    notificationHandler = CompatibilityStreamNotificationHandler(
+                        application = context.app,
+                        mediaSessionCallback = PausePlayMediaSessionCallback(),
+                        updateNotificationBuilderInterceptor = LiveStreamMediaNotificationInterceptor(context),
+                        hideRingingNotificationInForeground = true,
+                        intentResolver = DefaultStreamIntentResolver(
+                            context,
+                            object : DefaultNotificationIntentBundleResolver() {
 
-                            override fun getIncomingCallBundle(
-                                callId: StreamCallId,
-                                notificationId: Int,
-                                payload: Map<String, Any?>,
-                            ): Bundle {
-                                return StreamCallActivity.callIntentBundle(
-                                    callId,
-                                    configuration = StreamCallActivityConfiguration(
-                                        closeScreenOnCallEnded = true,
-                                    ),
-                                    leaveWhenLastInCall = true,
-                                )
-                            }
+                                override fun getIncomingCallBundle(
+                                    callId: StreamCallId,
+                                    notificationId: Int,
+                                    payload: Map<String, Any?>,
+                                ): Bundle {
+                                    return StreamCallActivity.callIntentBundle(
+                                        callId,
+                                        configuration = StreamCallActivityConfiguration(
+                                            closeScreenOnCallEnded = true,
+                                        ),
+                                        leaveWhenLastInCall = true,
+                                    )
+                                }
 
-                            override fun getOngoingCallBundle(
-                                callId: StreamCallId,
-                                notificationId: Int,
-                                payload: Map<String, Any?>,
-                            ): Bundle {
-                                return StreamCallActivity.callIntentBundle(
-                                    callId,
-                                    configuration = StreamCallActivityConfiguration(
-                                        closeScreenOnCallEnded = true,
-                                    ),
-                                    leaveWhenLastInCall = true,
-                                )
-                            }
+                                override fun getOngoingCallBundle(
+                                    callId: StreamCallId,
+                                    notificationId: Int,
+                                    payload: Map<String, Any?>,
+                                ): Bundle {
+                                    return StreamCallActivity.callIntentBundle(
+                                        callId,
+                                        configuration = StreamCallActivityConfiguration(
+                                            closeScreenOnCallEnded = true,
+                                        ),
+                                        leaveWhenLastInCall = true,
+                                    )
+                                }
 
-                            override fun getAcceptCallBundle(
-                                callId: StreamCallId,
-                                notificationId: Int,
-                                payload: Map<String, Any?>,
-                            ): Bundle {
-                                return StreamCallActivity.callIntentBundle(
-                                    callId,
-                                    configuration = StreamCallActivityConfiguration(
-                                        closeScreenOnCallEnded = true,
-                                    ),
-                                    leaveWhenLastInCall = true,
-                                )
-                            }
+                                override fun getAcceptCallBundle(
+                                    callId: StreamCallId,
+                                    notificationId: Int,
+                                    payload: Map<String, Any?>,
+                                ): Bundle {
+                                    return StreamCallActivity.callIntentBundle(
+                                        callId,
+                                        configuration = StreamCallActivityConfiguration(
+                                            closeScreenOnCallEnded = true,
+                                        ),
+                                        leaveWhenLastInCall = true,
+                                    )
+                                }
 
-                            override fun getRejectCallBundle(
-                                callId: StreamCallId,
-                                payload: Map<String, Any?>,
-                            ): Bundle {
-                                return StreamCallActivity.callIntentBundle(
-                                    callId,
-                                    configuration = StreamCallActivityConfiguration(
-                                        closeScreenOnCallEnded = true,
-                                    ),
-                                    leaveWhenLastInCall = true,
-                                )
-                            }
-                        },
+                                override fun getRejectCallBundle(
+                                    callId: StreamCallId,
+                                    payload: Map<String, Any?>,
+                                ): Bundle {
+                                    return StreamCallActivity.callIntentBundle(
+                                        callId,
+                                        configuration = StreamCallActivityConfiguration(
+                                            closeScreenOnCallEnded = true,
+                                        ),
+                                        leaveWhenLastInCall = true,
+                                    )
+                                }
+                            },
+                        ),
                     ),
                 ),
+                callServiceConfigRegistry = callServiceConfigRegistry,
+                vibrationConfig = enableRingingCallVibrationConfig(),
+                telecomConfig = TelecomConfig(context.packageName),
+                rejectCallWhenBusy = false,
             ),
             tokenProvider = localTokenProvider ?: StreamTokenProvider {
                 val authData = StreamService.instance.getAuthData(
@@ -505,14 +510,21 @@ object StreamVideoInitHelper {
                 )
                 StreamToken.fromString(authData.token)
             },
-            callUpdatesAfterLeave = true,
-            appName = "Stream Video Demo App",
-            audioProcessing = NoiseCancellation(context),
-            telecomConfig = TelecomConfig(context.packageName),
-            connectOnInit = false,
-            rejectCallWhenBusy = false,
-            hlsPlayerFactory = ExoHlsPlayerFactory(),
+            media = StreamMediaConfig(
+                audioProcessing = NoiseCancellation(context),
+                hlsPlayerFactory = ExoHlsPlayerFactory(),
+            ),
+            connection = StreamConnectionConfig(
+                connectOnInit = false,
+                callUpdatesAfterLeave = true,
+                ensureSingleInstance = false,
+            ),
+            diagnostics = StreamDiagnosticsConfig(
+                loggingLevel = loggingLevel,
+                appName = "Stream Video Demo App",
+            ),
         ).apply {
+            localCoordinatorAddress?.let(::forceLocalCoordinatorAddress)
             sfuId?.takeIf { it.isNotBlank() }?.let(::forceSfuId)
         }.build()
     }

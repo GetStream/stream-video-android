@@ -21,6 +21,8 @@ import android.util.Log
 import io.getstream.log.Priority
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.StreamVideoBuilder
+import io.getstream.video.android.core.config.StreamDiagnosticsConfig
+import io.getstream.video.android.core.config.StreamNotificationsConfig
 import io.getstream.video.android.core.logging.LoggingLevel
 import io.getstream.video.android.core.notifications.NotificationConfig
 import io.getstream.video.android.core.notifications.internal.service.CallServiceConfigRegistry
@@ -87,12 +89,16 @@ class LiveApp : Application() {
                 apiKey = TutorialCredentials.apiKey,
                 user = user,
                 token = TutorialCredentials.userToken,
-                callServiceConfigRegistry = callServiceConfigRegistry,
-                loggingLevel = LoggingLevel(
-                    priority = if (BuildConfig.DEBUG) Priority.DEBUG else Priority.ERROR,
+                diagnostics = StreamDiagnosticsConfig(
+                    loggingLevel = LoggingLevel(
+                        priority = if (BuildConfig.DEBUG) Priority.DEBUG else Priority.ERROR,
+                    ),
                 ),
-                notificationConfig = NotificationConfig(
-                    notificationHandler = LiveStreamNotificationHandler(this),
+                notifications = StreamNotificationsConfig(
+                    notificationConfig = NotificationConfig(
+                        notificationHandler = LiveStreamNotificationHandler(this),
+                    ),
+                    callServiceConfigRegistry = callServiceConfigRegistry,
                 ),
             ).build()
         }

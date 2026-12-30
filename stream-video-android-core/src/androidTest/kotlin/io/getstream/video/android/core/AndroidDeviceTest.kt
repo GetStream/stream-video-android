@@ -24,6 +24,7 @@ import io.getstream.android.video.api.generated.models.MemberRequest
 import io.getstream.log.taggedLogger
 import io.getstream.video.android.core.api.SignalServerService
 import io.getstream.video.android.core.call.video.FilterVideoProcessor
+import io.getstream.video.android.core.config.StreamConnectionConfig
 import io.getstream.video.android.core.utils.buildAudioConstraints
 import io.getstream.webrtc.DefaultVideoDecoderFactory
 import io.getstream.webrtc.DefaultVideoEncoderFactory
@@ -70,7 +71,7 @@ class AndroidDeviceTest : IntegrationTestBase(connectCoordinatorWS = false) {
         apiKey = apiKey,
         testData.users["thierry"]!!,
         testData.tokens["thierry"]!!,
-        ensureSingleInstance = false,
+        connection = StreamConnectionConfig(ensureSingleInstance = false),
     ).build()
 
     internal class InterceptorTest : Interceptor {
