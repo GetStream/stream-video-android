@@ -106,6 +106,31 @@ internal class FilterVideoProcessor(
         this@FilterVideoProcessor.sink = sink
     }
 
+    /**
+     * Releases buffers, the converter's GL resources, and the filter texture.
+     * [textureHelper] is the helper whose thread owns that GL context. Passing null only drops
+     * the Java buffers.
+     */
+    fun release(textureHelper: SurfaceTextureHelper?) {
+        yuvBuffer?.release()
+        yuvBuffer = null
+        inputBuffer?.release()
+        inputBuffer = null
+        sink = null
+        if (textureHelper == null) return
+        inputWidth = 0
+        inputHeight = 0
+        runCatching {
+            textureHelper.handler.post {
+                yuvConverter.release()
+                if (textures[0] != 0) {
+                    GLES20.glDeleteTextures(1, textures, 0)
+                    textures[0] = 0
+                }
+            }
+        }
+    }
+
     private fun initializeGLResources(width: Int, height: Int, textureHelper: SurfaceTextureHelper) {
         yuvBuffer?.release()
 

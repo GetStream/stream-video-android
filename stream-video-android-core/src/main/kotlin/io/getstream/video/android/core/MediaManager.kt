@@ -342,8 +342,13 @@ class ScreenShareManager internal constructor(
     public val audioEnabled: StateFlow<Boolean> = _audioEnabled
 
     private lateinit var screenCapturerAndroid: ScreenCapturerAndroid
+    private var screenCapturerDisposed = false
     internal lateinit var surfaceTextureHelper: SurfaceTextureHelper
+    private var surfaceTextureHelperDisposed = false
     private var setupCompleted = false
+
+    internal fun hasSurfaceTextureHelper(): Boolean =
+        ::surfaceTextureHelper.isInitialized && !surfaceTextureHelperDisposed
 
     /** Written when a share is published and read from [disable] on the caller thread. */
     @Volatile
@@ -415,15 +420,22 @@ class ScreenShareManager internal constructor(
     }
 
     fun enable(mediaProjectionPermissionResultData: Intent, fromUser: Boolean = true, includeAudio: Boolean = false) {
+        if (mediaManager.isReleased()) {
+            logger.w { "MediaManager already cleaned up; ignoring screen share enable" }
+            return
+        }
         // A second start would stop the foreground service, then bail because a share is
         // already running, leaving capture going with no media-projection service.
         if (isScreenSharing) {
             logger.w { "Screen share is already running" }
             return
         }
+        if (!setup()) {
+            logger.w { "Screen share setup failed; ignoring screen share enable" }
+            return
+        }
         shareRequestedByUser = fromUser
         _audioEnabled.value = includeAudio
-        setup()
         startScreenShare(mediaProjectionPermissionResultData)
     }
 
@@ -451,15 +463,59 @@ class ScreenShareManager internal constructor(
     }
 
     /**
+     * Stops a running share and releases the capture EGL helper. Does not touch
+     * [MediaManagerImpl.screenShareTrack]: that getter creates a track, and leave has already
+     * disposed it. The helper is created in [setup] and is not released by [disable].
+     */
+    internal fun cleanup() {
+        synchronized(screenShareBindLock) {
+            shareAttempt++
+            isScreenSharing = false
+        }
+        _status.value = DeviceStatus.Disabled
+        _audioEnabled.value = false
+        disposeScreenCapturer()
+        stopScreenAudioCapture()
+        stopScreenShareService()
+        disposeSurfaceTextureHelper()
+        setupCompleted = false
+    }
+
+    private fun disposeScreenCapturer() {
+        if (!::screenCapturerAndroid.isInitialized || screenCapturerDisposed) return
+        try {
+            runCatching { screenCapturerAndroid.stopCapture() }
+            runCatching { screenCapturerAndroid.dispose() }
+        } finally {
+            screenCapturerDisposed = true
+        }
+    }
+
+    private fun disposeSurfaceTextureHelper() {
+        if (!::surfaceTextureHelper.isInitialized || surfaceTextureHelperDisposed) return
+        try {
+            runCatching { surfaceTextureHelper.dispose() }
+        } finally {
+            surfaceTextureHelperDisposed = true
+        }
+    }
+
+    /**
      * Called only after the media-projection foreground service is running.
      * The track and enabled status are published after [ScreenCapturerAndroid.startCapture] returns.
      */
     private fun onMediaProjectionForegroundReady(attempt: Int) {
-        if (isScreenSharing || attempt != shareAttempt) {
+        if (
+            isScreenSharing ||
+            attempt != shareAttempt ||
+            mediaManager.isReleased() ||
+            !hasSurfaceTextureHelper()
+        ) {
             return
         }
 
         try {
+            disposeScreenCapturer()
             screenCapturerAndroid = screenCapturerFactory(
                 mediaProjectionPermissionResultData,
                 object : MediaProjection.Callback() {
@@ -473,6 +529,7 @@ class ScreenShareManager internal constructor(
                     }
                 },
             )
+            screenCapturerDisposed = false
             screenCapturerAndroid.initialize(
                 surfaceTextureHelper,
                 mediaManager.context,
@@ -763,14 +820,20 @@ class ScreenShareManager internal constructor(
         }
     }
 
-    private fun setup() {
-        if (setupCompleted) {
-            return
+    private fun setup(): Boolean {
+        if (mediaManager.isReleased()) {
+            return false
+        }
+        if (setupCompleted && hasSurfaceTextureHelper()) {
+            return true
         }
 
-        surfaceTextureHelper = SurfaceTextureHelper.create("CaptureThread", eglBaseContext)
-
+        disposeSurfaceTextureHelper()
+        val helper = SurfaceTextureHelper.create("CaptureThread", eglBaseContext) ?: return false
+        surfaceTextureHelper = helper
+        surfaceTextureHelperDisposed = false
         setupCompleted = true
+        return true
     }
 }
 
@@ -2021,9 +2084,14 @@ class CameraManager(
 ) {
     private var priorStatus: DeviceStatus? = null
     internal lateinit var surfaceTextureHelper: SurfaceTextureHelper
+
+    internal fun hasSurfaceTextureHelper(): Boolean =
+        ::surfaceTextureHelper.isInitialized && !surfaceTextureHelperDisposed
     private lateinit var devices: List<CameraDeviceWrapped>
     private var isCapturingVideo: Boolean = false
     private lateinit var videoCapturer: Camera2Capturer
+    private var videoCapturerDisposed = true
+    private var surfaceTextureHelperDisposed = true
     private lateinit var enumerator: Camera2Enumerator
     private var cameraManager: CameraManager? = null
     private val logger by taggedLogger("Media:CameraManager")
@@ -2057,15 +2125,42 @@ class CameraManager(
     }
 
     internal fun enable(fromUser: Boolean = true) {
-        setup()
-        // 1. update our local state
-        // 2. update the track enabled status
+        if (mediaManager.isReleased()) {
+            logger.w { "[enable] MediaManager already cleaned up; ignoring camera enable" }
+            if (_status.value == DeviceStatus.Enabled) {
+                _status.value = DeviceStatus.Disabled
+            }
+            return
+        }
+        val setupResult = setup()
+        val captureStarted = setupResult.isSuccess && startCapture()
+        // Devices with no camera never select a capturer. Develop still reports Enabled
+        // so lobby/call toggles stay usable; capture simply does not start.
+        val noCameraAvailable = setupResult.isSuccess && _selectedDevice.value == null
+        if (!captureStarted && !noCameraAvailable) {
+            logger.w { "[enable] Camera could not start; not marking camera enabled" }
+            if (_status.value == DeviceStatus.Enabled) {
+                _status.value = DeviceStatus.Disabled
+            }
+            return
+        }
+        if (!captureStarted) {
+            logger.w { "[enable] No camera device available; reporting camera enabled without capture" }
+        }
+        if (mediaManager.isReleased()) {
+            logger.w { "[enable] MediaManager already cleaned up; ignoring camera enable" }
+            if (_status.value == DeviceStatus.Enabled) {
+                _status.value = DeviceStatus.Disabled
+            }
+            return
+        }
+        // 1. update the track enabled status
+        // 2. update our local state
         // 3. Rtc listens and sends the update mute state request
+        mediaManager.runOnVideoTrackIfAvailable { it.trySetEnabled(true) }
         if (fromUser) {
             _status.value = DeviceStatus.Enabled
         }
-        mediaManager.runOnVideoTrackIfAvailable { it.trySetEnabled(true) }
-        startCapture()
     }
 
     fun pause(fromUser: Boolean = true) {
@@ -2098,8 +2193,11 @@ class CameraManager(
             // 2. update the track enabled status
             // 3. Rtc listens and sends the update mute state request
             mediaManager.runOnVideoTrackIfAvailable { it.trySetEnabled(false) }
-            videoCapturer.stopCapture()
-            isCapturingVideo = false
+            try {
+                videoCapturer.stopCapture()
+            } finally {
+                isCapturingVideo = false
+            }
         }
     }
 
@@ -2187,6 +2285,10 @@ class CameraManager(
     }
 
     fun select(deviceId: String, triggeredByFlip: Boolean = false) {
+        if (mediaManager.isReleased()) {
+            logger.w { "[select] MediaManager already cleaned up; ignoring camera select" }
+            return
+        }
         if (!triggeredByFlip) {
             stopCapture()
             if (!::devices.isInitialized) initDeviceList()
@@ -2206,8 +2308,11 @@ class CameraManager(
             }
 
             if (!triggeredByFlip) {
-                setup(force = true)
-                startCapture()
+                if (setup(force = true).isFailure || !startCapture()) {
+                    if (_status.value == DeviceStatus.Enabled) {
+                        _status.value = DeviceStatus.Disabled
+                    }
+                }
             }
         }
     }
@@ -2217,17 +2322,29 @@ class CameraManager(
     /**
      * Capture is called whenever you call enable()
      */
-    internal fun startCapture() = synchronized(this) {
-        safeCall {
-            if (isCapturingVideo) {
-                stopCapture()
-            }
+    internal fun startCapture(): Boolean = synchronized(this) {
+        if (mediaManager.isReleased()) {
+            logger.w { "[startCapture] MediaManager already cleaned up; skipping capture" }
+            return@synchronized false
+        }
+        if (!hasSurfaceTextureHelper()) {
+            logger.w { "[startCapture] SurfaceTextureHelper not ready; skipping capture" }
+            return@synchronized false
+        }
+        if (isCapturingVideo) {
+            stopCapture()
+        }
 
-            val selectedDevice = _selectedDevice.value ?: return
-            val selectedResolution = resolution.value ?: return
+        val selectedDevice = _selectedDevice.value ?: return@synchronized false
+        val selectedResolution = resolution.value ?: return@synchronized false
 
+        // A previous enable() leaves the last capturer alive after stopCapture().
+        disposeVideoCapturer()
+
+        try {
             // setup the camera 2 capturer
             videoCapturer = Camera2Capturer(mediaManager.context, selectedDevice.id, null)
+            videoCapturerDisposed = false
 
             // initialize it
             videoCapturer.initialize(
@@ -2243,6 +2360,12 @@ class CameraManager(
                 selectedResolution.framerate.max,
             )
             isCapturingVideo = true
+            true
+        } catch (t: Throwable) {
+            logger.e(t) { "[startCapture] Failed to start camera capture" }
+            isCapturingVideo = false
+            disposeVideoCapturer()
+            false
         }
     }
 
@@ -2250,9 +2373,10 @@ class CameraManager(
      * Stops capture if it's running
      */
     internal fun stopCapture() = synchronized(this) {
-        safeCall {
-            if (isCapturingVideo) {
-                videoCapturer.stopCapture()
+        if (isCapturingVideo) {
+            try {
+                safeCall { videoCapturer.stopCapture() }
+            } finally {
                 isCapturingVideo = false
             }
         }
@@ -2263,7 +2387,10 @@ class CameraManager(
      * You should only call this once the permissions have been granted
      */
     internal fun setup(force: Boolean = false): Result<Unit> = runCatching {
-        if (setupCompleted && !force) {
+        if (mediaManager.isReleased()) {
+            error("MediaManager already cleaned up")
+        }
+        if (setupCompleted && hasSurfaceTextureHelper() && !force) {
             return@runCatching
         }
 
@@ -2283,9 +2410,14 @@ class CameraManager(
             _availableResolutions.value =
                 selectedDevice.supportedFormats?.toList() ?: emptyList()
 
-            surfaceTextureHelper = SurfaceTextureHelper.create(
-                "CaptureThread", eglBaseContext,
-            )
+            // select() forces setup again. Drop the previous helper before replacing it,
+            // otherwise its CaptureThread and EGL context survive until process death.
+            disposeVideoCapturer()
+            disposeSurfaceTextureHelper()
+            val helper = SurfaceTextureHelper.create("CaptureThread", eglBaseContext)
+                ?: error("Failed to create SurfaceTextureHelper")
+            surfaceTextureHelper = helper
+            surfaceTextureHelperDisposed = false
             setupCompleted = true
         }
     }
@@ -2364,14 +2496,29 @@ class CameraManager(
     }
 
     fun cleanup() {
+        _status.value = DeviceStatus.Disabled
         stopCapture()
-        if (::videoCapturer.isInitialized) {
-            videoCapturer.dispose()
-        }
-        if (::surfaceTextureHelper.isInitialized) {
-            surfaceTextureHelper.dispose()
-        }
+        disposeVideoCapturer()
+        disposeSurfaceTextureHelper()
         setupCompleted = false
+    }
+
+    private fun disposeVideoCapturer() {
+        if (!::videoCapturer.isInitialized || videoCapturerDisposed) return
+        try {
+            runCatching { videoCapturer.dispose() }
+        } finally {
+            videoCapturerDisposed = true
+        }
+    }
+
+    private fun disposeSurfaceTextureHelper() {
+        if (!::surfaceTextureHelper.isInitialized || surfaceTextureHelperDisposed) return
+        try {
+            runCatching { surfaceTextureHelper.dispose() }
+        } finally {
+            surfaceTextureHelperDisposed = true
+        }
     }
 
     private fun createCameraDeviceWrapper(
@@ -2411,6 +2558,7 @@ class CameraManager(
         mediaManager.scope.launch {
             repeat(retries) { attempt ->
                 delay((1000L * (attempt + 1)).coerceAtLeast(3000L))
+                if (mediaManager.isReleased()) return@launch
                 val selectedDevice = selectedDevice.value
                 if (selectedDevice != null) {
                     val desired = selectDesiredResolution(
@@ -2501,6 +2649,8 @@ class MediaManagerImpl(
      * before joining.
      */
     private var released = false
+
+    internal fun isReleased(): Boolean = synchronized(mediaLock) { released }
 
     /**
      * Runs [block] on the audio track when one exists or can be created. After [cleanup], does not
@@ -2727,9 +2877,22 @@ class MediaManagerImpl(
             released = true
             disposeTracksAndSources()
         }
+        // While the capture helpers' GL threads are still running. Disposing a helper quits that
+        // thread, and the converter has to be released on it.
+        releaseVideoProcessors()
         // Cleanup camera and microphone infrastructure
         camera.cleanup()
+        screenShare.cleanup()
         microphone.cleanup(releaseAudioRouting = releaseAudioRouting)
+    }
+
+    private fun releaseVideoProcessors() {
+        if (camera.hasSurfaceTextureHelper()) {
+            filterVideoProcessor.release(camera.surfaceTextureHelper)
+        }
+        if (screenShare.hasSurfaceTextureHelper()) {
+            screenShareFilterVideoProcessor.release(screenShare.surfaceTextureHelper)
+        }
     }
 }
 
