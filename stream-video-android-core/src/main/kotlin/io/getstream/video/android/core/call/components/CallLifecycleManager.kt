@@ -136,6 +136,7 @@ internal class CallLifecycleManager(
         callAnalytics.stopObservers()
         sessionMonitor().cancelSfuObservers()
         state._connection.value = RealtimeConnection.Disconnected
+        sessionManager.session.value?.cancelPendingVideoSubscriptions()
         clearPlayback()
         // The ring this call answered is over once the call is left; a later ring brings its own id.
         state.clearRingId()

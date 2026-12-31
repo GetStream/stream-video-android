@@ -44,6 +44,7 @@ import io.getstream.video.android.core.utils.enableStereo
 import io.getstream.video.android.core.utils.safeCall
 import io.getstream.video.android.core.utils.safeCallWithDefault
 import io.getstream.video.android.core.utils.safeSuspendingCall
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -67,6 +68,7 @@ import stream.video.sfu.signal.SendAnswerRequest
 import stream.video.sfu.signal.TrackSubscriptionDetails
 import stream.video.sfu.signal.UpdateSubscriptionsRequest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import org.webrtc.AudioTrack as RtcAudioTrack
 
 internal class Subscriber(
@@ -147,6 +149,7 @@ internal class Subscriber(
 
     private var enabled = MutableStateFlow(true)
     private var subscriptionsJob: Job? = null
+    private val subscriptionsActive = AtomicBoolean(true)
 
     // Track dimensions and viewport visibility state for this subscriber
     private val trackDimensions = ConcurrentHashMap<ViewportCompositeKey, TrackDimensions>()
@@ -253,12 +256,24 @@ internal class Subscriber(
      * Removes all tracks.
      */
     fun clear() {
+        stopSubscriptions()
         sdpProcessor.stop()
         tracks.clear()
         trackDimensions.clear()
         subscriptions.clear()
         pendingDecryptors.clear()
         decryptedTrackIds.clear()
+    }
+
+    /**
+     * Cancels any debounced [setVideoSubscriptions] work and blocks later updates.
+     * Leave uses this so a renderer detach cannot send [UpdateSubscriptionsRequest]
+     * after the SFU has already dropped the participant.
+     */
+    internal fun stopSubscriptions() {
+        subscriptionsActive.set(false)
+        subscriptionsJob?.cancel()
+        subscriptionsJob = null
     }
 
     /**
@@ -367,10 +382,18 @@ internal class Subscriber(
         remoteParticipants: List<ParticipantState>,
         useDefaults: Boolean = false,
     ) = safeSuspendingCall {
+        if (!subscriptionsActive.get()) {
+            subscriptionsJob?.cancel()
+            subscriptionsJob = null
+            return@safeSuspendingCall
+        }
         subscriptionsJob?.cancel()
 
         subscriptionsJob = coroutineScope.launch {
             delay(300)
+            if (!subscriptionsActive.get()) {
+                return@launch
+            }
             logger.d { "[setVideoSubscriptions] #sfu; #track; useDefaults: $useDefaults" }
             val tracks = if (useDefaults) {
                 // default is to subscribe to the top 5 sorted participants
@@ -404,11 +427,22 @@ internal class Subscriber(
                 "[setVideoSubscriptions] #sfu; #track; subscriptions: ${subscriptions.size} -> $subscriptions"
             }
             logger.d { "[setVideoSubscriptions] #sfu; #track; request: $request" }
-            val response = sfuClient.updateSubscriptions(request)
-            if (response.error == null) {
-                logger.v { "[setVideoSubscriptions] #sfu; #track; no error, remembering subscriptions" }
-                previousSubscriptions.clear()
-                previousSubscriptions.putAll(subscriptions)
+            if (!subscriptionsActive.get()) {
+                return@launch
+            }
+            try {
+                val response = sfuClient.updateSubscriptions(request)
+                if (response.error == null) {
+                    logger.v { "[setVideoSubscriptions] #sfu; #track; no error, remembering subscriptions" }
+                    previousSubscriptions.clear()
+                    previousSubscriptions.putAll(subscriptions)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Leave can still race a late SFU reply. Catching it keeps the
+                // failure on this job after the call is gone.
+                logger.e(e) { "[setVideoSubscriptions] #sfu; #track; failed: ${e.message}" }
             }
         }
     }

@@ -206,6 +206,17 @@ class CallLifecycleManagerTest {
     }
 
     @Test
+    fun `leave cancels pending video subscriptions as soon as the call is disconnected`() =
+        runTest(testDispatcher) {
+            val session = mockk<RtcSession>(relaxed = true)
+            sessionManager.setActiveSession(session)
+
+            manager().leave("user")
+
+            verify { session.cancelPendingVideoSubscriptions() }
+        }
+
+    @Test
     fun `leave releases audio routing before sendCallStats and sendLeaveEvent complete`() =
         runTest(testDispatcher) {
             val statsGate = CompletableDeferred<Unit>()

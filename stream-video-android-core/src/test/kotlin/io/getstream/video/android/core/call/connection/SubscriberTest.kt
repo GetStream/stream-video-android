@@ -20,6 +20,7 @@ import io.getstream.result.Result
 import io.getstream.video.android.core.ParticipantState
 import io.getstream.video.android.core.api.SignalServerService
 import io.getstream.video.android.core.call.components.IncomingAudioPreference
+import io.getstream.video.android.core.call.utils.SessionFatalException
 import io.getstream.video.android.core.call.utils.TrackOverridesHandler
 import io.getstream.video.android.core.internal.module.SfuConnectionModule
 import io.getstream.video.android.core.model.AudioTrack
@@ -55,6 +56,8 @@ import org.webrtc.RtpReceiver
 import org.webrtc.RtpTransceiver
 import org.webrtc.SessionDescription
 import org.webrtc.VideoTrack
+import stream.video.sfu.models.Error
+import stream.video.sfu.models.ErrorCode
 import stream.video.sfu.models.PeerType
 import stream.video.sfu.models.TrackType
 import stream.video.sfu.models.VideoDimension
@@ -290,6 +293,76 @@ class SubscriberTest {
                 )
             }
         }
+
+    @Test
+    fun `stopSubscriptions cancels a debounced update before it is sent`() = testScope.runTest {
+        val participant = mockParticipant("user-1", "session-1", videoEnabled = true)
+
+        subscriber.setVideoSubscriptions(
+            trackOverridesHandler = mockTrackOverridesHandler,
+            participants = listOf(participant),
+            remoteParticipants = listOf(participant),
+            useDefaults = true,
+        )
+        subscriber.stopSubscriptions()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { mockSignalServer.updateSubscriptions(any()) }
+    }
+
+    @Test
+    fun `clear cancels a debounced update before it is sent`() = testScope.runTest {
+        val participant = mockParticipant("user-1", "session-1", videoEnabled = true)
+
+        subscriber.setVideoSubscriptions(
+            trackOverridesHandler = mockTrackOverridesHandler,
+            participants = listOf(participant),
+            remoteParticipants = listOf(participant),
+            useDefaults = true,
+        )
+        subscriber.clear()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { mockSignalServer.updateSubscriptions(any()) }
+    }
+
+    @Test
+    fun `setVideoSubscriptions after stopSubscriptions does not send an update`() =
+        testScope.runTest {
+            val participant = mockParticipant("user-1", "session-1", videoEnabled = true)
+
+            subscriber.stopSubscriptions()
+            subscriber.setVideoSubscriptions(
+                trackOverridesHandler = mockTrackOverridesHandler,
+                participants = listOf(participant),
+                remoteParticipants = listOf(participant),
+                useDefaults = true,
+            )
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { mockSignalServer.updateSubscriptions(any()) }
+        }
+
+    @Test
+    fun `setVideoSubscriptions swallows a late session-fatal SFU error`() = testScope.runTest {
+        val participant = mockParticipant("user-1", "session-1", videoEnabled = true)
+        coEvery { mockSignalServer.updateSubscriptions(any()) } throws SessionFatalException(
+            Error(
+                code = ErrorCode.ERROR_CODE_PARTICIPANT_NOT_FOUND,
+                message = "participant not found",
+            ),
+        )
+
+        subscriber.setVideoSubscriptions(
+            trackOverridesHandler = mockTrackOverridesHandler,
+            participants = listOf(participant),
+            remoteParticipants = listOf(participant),
+            useDefaults = true,
+        )
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { mockSignalServer.updateSubscriptions(any()) }
+    }
 
     //endregion
 
