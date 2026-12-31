@@ -345,22 +345,23 @@ internal class CallApiClient(
         return clientImpl.requestPermissions(type, id, permission.toList())
     }
 
-    suspend fun startRecording(recordingType: RecordingType): Result<Any> {
+    suspend fun startRecording(recordingType: RecordingType): Result<Unit> {
         return clientImpl.startRecording(type, id, recordingType = recordingType)
     }
 
-    suspend fun stopRecording(recordingType: RecordingType): Result<Any> {
+    suspend fun stopRecording(recordingType: RecordingType): Result<Unit> {
         return clientImpl.stopRecording(type, id, recordingType)
     }
 
-    suspend fun startHLS(): Result<Any> {
+    suspend fun startHLS(): Result<Unit> {
         return clientImpl.startBroadcasting(type, id)
             .onSuccess {
                 state.updateFromResponse(it)
             }
+            .map { }
     }
 
-    suspend fun stopHLS(): Result<Any> {
+    suspend fun stopHLS(): Result<Unit> {
         return clientImpl.stopBroadcasting(type, id)
     }
 

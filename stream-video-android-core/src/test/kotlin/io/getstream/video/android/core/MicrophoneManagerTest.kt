@@ -33,7 +33,6 @@ import io.getstream.video.android.core.audio.AudioHandler
 import io.getstream.video.android.core.audio.AudioSwitchDecorator
 import io.getstream.video.android.core.audio.StreamAudioDevice
 import io.getstream.video.android.core.audio.UsbAudioInputDevice
-import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.connection.StreamPeerConnectionFactory
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.JetpackTelecomRepository
 import io.getstream.video.android.core.notifications.internal.telecom.jetpack.TelecomCall
@@ -1231,7 +1230,7 @@ class MicrophoneManagerTest {
         )
     }
 
-    private fun joined() = RealtimeConnection.Joined(mockk<RtcSession>(relaxed = true))
+    private fun joined() = RealtimeConnection.Joined
 
     /** A joined call with HiFi enabled — where a mid-call profile switch actually does something. */
     private fun joinedMicrophoneManager(call: Call): MicrophoneManager = MicrophoneManager(

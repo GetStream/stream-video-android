@@ -23,7 +23,6 @@ import io.getstream.android.video.api.generated.models.VideoEvent
 import io.getstream.result.Result
 import io.getstream.video.android.core.base.TestBase
 import io.getstream.video.android.core.base.toResponse
-import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.ringing.RingJoinSource
 import io.getstream.video.android.core.utils.toResponse
 import io.getstream.video.android.model.User
@@ -128,13 +127,13 @@ internal class CallStateRingJoinTest : TestBase() {
         return callState
     }
 
-    private fun joinReturns(result: Result<RtcSession>) {
+    private fun joinReturns(result: Result<Unit>) {
         coEvery { call.join(any(), any(), any(), any(), any(), any()) } returns result
     }
 
     @Test
     fun `a polled accept on our own ring joins the call`() {
-        joinReturns(Result.Success(mockk(relaxed = true)))
+        joinReturns(Result.Success(Unit))
         val callState = outgoingRing()
 
         callState.updateFromRingState(ringState(acceptedBy = mapOf("callee" to at)))

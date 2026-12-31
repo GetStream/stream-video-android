@@ -709,7 +709,7 @@ internal class CallJoinCoordinator(
     suspend fun joinAndRing(
         members: List<String>,
         createOptions: CreateCallOptions? = CreateCallOptions(members),
-        video: Boolean = isVideoEnabled(),
+        video: Boolean? = null,
         callJoinInterceptor: CallJoinInterceptor? = null,
     ): Result<RtcSession> = withInterceptorWaiter(callJoinInterceptor) {
         logger.d { "[joinAndRing] #ringing; #track; members: $members, video: $video" }
@@ -721,7 +721,7 @@ internal class CallJoinCoordinator(
                 onLeader = { syncCallJoinInterceptor() },
                 cancelIfLastWaiter = false,
             ) {
-                executeJoinAndRing(members, createOptions)
+                executeJoinAndRing(members, createOptions, video)
             }.fold(
                 onSuccess = { it },
                 onFailure = { error ->
@@ -748,6 +748,7 @@ internal class CallJoinCoordinator(
     private suspend fun executeJoinAndRing(
         members: List<String>,
         createOptions: CreateCallOptions?,
+        video: Boolean?,
     ): Result<RtcSession> {
         if (joinAndRingCompleted.get()) {
             joinedSession()?.let { existing ->
@@ -773,7 +774,7 @@ internal class CallJoinCoordinator(
                 initializeMedia = false,
             )
             val result = when (joinResult) {
-                is Success -> completeJoinAndRing(joinResult.value, members)
+                is Success -> completeJoinAndRing(joinResult.value, members, video)
                 is Failure -> joinResult
             }
             succeeded = result is Success
@@ -803,6 +804,7 @@ internal class CallJoinCoordinator(
     private suspend fun completeJoinAndRing(
         rtcSession: RtcSession,
         members: List<String>,
+        video: Boolean?,
     ): Result<RtcSession> {
         logger.d { "[joinAndRing] Joined #ringing; #track; ring: $members" }
         if (lifecycle.hasLeaveStarted()) {
@@ -811,7 +813,9 @@ internal class CallJoinCoordinator(
             return Failure(Error.GenericError("Call left during joinAndRing"))
         }
         if (!joinAndRingDidRing.get()) {
-            val ringResult = apiClient.ring(RingCallRequest(isVideoEnabled(), members))
+            // The settings arrive with the join, so the fallback is only known at this point.
+            val ringResult =
+                apiClient.ring(RingCallRequest(video ?: isVideoEnabled(), members))
             // Cancellation must propagate. Treating it as ring failure would leave the call.
             currentCoroutineContext().ensureActive()
             if (ringResult !is Success) {
@@ -981,7 +985,7 @@ internal class CallJoinCoordinator(
         )
         sessionManager.setActiveSession(localSession)
 
-        state._connection.value = RealtimeConnection.Joined(localSession)
+        state._connection.value = RealtimeConnection.Joined
 
         // [scope] cancellation (leave / call cleanup) aborts this call-scoped job. Waiter
         // cancel does not — [join] uses cancelIfLastWaiter = false. If leave hits after the
@@ -1058,7 +1062,7 @@ internal class CallJoinCoordinator(
             sessionManager.hlsStatsReporter = reporter
             observePlayback(player, reporter)
             state._playbackType.value = PlaybackType.Hls(playlistUrl)
-            state._connection.value = RealtimeConnection.Joined(session)
+            state._connection.value = RealtimeConnection.Joined
             callRegistry.markActive()
             state._connection.value = RealtimeConnection.Connected
             observePlaybackEnded()

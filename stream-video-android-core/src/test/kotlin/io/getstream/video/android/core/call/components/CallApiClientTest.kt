@@ -350,6 +350,19 @@ class CallApiClientTest {
     }
 
     @Test
+    fun `startHLS returns Unit and still applies the response to the state`() =
+        runTest(testDispatcher) {
+            val response = mockk<StartHLSBroadcastingResponse>(relaxed = true)
+            coEvery { clientImpl.startBroadcasting("default", "call-id") } returns
+                Result.Success(response)
+
+            val result = apiClient.startHLS()
+
+            assertThat(result).isEqualTo(Result.Success(Unit))
+            verify { state.updateFromResponse(response) }
+        }
+
+    @Test
     fun `event and permission helpers delegate`() = runTest(testDispatcher) {
         apiClient.sendCustomEvent(mapOf("k" to "v"))
         apiClient.requestPermissions("send-audio", "send-video")

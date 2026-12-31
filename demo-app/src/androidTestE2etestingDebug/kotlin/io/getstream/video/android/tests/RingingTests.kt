@@ -51,7 +51,7 @@ class RingingTests : StreamTestCase() {
 
         step("WHEN the caller completes a fast reconnect before the callee accepts") {
             reconnectOutgoingCall(expectSessionReplacement = false) {
-                fastReconnect("E2E: outgoing join-and-ring")
+                debug.fastReconnect("E2E: outgoing join-and-ring").join()
             }
         }
         step("THEN the outgoing call screen is still displayed") {
@@ -67,7 +67,7 @@ class RingingTests : StreamTestCase() {
 
         step("WHEN the caller completes a rejoin before the callee accepts") {
             reconnectOutgoingCall(expectSessionReplacement = true) {
-                rejoin("E2E: outgoing join-and-ring")
+                debug.rejoin("E2E: outgoing join-and-ring").join()
             }
         }
         step("THEN the outgoing call screen is still displayed") {

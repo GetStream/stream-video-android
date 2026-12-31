@@ -139,14 +139,14 @@ class AndroidDeviceTest : IntegrationTestBase(connectCoordinatorWS = false) {
     fun cleanupCall() = runTest {
         val call = newClient.call("default", UUID.randomUUID().toString())
         // join a call
-        val result = call.join(create = true)
+        call.join(create = true)
         // create a turbine connection state
         val connectionState = call.state.connection.testIn(backgroundScope)
         // asset that the connection state is connected
         val connectionStateItem = connectionState.awaitItem()
         assertThat(connectionStateItem).isAnyOf(
             RealtimeConnection.Connected,
-            RealtimeConnection.Joined(result.getOrThrow()),
+            RealtimeConnection.Joined,
         )
         if (connectionStateItem is RealtimeConnection.Joined) {
             connectionState.awaitItem()
@@ -166,14 +166,14 @@ class AndroidDeviceTest : IntegrationTestBase(connectCoordinatorWS = false) {
     fun cleanupClient() = runTest {
         val call = newClient.call("default", UUID.randomUUID().toString())
         // join a call
-        val result = call.join(create = true)
+        call.join(create = true)
         // create a turbine connection state
         val connectionState = call.state.connection.testIn(backgroundScope)
         // asset that the connection state is connected
         val connectionStateItem = connectionState.awaitItem()
         assertThat(connectionStateItem).isAnyOf(
             RealtimeConnection.Connected,
-            RealtimeConnection.Joined(result.getOrThrow()),
+            RealtimeConnection.Joined,
         )
         if (connectionStateItem is RealtimeConnection.Joined) {
             connectionState.awaitItem()
@@ -278,7 +278,7 @@ class AndroidDeviceTest : IntegrationTestBase(connectCoordinatorWS = false) {
         val connectionStateItem = connectionState.awaitItem()
         assertThat(connectionStateItem).isAnyOf(
             RealtimeConnection.Connected,
-            RealtimeConnection.Joined(result.getOrThrow()),
+            RealtimeConnection.Joined,
         )
         if (connectionStateItem is RealtimeConnection.Joined) {
             connectionState.awaitItem()
@@ -308,7 +308,7 @@ class AndroidDeviceTest : IntegrationTestBase(connectCoordinatorWS = false) {
         val connectionStateItem = connectionState.awaitItem()
         assertThat(connectionStateItem).isAnyOf(
             RealtimeConnection.Connected,
-            RealtimeConnection.Joined(result.getOrThrow()),
+            RealtimeConnection.Joined,
         )
         if (connectionStateItem is RealtimeConnection.Joined) {
             connectionState.awaitItem()
@@ -345,7 +345,7 @@ class AndroidDeviceTest : IntegrationTestBase(connectCoordinatorWS = false) {
         val connectionStateItem = connectionState.awaitItem()
         assertThat(connectionStateItem).isAnyOf(
             RealtimeConnection.Connected,
-            RealtimeConnection.Joined(result.getOrThrow()),
+            RealtimeConnection.Joined,
         )
         if (connectionStateItem is RealtimeConnection.Joined) {
             connectionState.awaitItem()
@@ -416,7 +416,7 @@ class AndroidDeviceTest : IntegrationTestBase(connectCoordinatorWS = false) {
         val connectionStateItem = connectionState.awaitItem()
         assertThat(connectionStateItem).isAnyOf(
             RealtimeConnection.Connected,
-            RealtimeConnection.Joined(result.getOrThrow()),
+            RealtimeConnection.Joined,
         )
         if (connectionStateItem is RealtimeConnection.Joined) {
             connectionState.awaitItem()
@@ -482,7 +482,7 @@ class AndroidDeviceTest : IntegrationTestBase(connectCoordinatorWS = false) {
         val connectionStateItem = connectionState.awaitItem()
         assertThat(connectionStateItem).isAnyOf(
             RealtimeConnection.Connected,
-            RealtimeConnection.Joined(result.getOrThrow()),
+            RealtimeConnection.Joined,
         )
         if (connectionStateItem is RealtimeConnection.Joined) {
             connectionState.awaitItem()
@@ -506,7 +506,7 @@ class AndroidDeviceTest : IntegrationTestBase(connectCoordinatorWS = false) {
         val connectionStateItem = connectionState.awaitItem()
         assertThat(connectionStateItem).isAnyOf(
             RealtimeConnection.Connected,
-            RealtimeConnection.Joined(result.getOrThrow()),
+            RealtimeConnection.Joined,
         )
         if (connectionStateItem is RealtimeConnection.Joined) {
             connectionState.awaitItem()

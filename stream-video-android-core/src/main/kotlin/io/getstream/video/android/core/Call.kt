@@ -120,9 +120,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -149,12 +149,20 @@ import kotlin.time.Instant
  *
  */
 @Stable
-public class Call(
+public class Call @InternalStreamVideoApi constructor(
     internal val client: StreamVideo,
     val type: String,
     val id: String,
     val user: User,
 ) {
+    internal companion object {
+        internal var testInstanceProvider = TestInstanceProvider()
+
+        internal class TestInstanceProvider {
+            var mediaManagerCreator: (() -> MediaManagerImpl)? = null
+        }
+    }
+
     internal val clientImpl = client as StreamVideoClient
     internal val scopeProvider: ScopeProvider = ScopeProviderImpl(clientImpl.scope)
 
@@ -167,7 +175,7 @@ public class Call(
     private val acceptFlight = StreamRefCountedSingleFlightProcessor(scope)
     private val acceptJoinAnswerFlight = StreamRefCountedSingleFlightProcessor(scope)
     private val acceptedOnce = AtomicReference<Result.Success<AcceptCallResponse>?>(null)
-    private val answeredJoin = AtomicReference<Result.Success<RtcSession>?>(null)
+    private val answeredJoin = AtomicReference<Result.Success<Unit>?>(null)
     private val joinStartReported = AtomicBoolean(false)
 
     /** Delegate that owns the live RTC session state and reconnect bookkeeping. */
@@ -208,6 +216,8 @@ public class Call(
 
     var sessionId: String
         get() = sessionManager.sessionId
+
+        @InternalStreamVideoApi
         set(value) {
             sessionManager.sessionId = value
         }
@@ -244,7 +254,7 @@ public class Call(
         )
     }
 
-    /** Creates the [EmptyRtcSession] that the first join returns for HLS playback. */
+    /** Creates the [EmptyRtcSession] that stands in for the SFU session during HLS playback. */
     private val playbackSessionFactory: () -> RtcSession = {
         EmptyRtcSession(
             client = clientImpl,
@@ -329,7 +339,8 @@ public class Call(
 
     // Must be initialized before `state` — CallState → SortedParticipantsState
     // launches a coroutine that reads `call.events` (leaking-this race).
-    val events: MutableSharedFlow<VideoEvent> = eventManager.events
+    /** The events received for this call. */
+    val events: SharedFlow<VideoEvent> = eventManager.events.asSharedFlow()
 
     /** The call state contains all state such as the participant list, reactions etc */
     val state = CallState(client, this, user, scope)
@@ -561,12 +572,12 @@ public class Call(
     /**
      * Contains stats events for observation.
      */
-    val statsReport: MutableStateFlow<CallStatsReport?> get() = statsReporter.statsReport
+    val statsReport: StateFlow<CallStatsReport?> get() = statsReporter.statsReport
 
     /**
      * Contains stats history.
      */
-    val statLatencyHistory: MutableStateFlow<List<Int>> get() = statsReporter.statLatencyHistory
+    val statLatencyHistory: StateFlow<List<Int>> get() = statsReporter.statLatencyHistory
 
     internal var peerConnectionFactory: StreamPeerConnectionFactory
         get() = media.peerConnectionFactory
@@ -743,6 +754,8 @@ public class Call(
      * [StreamVideoBuilder]; that factory plays the broadcast, and without one this flag is
      * ignored, because an HLS grant carries no SFU credentials. Default is false, so a call
      * joins over WebRTC.
+     * @return [Result.Success] once the call is joined, also when it was joined already. Read the
+     * joined call from [state].
      */
     suspend fun join(
         create: Boolean = false,
@@ -752,7 +765,7 @@ public class Call(
         hintHighScaleLivestreamPublisher: Boolean? = null,
         callJoinInterceptor: CallJoinInterceptor? = null,
         enableHlsPlayback: Boolean = false,
-    ): Result<RtcSession> = joinCoordinator.join(
+    ): Result<Unit> = joinCoordinator.join(
         create,
         createOptions,
         ring,
@@ -760,7 +773,7 @@ public class Call(
         hintHighScaleLivestreamPublisher,
         enableHlsPlayback,
         callJoinInterceptor,
-    )
+    ).map { }
 
     /**
      * Asks the SFU to publish the camera with [options].
@@ -813,17 +826,30 @@ public class Call(
         return listOfNotNull(options?.toCameraPublishOption())
     }
 
+    /**
+     * Joins the call, then rings [members].
+     *
+     * Concurrent callers share one attempt, which uses the arguments of the caller that started
+     * it. Cancelling this coroutine does not abort that attempt, only [leave] does. If ringing
+     * fails, the call is left.
+     *
+     * @param members IDs of the users to ring.
+     * @param createOptions options for creating the call as part of the join.
+     * @param video Whether to ring as a video call (`true`) or an audio call (`false`). When
+     * `null`, the ring follows the video setting of the joined call.
+     * @param callJoinInterceptor follows the same first-non-cancelled-wins rule as [join].
+     */
     suspend fun joinAndRing(
         members: List<String>,
         createOptions: CreateCallOptions? = CreateCallOptions(members),
-        video: Boolean = isVideoEnabled(),
+        video: Boolean? = null,
         callJoinInterceptor: CallJoinInterceptor? = null,
-    ): Result<RtcSession> = joinCoordinator.joinAndRing(
+    ): Result<Unit> = joinCoordinator.joinAndRing(
         members,
         createOptions,
         video,
         callJoinInterceptor,
-    )
+    ).map { }
 
     /**
      * Accepts an incoming ring and joins the call.
@@ -839,7 +865,7 @@ public class Call(
      */
     suspend fun acceptAndJoin(
         callJoinInterceptor: CallJoinInterceptor? = null,
-    ): Result<RtcSession> {
+    ): Result<Unit> {
         return try {
             // Own accept, join, and Telecom answer on the call job so a cancelled waiter
             // cannot stop the sequence after accept returns.
@@ -932,7 +958,7 @@ public class Call(
 
     private suspend fun joinAfterAccept(
         callJoinInterceptor: CallJoinInterceptor?,
-    ): Result<RtcSession> {
+    ): Result<Unit> {
         if (lifecycle.hasLeaveStarted()) {
             return Failure(Error.GenericError("Call was left before accept and join finished"))
         }
@@ -940,7 +966,7 @@ public class Call(
             callJoinInterceptor = callJoinInterceptor,
             reportJoinStart = claimJoinStartReport(),
             resetLeaveGuard = false,
-        )
+        ).map { }
     }
 
     private fun claimJoinStartReport(): Boolean = joinStartReported.compareAndSet(false, true)
@@ -1039,12 +1065,12 @@ public class Call(
         reason: String,
     ) = reconnector.reconnect(strategy, reason)
 
-    // Keep public wrappers for backward compatibility and Debug class
-    suspend fun fastReconnect(reason: String = "unknown") = reconnector.fastReconnect(reason)
+    internal suspend fun fastReconnect(reason: String = "unknown") =
+        reconnector.fastReconnect(reason)
 
-    suspend fun rejoin(reason: String = "unknown") = reconnector.rejoin(reason)
+    internal suspend fun rejoin(reason: String = "unknown") = reconnector.rejoin(reason)
 
-    suspend fun migrate() = reconnector.migrate()
+    internal suspend fun migrate() = reconnector.migrate()
 
     // endregion
 
@@ -1175,7 +1201,7 @@ public class Call(
         height: Int,
     ) = callRenderer.setVisibility(sessionId, trackType, visible, viewportId, width, height)
 
-    fun handleEvent(event: VideoEvent) = eventManager.handleEvent(event)
+    internal fun handleEvent(event: VideoEvent) = eventManager.handleEvent(event)
 
     // TODO: review this
     /**
@@ -1226,17 +1252,17 @@ public class Call(
     suspend fun requestPermissions(vararg permission: String): Result<Unit> =
         apiClient.requestPermissions(*permission)
 
-    suspend fun startRecording(): Result<Any> {
+    suspend fun startRecording(): Result<Unit> {
         return startRecording(RecordingType.Composite)
     }
-    suspend fun startRecording(recordingType: RecordingType): Result<Any> =
+    suspend fun startRecording(recordingType: RecordingType): Result<Unit> =
         apiClient.startRecording(recordingType)
 
-    suspend fun stopRecording(): Result<Any> {
+    suspend fun stopRecording(): Result<Unit> {
         return stopRecording(RecordingType.Composite)
     }
 
-    suspend fun stopRecording(recordingType: RecordingType): Result<Any> =
+    suspend fun stopRecording(recordingType: RecordingType): Result<Unit> =
         apiClient.stopRecording(recordingType)
 
     /**
@@ -1255,9 +1281,9 @@ public class Call(
 
     fun stopScreenSharing() = media.stopScreenSharing()
 
-    suspend fun startHLS(): Result<Any> = apiClient.startHLS()
+    suspend fun startHLS(): Result<Unit> = apiClient.startHLS()
 
-    suspend fun stopHLS(): Result<Any> = apiClient.stopHLS()
+    suspend fun stopHLS(): Result<Unit> = apiClient.stopHLS()
 
     public suspend fun blockUser(userId: String): Result<BlockUserResponse> =
         apiClient.blockUser(userId)
@@ -1280,7 +1306,7 @@ public class Call(
     public suspend fun updateMembers(memberRequests: List<MemberRequest>): Result<UpdateCallMembersResponse> =
         apiClient.updateMembers(memberRequests)
 
-    fun fireEvent(event: VideoEvent) = eventManager.fireEvent(event)
+    internal fun fireEvent(event: VideoEvent) = eventManager.fireEvent(event)
 
     /**
      * List the recordings for this call.
@@ -1350,7 +1376,7 @@ public class Call(
         }
     }
 
-    fun cleanup() {
+    internal fun cleanup() {
         clearIncomingAcceptState()
         lifecycle.cleanup()
     }
@@ -1432,7 +1458,9 @@ public class Call(
         return reject(reason)
     }
 
-    fun processAudioSample(audioSample: AudioSamples) = media.processAudioSample(audioSample)
+    internal fun processAudioSample(audioSample: AudioSamples) = media.processAudioSample(
+        audioSample,
+    )
 
     fun collectUserFeedback(
         rating: Int,
@@ -1441,11 +1469,6 @@ public class Call(
     ) = apiClient.collectUserFeedback(rating, reason, custom)
 
     suspend fun takeScreenshot(track: VideoTrack): Bitmap? = callRenderer.takeScreenshot(track)
-
-    fun isPinnedParticipant(sessionId: String): Boolean =
-        state.pinnedParticipants.value.containsKey(
-            sessionId,
-        )
 
     fun isServerPin(sessionId: String): Boolean = state.pinManager.serverPins.value.containsKey(
         sessionId,
@@ -1458,10 +1481,6 @@ public class Call(
     fun hasCapability(vararg capability: OwnCapability): Boolean {
         val elements = capability.toList()
         return state.ownCapabilities.value.containsAll(elements)
-    }
-
-    fun isVideoEnabled(): Boolean {
-        return state.settings.value?.video?.enabled ?: false
     }
 
     /**
@@ -1793,10 +1812,9 @@ public class Call(
             call.session.value?.subscriber?.value?.enable()
         }
 
-        public fun rejoin(reason: String = "Debug") {
-            call.scope.launch {
-                call.rejoin(reason)
-            }
+        /** The returned job completes when the rejoin attempt has finished. */
+        public fun rejoin(reason: String = "Debug"): Job = call.scope.launch {
+            call.rejoin(reason)
         }
 
         public fun restartSubscriberIce() {
@@ -1817,18 +1835,9 @@ public class Call(
             call.session.value?.simulateSfuFull()
         }
 
-        fun fastReconnect(reason: String = "Debug") {
-            call.scope.launch {
-                call.fastReconnect(reason)
-            }
-        }
-    }
-
-    companion object {
-        internal var testInstanceProvider = TestInstanceProvider()
-
-        internal class TestInstanceProvider {
-            var mediaManagerCreator: (() -> MediaManagerImpl)? = null
+        /** The returned job completes when the fast reconnect attempt has finished. */
+        fun fastReconnect(reason: String = "Debug"): Job = call.scope.launch {
+            call.fastReconnect(reason)
         }
     }
 }

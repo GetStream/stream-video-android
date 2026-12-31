@@ -19,6 +19,7 @@ package io.getstream.video.android.core.internal
 @Target(
     AnnotationTarget.CLASS,
     AnnotationTarget.PROPERTY,
+    AnnotationTarget.PROPERTY_SETTER,
     AnnotationTarget.CONSTRUCTOR,
     AnnotationTarget.FUNCTION,
     AnnotationTarget.TYPEALIAS,

@@ -85,7 +85,6 @@ import io.getstream.android.video.api.generated.models.VideoReactionResponse
 import io.getstream.log.taggedLogger
 import io.getstream.result.Result
 import io.getstream.video.android.core.call.CallType
-import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.hls.HlsPlaybackError
 import io.getstream.video.android.core.call.hls.HlsPlaybackState
 import io.getstream.video.android.core.closedcaptions.ClosedCaptionManager
@@ -196,7 +195,7 @@ public sealed interface RealtimeConnection {
     /**
      * We set the state to Joined as soon as the call state is available
      */
-    public data class Joined(val session: RtcSession) :
+    public data object Joined :
         RealtimeConnection // joined, participant state is available, you can render the call. Video isn't ready yet
 
     /**
@@ -505,6 +504,9 @@ public class CallState(
     /** The settings for the call */
     private val _settings: MutableStateFlow<CallSettingsResponse?> = MutableStateFlow(null)
     public val settings: StateFlow<CallSettingsResponse?> = _settings
+
+    /** Whether the call settings enable video. False until the settings are known. */
+    internal fun isVideoEnabled(): Boolean = settings.value?.video?.enabled ?: false
 
     private val _audioProcessingEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
 

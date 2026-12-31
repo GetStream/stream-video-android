@@ -53,7 +53,6 @@ import io.getstream.video.android.core.RealtimeConnection
 import io.getstream.video.android.core.SdkCause
 import io.getstream.video.android.core.StreamVideo
 import io.getstream.video.android.core.UserActionCause
-import io.getstream.video.android.core.call.RtcSession
 import io.getstream.video.android.core.call.state.AcceptCall
 import io.getstream.video.android.core.call.state.CallAction
 import io.getstream.video.android.core.call.state.CancelCall
@@ -756,7 +755,8 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
     // Decision making
     @StreamCallActivityDelicateApi
     public open fun isVideoCall(call: Call): Boolean {
-        return call.hasCapability(OwnCapability.SendVideo) || call.isVideoEnabled()
+        return call.hasCapability(OwnCapability.SendVideo) ||
+            call.state.settings.value?.video?.enabled == true
     }
 
     // Picture in picture (for Video calls)
@@ -1362,7 +1362,7 @@ public abstract class StreamCallActivity : ComponentActivity(), ActivityCallOper
         onSuccess: (suspend (Call) -> Unit)?,
         onError: (suspend (Exception) -> Unit)?,
         reenterJoinAndRing: Boolean = false,
-        what: suspend (Call) -> Result<RtcSession>,
+        what: suspend (Call) -> Result<Unit>,
     ) {
         logger.d { "Accept or join, ${call.cid}" }
         lifecycleScope.launch(Dispatchers.IO) {

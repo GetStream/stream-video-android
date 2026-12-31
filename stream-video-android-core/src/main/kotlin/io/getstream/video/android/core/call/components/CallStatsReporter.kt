@@ -29,6 +29,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,11 +52,16 @@ internal class CallStatsReporter(
 
     private val logger by taggedLogger("Call:StatsReporter:$type:$id")
 
+    private val _statsReport: MutableStateFlow<CallStatsReport?> = MutableStateFlow(null)
+
     /** Contains stats events for observation. */
-    val statsReport: MutableStateFlow<CallStatsReport?> = MutableStateFlow(null)
+    val statsReport: StateFlow<CallStatsReport?> = _statsReport.asStateFlow()
+
+    private val _statLatencyHistory: MutableStateFlow<List<Int>> =
+        MutableStateFlow(listOf(0, 0, 0))
 
     /** Contains stats history. */
-    val statLatencyHistory: MutableStateFlow<List<Int>> = MutableStateFlow(listOf(0, 0, 0))
+    val statLatencyHistory: StateFlow<List<Int>> = _statLatencyHistory.asStateFlow()
 
     private var callStatsReportingJob: Job? = null
 
@@ -143,10 +150,10 @@ internal class CallStatsReporter(
             stateStats = state.stats,
         )
 
-        statsReport.value = report
-        statLatencyHistory.value += report.stateStats.publisher.latency.value
-        if (statLatencyHistory.value.size > 20) {
-            statLatencyHistory.value = statLatencyHistory.value.takeLast(20)
+        _statsReport.value = report
+        _statLatencyHistory.value += report.stateStats.publisher.latency.value
+        if (_statLatencyHistory.value.size > 20) {
+            _statLatencyHistory.value = _statLatencyHistory.value.takeLast(20)
         }
 
         return report

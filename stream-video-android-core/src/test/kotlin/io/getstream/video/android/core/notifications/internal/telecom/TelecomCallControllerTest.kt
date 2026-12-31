@@ -135,7 +135,7 @@ class TelecomCallControllerTest {
 //    @Test
 //    fun `onAnswer should call processAction with Answer video=true when call is audio only`() {
 //        every { call.hasCapability(OwnCapability.SendVideo) } returns false
-//        every { call.isVideoEnabled() } returns false
+//        every { call.state.isVideoEnabled() } returns false
 //
 //        controller.onAnswer(call)
 //

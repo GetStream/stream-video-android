@@ -1429,7 +1429,7 @@ constructor(
             return payload["video"] == true
         }
         val call = StreamVideo.instanceOrNull()?.call(callId.type, callId.id)
-        return call?.isVideoEnabled() == true
+        return call?.state?.isVideoEnabled() == true
     }
 }
 
