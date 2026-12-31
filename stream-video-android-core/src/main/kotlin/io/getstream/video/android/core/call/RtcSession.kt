@@ -1428,6 +1428,8 @@ public open class RtcSession internal constructor(
 
     fun cleanup() = atomicCleanup {
         logger.i { "[cleanup] #sfu; #track; no args" }
+        hasJoinedSfu.set(false)
+        cancelPendingVideoSubscriptions()
 
         if (::sfuConnectionModule.isInitialized) {
             coroutineScope.launch {
@@ -1472,7 +1474,6 @@ public open class RtcSession internal constructor(
         }
 
         mediaScope.cancel()
-        hasJoinedSfu.set(false)
         muteSyncEnabled.set(false)
         muteStateSyncJobs.cancelAll()
 
@@ -1731,9 +1732,9 @@ public open class RtcSession internal constructor(
      * -- we cap at 30 retries to prevent endless loops
      */
     internal fun setVideoSubscriptions(useDefaults: Boolean = false) {
-        if (!hasJoinedSfu.get()) {
+        if (!canUpdateVideoSubscriptions()) {
             logger.d {
-                "[setVideoSubscriptions] skipped, SFU join not yet accepted; useDefaults: $useDefaults"
+                "[setVideoSubscriptions] skipped, SFU join not accepted or call already left; useDefaults: $useDefaults"
             }
             return
         }
@@ -1741,7 +1742,7 @@ public open class RtcSession internal constructor(
         val remoteParticipants = call.state.remoteParticipants.value
         coroutineScope.launch {
             serialProcessor.submit("setVideoSubscriptions") {
-                if (!hasJoinedSfu.get()) return@submit
+                if (!canUpdateVideoSubscriptions()) return@submit
                 subscriber.value?.setVideoSubscriptions(
                     trackOverridesHandler,
                     participants,
@@ -1882,7 +1883,7 @@ public open class RtcSession internal constructor(
 
                         is ParticipantLeftEvent -> {
                             subscriber.value?.participantLeft(event.participant)
-                            if (hasJoinedSfu.get()) {
+                            if (canUpdateVideoSubscriptions()) {
                                 subscriber.value?.setVideoSubscriptions(
                                     trackOverridesHandler,
                                     call.state.participants.value,
@@ -2253,15 +2254,15 @@ public open class RtcSession internal constructor(
             "[updateTrackDimensions] #track; #sfu; sessionId: $sessionId, trackType: $trackType, visible: $visible, dimensions: $dimensions"
         }
         subscriber.value?.setTrackDimension(viewportId, sessionId, trackType, visible, dimensions)
-        if (!hasJoinedSfu.get()) {
+        if (!canUpdateVideoSubscriptions()) {
             logger.d {
-                "[updateTrackDimensions] recorded locally; skipping SFU subscription update before join acceptance"
+                "[updateTrackDimensions] recorded locally; skipping SFU subscription update before join acceptance or after leave"
             }
             return
         }
         coroutineScope.launch {
             serialProcessor.submit("updateTrackDimensions") {
-                if (!hasJoinedSfu.get()) return@submit
+                if (!canUpdateVideoSubscriptions()) return@submit
                 if (sessionId != sessionManager.sessionId) {
                     // dimension updated for another participant
                     subscriber.value?.setVideoSubscriptions(
@@ -2273,6 +2274,20 @@ public open class RtcSession internal constructor(
                 Unit
             }
         }
+    }
+
+    /**
+     * Drops any debounced subscription update that has not been sent yet.
+     * Leave calls this as soon as the call is marked disconnected so a renderer
+     * detach cannot race a later [UpdateSubscriptions] after the SFU participant is gone.
+     */
+    internal fun cancelPendingVideoSubscriptions() {
+        subscriber.value?.stopSubscriptions()
+    }
+
+    private fun canUpdateVideoSubscriptions(): Boolean {
+        if (!hasJoinedSfu.get()) return false
+        return call.state.connection.value !is RealtimeConnection.Disconnected
     }
 
     internal fun currentSfuInfo(): Triple<String, List<TrackSubscriptionDetails>, List<TrackInfo>> {

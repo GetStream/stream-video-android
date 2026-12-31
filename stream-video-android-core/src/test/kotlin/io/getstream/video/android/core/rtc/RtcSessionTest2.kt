@@ -1611,6 +1611,111 @@ class RtcSessionTest2 {
         }
 
     @Test
+    fun `leave cancels a pending subscription update before the debounce fires`() =
+        runTest(dispatcherRule.testDispatcher) {
+            val signalService = mockk<SignalServerService>(relaxed = true)
+            coEvery { signalService.updateSubscriptions(any()) } returns UpdateSubscriptionsResponse()
+            val (rtcSession, socketStateFlow, _) = preJoinSession(signalService, backgroundScope)
+            val remoteParticipant = mockRemoteParticipant(
+                sessionId = "remote-session",
+                userId = "remote-user",
+                videoEnabled = true,
+            )
+            participantsFlow.value = listOf(remoteParticipant)
+            remoteParticipantsFlow.value = listOf(remoteParticipant)
+
+            val joinEvent = realJoinResponseEvent()
+            socketStateFlow.value = SfuSocketState.Connected(joinEvent)
+            rtcSession.handleEvent(joinEvent)
+            rtcSession.updateTrackDimensions(
+                sessionId = "remote-session",
+                trackType = TrackType.TRACK_TYPE_VIDEO,
+                visible = true,
+                dimensions = VideoDimension(width = 320, height = 480),
+            )
+            testScheduler.runCurrent()
+
+            (mockCallState.connection as MutableStateFlow<RealtimeConnection>).value =
+                RealtimeConnection.Disconnected
+            rtcSession.cancelPendingVideoSubscriptions()
+            rtcSession.updateTrackDimensions(
+                sessionId = "remote-session",
+                trackType = TrackType.TRACK_TYPE_VIDEO,
+                visible = false,
+                dimensions = VideoDimension(width = 320, height = 480),
+            )
+            advanceTimeBy(301)
+            testScheduler.runCurrent()
+
+            coVerify(exactly = 0) { signalService.updateSubscriptions(any()) }
+            rtcSession.cleanup()
+        }
+
+    @Test
+    fun `cleanup cancels a pending subscription update before the debounce fires`() =
+        runTest(dispatcherRule.testDispatcher) {
+            val signalService = mockk<SignalServerService>(relaxed = true)
+            coEvery { signalService.updateSubscriptions(any()) } returns UpdateSubscriptionsResponse()
+            val (rtcSession, socketStateFlow, _) = preJoinSession(signalService, backgroundScope)
+            val remoteParticipant = mockRemoteParticipant(
+                sessionId = "remote-session",
+                userId = "remote-user",
+                videoEnabled = true,
+            )
+            participantsFlow.value = listOf(remoteParticipant)
+            remoteParticipantsFlow.value = listOf(remoteParticipant)
+
+            val joinEvent = realJoinResponseEvent()
+            socketStateFlow.value = SfuSocketState.Connected(joinEvent)
+            rtcSession.handleEvent(joinEvent)
+            rtcSession.updateTrackDimensions(
+                sessionId = "remote-session",
+                trackType = TrackType.TRACK_TYPE_VIDEO,
+                visible = true,
+                dimensions = VideoDimension(width = 320, height = 480),
+            )
+            testScheduler.runCurrent()
+
+            rtcSession.cleanup()
+            advanceTimeBy(301)
+            testScheduler.runCurrent()
+
+            coVerify(exactly = 0) { signalService.updateSubscriptions(any()) }
+        }
+
+    @Test
+    fun `subscription updates still go out while the call is reconnecting`() =
+        runTest(dispatcherRule.testDispatcher) {
+            val signalService = mockk<SignalServerService>(relaxed = true)
+            coEvery { signalService.updateSubscriptions(any()) } returns UpdateSubscriptionsResponse()
+            val (rtcSession, socketStateFlow, _) = preJoinSession(signalService, backgroundScope)
+            val remoteParticipant = mockRemoteParticipant(
+                sessionId = "remote-session",
+                userId = "remote-user",
+                videoEnabled = true,
+            )
+            participantsFlow.value = listOf(remoteParticipant)
+            remoteParticipantsFlow.value = listOf(remoteParticipant)
+
+            val joinEvent = realJoinResponseEvent()
+            socketStateFlow.value = SfuSocketState.Connected(joinEvent)
+            rtcSession.handleEvent(joinEvent)
+            (mockCallState.connection as MutableStateFlow<RealtimeConnection>).value =
+                RealtimeConnection.Reconnecting
+            rtcSession.updateTrackDimensions(
+                sessionId = "remote-session",
+                trackType = TrackType.TRACK_TYPE_VIDEO,
+                visible = true,
+                dimensions = VideoDimension(width = 320, height = 480),
+            )
+            advanceTimeBy(301)
+            testScheduler.runCurrent()
+
+            coVerify(atLeast = 1) { signalService.updateSubscriptions(any()) }
+            rtcSession.cleanup()
+        }
+
+    @Test
     fun `sendCallStats is skipped before SFU join acceptance including connectInternal failure and timeout`() =
         runTest(dispatcherRule.testDispatcher) {
             val signalService = mockk<SignalServerService>(relaxed = true)
