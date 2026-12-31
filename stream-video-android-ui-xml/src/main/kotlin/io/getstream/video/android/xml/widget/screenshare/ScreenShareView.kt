@@ -124,7 +124,9 @@ public class ScreenShareView : ConstraintLayout, VideoRenderer, JobHolder {
     private fun setTrack(track: MediaTrack?) {
         if (this.track == track) return
 
-        this.track?.asVideoTrack()?.video?.removeSink(binding.screenShare)
+        this.track?.asVideoTrack()?.video?.let { video ->
+            if (!video.isDisposed) video.removeSink(binding.screenShare)
+        }
         this.track = track
 
         if (track == null) return
@@ -137,7 +139,9 @@ public class ScreenShareView : ConstraintLayout, VideoRenderer, JobHolder {
         super.onDetachedFromWindow()
         stopAllJobs()
         binding.screenShare.apply {
-            track?.asVideoTrack()?.video?.removeSink(this)
+            track?.asVideoTrack()?.video?.let { video ->
+                if (!video.isDisposed) video.removeSink(this)
+            }
         }
         track = null
     }

@@ -117,8 +117,7 @@ public class StreamPeerConnectionFactory(
      * Whether the shared audio processor was handed to a native factory that is still alive.
      *
      * Unlike [isAudioProcessingAttached] this never speculates: it is only true once the native
-     * factory exists and was built with the processor. [dispose] uses it to decide whether
-     * tearing this factory down would take the shared processor with it.
+     * factory exists and was built with the processor.
      */
     internal fun hasAudioProcessingAttached(): Boolean = factoryCreated && audioProcessingAttached
 
@@ -917,10 +916,11 @@ public class StreamPeerConnectionFactory(
      * Disposes the factory and releases resources.
      * This should only be called when no active peer connections are using it.
      *
-     * Does nothing when no native factory was ever built — building one here would attach the
-     * shared audio processor only to release it again. Callers must also check
-     * [hasAudioProcessingAttached] first: releasing a factory built with the shared processor
-     * takes that processor down with it.
+     * Does nothing when no native factory was ever built — building one here just to dispose it
+     * would needlessly initialize native resources. Disposing a factory built with a shared
+     * [ManagedAudioProcessingFactory] only releases the factory's own reference; the native
+     * binding retains its global reference until [ManagedAudioProcessingFactory.destroyNative]
+     * is called explicitly, so later calls continue to work with noise cancellation.
      */
     internal fun dispose() {
         if (!factoryLazy.isInitialized()) {

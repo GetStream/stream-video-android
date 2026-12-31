@@ -502,6 +502,27 @@ class StreamPeerConnectionFactoryTest {
         verify(exactly = 0) { adm.setNoiseSuppressorEnabled(any()) }
     }
 
+    @Test
+    fun `dispose frees the native factory without destroying the shared audio processor`() {
+        val mockAudioProc = mockk<ManagedAudioProcessingFactory>(relaxed = true)
+        val nativeFactory = mockk<org.webrtc.PeerConnectionFactory>(relaxed = true)
+        val adm = mockk<JavaAudioDeviceModule>(relaxed = true)
+        val callFactory = factoryWithProfile(
+            AudioBitrateProfile.AUDIO_BITRATE_PROFILE_VOICE_STANDARD_UNSPECIFIED,
+            mockAudioProc,
+        )
+        setPrivate(callFactory, "factoryLazy", lazyOf(nativeFactory))
+        setPrivate(callFactory, "factoryCreated", true)
+        setPrivate(callFactory, "audioProcessingAttached", true)
+        setPrivate(callFactory, "adm", adm)
+
+        callFactory.dispose()
+
+        verify(exactly = 1) { nativeFactory.dispose() }
+        verify(exactly = 1) { adm.release() }
+        verify(exactly = 0) { mockAudioProc.destroyNative() }
+    }
+
     private fun setPrivate(target: StreamPeerConnectionFactory, name: String, value: Any) {
         StreamPeerConnectionFactory::class.java.getDeclaredField(name).apply {
             isAccessible = true

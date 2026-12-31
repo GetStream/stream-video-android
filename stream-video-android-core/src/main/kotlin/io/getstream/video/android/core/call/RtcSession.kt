@@ -173,8 +173,10 @@ import stream.video.sfu.signal.UpdateSubscriptionsResponse
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+
 /**
  * Keeps track of which track is being rendered at what resolution.
  * Also stores if the track is visible or not
@@ -1439,26 +1441,22 @@ public open class RtcSession internal constructor(
             }
         }
         sfuConnectionMigrationModule = null
+
+        // The renderer holds these Java wrappers. PeerConnection.dispose frees the native track
+        // through a different wrapper, so removeSink then crashes. Dispose the wrappers the UI
+        // holds first: removeSink sees a zero pointer and returns.
+        disposeRetainedMediaTracks()
         subscriber.value?.clear()
 
-        // cleanup the publisher and subcriber peer connections
         safeCall {
             subscriber.value?.close()
             publisher.value?.close(true)
         }
+        safeCall { subscriber.value?.disposeConnection() }
+        safeCall { publisher.value?.disposeConnection() }
 
         subscriber.value = null
         publisher.value = null
-
-        // cleanup orphaned tracks to prevent memory leaks
-        // Thread-safe: ConcurrentHashMap.clear() is atomic
-        if (orphanedTracks.isNotEmpty()) {
-            logger.w {
-                "[cleanup] #orphaned-track; Clearing ${orphanedTracks.size} orphaned tracks " +
-                    "that were never reconciled"
-            }
-            orphanedTracks.clear()
-        }
 
         coroutineScope.launch {
             withContext(Dispatchers.Main) {
@@ -1676,6 +1674,46 @@ public open class RtcSession internal constructor(
             it.stop()
         }
         dummyPeerConnection?.close()
+        // close() leaves the native PeerConnection alive. Dispose it while the factory still exists.
+        dummyPeerConnection?.disposeConnection()
+    }
+
+    /**
+     * Disposes the [org.webrtc.MediaStreamTrack] instances stored on participants and the
+     * subscriber. Each one is a different Java wrapper from the sender or receiver track, and
+     * [org.webrtc.PeerConnection.dispose] does not clear these pointers.
+     */
+    private fun disposeRetainedMediaTracks() {
+        val seen = Collections.newSetFromMap(IdentityHashMap<MediaStreamTrack, Boolean>())
+        fun dispose(track: MediaTrack?) {
+            val native = when (track) {
+                is VideoTrack -> track.video
+                is AudioTrack -> track.audio
+                else -> return
+            }
+            if (!seen.add(native)) return
+            safeCall { native.dispose() }
+        }
+
+        subscriber.value?.tracks?.values?.forEach { byType ->
+            byType.values.forEach(::dispose)
+        }
+        call.state.participants.value.forEach { participant ->
+            dispose(participant.videoTrack.value)
+            dispose(participant.audioTrack.value)
+            dispose(participant.screenSharingTrack.value)
+            participant.setVideoTrack(null)
+            participant._audioTrack.value = null
+            participant._screenSharingTrack.value = null
+        }
+        if (orphanedTracks.isNotEmpty()) {
+            logger.w {
+                "[cleanup] #orphaned-track; Disposing ${orphanedTracks.size} orphaned tracks " +
+                    "that were never reconciled"
+            }
+            orphanedTracks.values.forEach { dispose(it.track) }
+            orphanedTracks.clear()
+        }
     }
 
     @VisibleForTesting
