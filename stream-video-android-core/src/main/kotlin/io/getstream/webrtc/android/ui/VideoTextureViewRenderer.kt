@@ -60,6 +60,17 @@ public open class VideoTextureViewRenderer @JvmOverloads constructor(
      * Callback used for reporting render events.
      */
     private var rendererEvents: RendererCommon.RendererEvents? = null
+    private var releaseCallback: (() -> Unit)? = null
+
+    /**
+     * Invoked once, from [onDetachedFromWindow], after this view's own EGL resources are released.
+     * Returns false when a callback is already set, so a second [init] does not retain twice.
+     */
+    internal fun setReleaseCallbackIfAbsent(callback: () -> Unit): Boolean {
+        if (releaseCallback != null) return false
+        releaseCallback = callback
+        return true
+    }
 
     /**
      * Handler to access the UI thread.
@@ -236,6 +247,9 @@ public open class VideoTextureViewRenderer @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         eglRenderer.release()
+        val callback = releaseCallback
+        releaseCallback = null
+        callback?.invoke()
         super.onDetachedFromWindow()
     }
 

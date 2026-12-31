@@ -49,10 +49,11 @@ internal class CallRenderer(
     private val scope: CoroutineScope,
     private val sessionManager: CallSessionManager,
     private val callAnalytics: CallAnalytics,
-    private val eglBase: () -> EglBase,
+    private val retainEglBaseForRenderer: (() -> Boolean) -> EglBase?,
     private val callSessionId: () -> String,
     private val hasLeaveStarted: () -> Boolean,
     private val withLeaveLock: (() -> Unit) -> Unit,
+    private val releaseEglBaseUser: () -> Unit = {},
 ) {
     private val logger by taggedLogger("Call:Renderer:$type:$id")
 
@@ -103,9 +104,27 @@ internal class CallRenderer(
     ) {
         logger.d { "[initRenderer] #sfu; #track; sessionId: $sessionId" }
 
+        if (hasLeaveStarted()) {
+            logger.w {
+                "[initRenderer] Call is leaving or already left; skipping renderer init for sessionId: $sessionId"
+            }
+            return
+        }
+
+        // One retain per view. The view releases it from onDetachedFromWindow, after its own
+        // child EGL context is gone, so the shared context can be destroyed on leave.
+        val sharedEglBase = retainEglBaseForRenderer {
+            videoRenderer.setReleaseCallbackIfAbsent(releaseEglBaseUser)
+        } ?: run {
+            logger.w {
+                "[initRenderer] Shared EGL context already released; skipping renderer init for sessionId: $sessionId"
+            }
+            return
+        }
+
         // Note this comes from the shared eglBase
         videoRenderer.init(
-            eglBase().eglBaseContext,
+            sharedEglBase.eglBaseContext,
             object : RendererCommon.RendererEvents {
                 override fun onFirstFrameRendered() {
                     val width = videoRenderer.measuredWidth

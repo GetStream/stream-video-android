@@ -16,6 +16,8 @@
 
 package io.getstream.video.android.core.call.components
 
+import android.graphics.SurfaceTexture
+import android.view.Surface
 import com.google.common.truth.Truth.assertThat
 import io.getstream.video.android.core.api.SignalServerService
 import io.getstream.video.android.core.call.RtcSession
@@ -26,6 +28,7 @@ import io.getstream.video.android.core.model.AudioTrack
 import io.getstream.video.android.core.model.MediaTrack
 import io.getstream.video.android.core.model.PreferredVideoResolution
 import io.getstream.video.android.core.trace.Tracer
+import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -35,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Test
+import org.webrtc.EglBase
 import org.webrtc.MediaStream
 import stream.video.sfu.models.TrackType
 import java.util.concurrent.ConcurrentHashMap
@@ -53,16 +57,22 @@ class CallRendererTest {
     private fun renderer(
         hasLeaveStarted: () -> Boolean = { false },
         withLeaveLock: (() -> Unit) -> Unit = { it() },
+        retainEglBaseForRenderer: (() -> Boolean) -> EglBase? = { register ->
+            register()
+            fakeEglBase()
+        },
+        releaseEglBaseUser: () -> Unit = {},
     ) = CallRenderer(
         type = "default",
         id = "call-id",
         scope = mockk(relaxed = true),
         sessionManager = sessionManager,
         callAnalytics = mockk(relaxed = true),
-        eglBase = { mockk(relaxed = true) },
+        retainEglBaseForRenderer = retainEglBaseForRenderer,
         callSessionId = { "call-id" },
         hasLeaveStarted = hasLeaveStarted,
         withLeaveLock = withLeaveLock,
+        releaseEglBaseUser = releaseEglBaseUser,
     )
 
     @Test
@@ -429,6 +439,74 @@ class CallRendererTest {
             val audioTracksField = MediaStream::class.java.getDeclaredField("audioTracks")
             audioTracksField.isAccessible = true
             (audioTracksField.get(stream) as MutableList<RtcAudioTrack>).add(track)
+        }
+
+    @Test
+    fun `initRenderer skips when leave has started without retaining EGL`() {
+        val videoRenderer = mockk<VideoTextureViewRenderer>(relaxed = true)
+        var retainCalled = false
+        val callRenderer = renderer(
+            hasLeaveStarted = { true },
+            retainEglBaseForRenderer = {
+                retainCalled = true
+                fakeEglBase()
+            },
+        )
+
+        callRenderer.initRenderer(videoRenderer, "s1", TrackType.TRACK_TYPE_VIDEO)
+
+        assertThat(retainCalled).isFalse()
+        verify(exactly = 0) { videoRenderer.setReleaseCallbackIfAbsent(any()) }
+        verify(exactly = 0) { videoRenderer.init(any(), any()) }
+    }
+
+    @Test
+    fun `initRenderer skips when shared EGL context is already released`() {
+        val videoRenderer = mockk<VideoTextureViewRenderer>(relaxed = true)
+        val callRenderer = renderer(retainEglBaseForRenderer = { null })
+
+        callRenderer.initRenderer(videoRenderer, "s1", TrackType.TRACK_TYPE_VIDEO)
+
+        verify(exactly = 0) { videoRenderer.init(any(), any()) }
+    }
+
+    @Test
+    fun `initRenderer retains EGL and initializes renderer with shared context`() {
+        val videoRenderer = mockk<VideoTextureViewRenderer>(relaxed = true)
+        every { videoRenderer.setReleaseCallbackIfAbsent(any()) } returns true
+        val eglContext = mockk<EglBase.Context>(relaxed = true)
+        val eglBase = fakeEglBase(eglContext)
+        var registered = false
+        val callRenderer = renderer(
+            retainEglBaseForRenderer = { register ->
+                registered = register()
+                eglBase
+            },
+        )
+
+        callRenderer.initRenderer(videoRenderer, "s1", TrackType.TRACK_TYPE_VIDEO)
+
+        assertThat(registered).isTrue()
+        verify(exactly = 1) { videoRenderer.setReleaseCallbackIfAbsent(any()) }
+        verify(exactly = 1) { videoRenderer.init(eglContext, any()) }
+    }
+
+    private fun fakeEglBase(context: EglBase.Context = mockk(relaxed = true)): EglBase =
+        object : EglBase {
+            override fun createSurface(surface: Surface) = Unit
+            override fun createSurface(surfaceTexture: SurfaceTexture) = Unit
+            override fun createDummyPbufferSurface() = Unit
+            override fun createPbufferSurface(width: Int, height: Int) = Unit
+            override fun getEglBaseContext(): EglBase.Context = context
+            override fun hasSurface(): Boolean = false
+            override fun surfaceWidth(): Int = 0
+            override fun surfaceHeight(): Int = 0
+            override fun releaseSurface() = Unit
+            override fun release() = Unit
+            override fun makeCurrent() = Unit
+            override fun detachCurrent() = Unit
+            override fun swapBuffers() = Unit
+            override fun swapBuffers(presentationTimeStampNs: Long) = Unit
         }
 
     private fun sessionWithAudioTrack(audioTrack: AudioTrack): RtcSession {

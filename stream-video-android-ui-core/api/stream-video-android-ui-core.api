@@ -123,6 +123,7 @@ public abstract class io/getstream/video/android/ui/common/StreamCallActivity : 
 	public fun onCreate (Landroid/os/Bundle;)V
 	public fun onCreate (Landroid/os/Bundle;Landroid/os/PersistableBundle;)V
 	public fun onCreate (Landroid/os/Bundle;Landroid/os/PersistableBundle;Lio/getstream/video/android/core/Call;)V
+	public fun onDestroy ()V
 	public fun onEnded (Lio/getstream/video/android/core/Call;)V
 	public fun onFailed (Ljava/lang/Exception;)V
 	public fun onIntentAction (Lio/getstream/video/android/core/Call;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
