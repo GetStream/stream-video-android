@@ -145,6 +145,59 @@ class CameraManagerTest {
     }
 
     @Test
+    fun `enable on a device with no camera still marks camera enabled`() {
+        val context = mockk<Context>(relaxed = true)
+        val mediaManager = mockk<MediaManagerImpl>(relaxed = true)
+        every { mediaManager.isReleased() } returns false
+        every { mediaManager.context } returns context
+        every { mediaManager.call.state.settings } returns MutableStateFlow(null)
+        val cameraManagerSystem = mockk<android.hardware.camera2.CameraManager>(relaxed = true)
+        every { context.getSystemServiceName(android.hardware.camera2.CameraManager::class.java) } returns
+            Context.CAMERA_SERVICE
+        every { context.getSystemService(Context.CAMERA_SERVICE) } returns cameraManagerSystem
+        every {
+            context.getSystemService(android.hardware.camera2.CameraManager::class.java)
+        } returns cameraManagerSystem
+        every { cameraManagerSystem.cameraIdList } returns emptyArray()
+
+        mockkConstructor(Camera2Enumerator::class)
+
+        val validator = mockk<CameraCharacteristicsValidator>(relaxed = true)
+        val eglContext = mockk<EglBase.Context>(relaxed = true)
+        val cameraManager = CameraManager(mediaManager, eglContext, validator)
+        mockkStatic(SurfaceTextureHelper::class)
+
+        cameraManager.enable()
+
+        assertThat(cameraManager.status.value).isEqualTo(DeviceStatus.Enabled)
+        assertThat(cameraManager.isEnabled.value).isTrue()
+        assertThat(cameraManager.selectedDevice.value).isNull()
+        assertThat(cameraManager.hasSurfaceTextureHelper()).isFalse()
+        verify(exactly = 0) { SurfaceTextureHelper.create(any(), any()) }
+    }
+
+    @Test
+    fun `enable on released mediaManager with no camera does not mark camera enabled`() {
+        val context = mockk<Context>(relaxed = true)
+        val mediaManager = mockk<MediaManagerImpl>(relaxed = true)
+        every { mediaManager.isReleased() } returns true
+        every { mediaManager.context } returns context
+        val cameraManagerSystem = mockk<android.hardware.camera2.CameraManager>(relaxed = true)
+        every { cameraManagerSystem.cameraIdList } returns emptyArray()
+        val eglContext = mockk<EglBase.Context>(relaxed = true)
+        val validator = mockk<CameraCharacteristicsValidator>(relaxed = true)
+        val cameraManager = CameraManager(mediaManager, eglContext, validator)
+        mockkStatic(SurfaceTextureHelper::class)
+
+        cameraManager.enable()
+
+        assertThat(cameraManager.status.value).isNotEqualTo(DeviceStatus.Enabled)
+        assertThat(cameraManager.isEnabled.value).isFalse()
+        verify(exactly = 0) { SurfaceTextureHelper.create(any(), any()) }
+        verify(exactly = 0) { mediaManager.videoSource }
+    }
+
+    @Test
     fun `enable does not mark camera enabled when startCapture throws and disposes capturer`() {
         val context = mockk<Context>(relaxed = true)
         val cameraManagerSystem = mockk<android.hardware.camera2.CameraManager>(relaxed = true)

@@ -2132,8 +2132,23 @@ class CameraManager(
             }
             return
         }
-        if (setup().isFailure || !startCapture()) {
+        val setupResult = setup()
+        val captureStarted = setupResult.isSuccess && startCapture()
+        // Devices with no camera never select a capturer. Develop still reports Enabled
+        // so lobby/call toggles stay usable; capture simply does not start.
+        val noCameraAvailable = setupResult.isSuccess && _selectedDevice.value == null
+        if (!captureStarted && !noCameraAvailable) {
             logger.w { "[enable] Camera could not start; not marking camera enabled" }
+            if (_status.value == DeviceStatus.Enabled) {
+                _status.value = DeviceStatus.Disabled
+            }
+            return
+        }
+        if (!captureStarted) {
+            logger.w { "[enable] No camera device available; reporting camera enabled without capture" }
+        }
+        if (mediaManager.isReleased()) {
+            logger.w { "[enable] MediaManager already cleaned up; ignoring camera enable" }
             if (_status.value == DeviceStatus.Enabled) {
                 _status.value = DeviceStatus.Disabled
             }
