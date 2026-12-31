@@ -130,6 +130,42 @@ class CallEglLifecycleTest {
     }
 
     @Test
+    fun `resetEglAfterRelease lets a renderer retain EGL again after leave`() {
+        val created = mutableListOf<FakeEglBase>()
+        call.eglBaseFactory = { FakeEglBase().also { created += it } }
+
+        val first = call.eglBase as FakeEglBase
+        call.requestEglBaseRelease()
+        assertThat(first.releaseCount).isEqualTo(1)
+        assertThat(call.retainEglBaseForRenderer { true }).isNull()
+
+        call.resetEglAfterRelease()
+
+        val reused = call.retainEglBaseForRenderer { true }
+        assertThat(reused).isNotNull()
+        assertThat(reused).isNotSameInstanceAs(first)
+        assertThat(created).hasSize(2)
+    }
+
+    @Test
+    fun `resetEglAfterRelease keeps a renderer context that leave has not released yet`() {
+        val egl = FakeEglBase()
+        call.eglBaseFactory = { egl }
+
+        assertThat(call.retainEglBaseForRenderer { true }).isSameInstanceAs(egl)
+        call.requestEglBaseRelease()
+        assertThat(egl.releaseCount).isEqualTo(0)
+
+        call.resetEglAfterRelease()
+
+        assertThat(call.retainEglBaseForRenderer { false }).isSameInstanceAs(egl)
+        call.releaseEglBaseUser()
+        assertThat(egl.releaseCount).isEqualTo(0)
+        call.requestEglBaseRelease()
+        assertThat(egl.releaseCount).isEqualTo(1)
+    }
+
+    @Test
     fun `direct eglBase access after release does not clear releaseRequested`() {
         val created = mutableListOf<FakeEglBase>()
         call.eglBaseFactory = { FakeEglBase().also { created += it } }

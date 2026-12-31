@@ -59,6 +59,7 @@ internal class CallMediaManager(
     private val sessionManager: CallSessionManager,
     private val eglBase: () -> EglBase,
     private val mediaManagerFactory: MediaManagerFactory,
+    private val resetEglAfterRelease: () -> Unit = {},
 ) {
     private val logger by taggedLogger("Call:MediaManager:$type:$id")
 
@@ -124,11 +125,23 @@ internal class CallMediaManager(
             _peerConnectionFactory = value
         }
 
-    val mediaManager by lazy {
-        mediaManagerFactory.create(
+    private var mediaManagerOrNull: MediaManagerImpl? = null
+    val mediaManager: MediaManagerImpl
+        get() = mediaManagerOrNull ?: mediaManagerFactory.create(
             audioUsage = clientImpl.callServiceConfigRegistry.get(type).audioUsage,
             audioUsageProvider = { clientImpl.callServiceConfigRegistry.get(type).audioUsage },
-        )
+        ).also { mediaManagerOrNull = it }
+
+    /**
+     * Rearms media after a previous leave. The cleaned manager cannot create tracks, and the
+     * call EGL context it captured is already released.
+     */
+    fun prepareForReuse() {
+        resetEglAfterRelease()
+        val current = mediaManagerOrNull ?: return
+        if (current.isReleased()) {
+            mediaManagerOrNull = null
+        }
     }
 
     /** Starts streaming smoothed microphone audio levels into [localMicrophoneAudioLevel]. */

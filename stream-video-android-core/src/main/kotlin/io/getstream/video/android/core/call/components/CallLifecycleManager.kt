@@ -26,8 +26,11 @@ import io.getstream.video.android.core.StreamVideoClient
 import io.getstream.video.android.core.analytics.call.CallAnalytics
 import io.getstream.video.android.core.call.scope.ScopeProvider
 import io.getstream.video.android.core.model.PlaybackType
+import io.getstream.video.android.core.socket.common.scope.ClientScope
+import io.getstream.video.android.core.socket.common.scope.UserScope
 import io.getstream.video.android.core.utils.AtomicUnitCall
 import io.getstream.video.android.core.utils.safeCall
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.getAndUpdate
@@ -62,6 +65,8 @@ internal class CallLifecycleManager(
     private val id: String,
     private val onLeaveStarted: () -> Unit = {},
     private val onCleanup: () -> Unit = {},
+    /** Scope that outlives [StreamVideoClient.cleanup] cancelling the client scope. */
+    private val teardownScope: CoroutineScope = UserScope(ClientScope()),
 ) {
     private val logger by taggedLogger("Call:LifecycleManager:$type:$id")
 
@@ -89,12 +94,16 @@ internal class CallLifecycleManager(
 
     /** Resets the leave guard so a fresh join can run after a previous leave. */
     fun resetLeaveGuard() {
-        synchronized(leaveLock) { atomicLeave = AtomicUnitCall() }
+        synchronized(leaveLock) {
+            atomicLeave = AtomicUnitCall()
+            isDestroyed = false
+        }
     }
 
     /**
      * True from the start of [leave] until the next [resetLeaveGuard]. [isDestroyed] cannot
-     * stand in for it: that flag is never cleared, so a later join would look left forever.
+     * stand in for it: join resets that flag, and leave still has to stay visible while a
+     * concurrent join is waiting.
      */
     fun hasLeaveStarted(): Boolean = atomicLeave.hasBeenCalled
 
@@ -161,7 +170,9 @@ internal class CallLifecycleManager(
 
         callRegistry.detach()
 
-        clientImpl.scope.launch {
+        // Client cleanup cancels [clientImpl.scope] around leave. Run teardown on a scope
+        // that survives that cancel so session, factory, and EGL release still happen.
+        teardownScope.launch {
             val leaveReason = "[reason=${reason::class.simpleName}, message=${reason.message}]"
             callAnalytics.onCallLeave(sessionManager.session, reason)
             safeCall {

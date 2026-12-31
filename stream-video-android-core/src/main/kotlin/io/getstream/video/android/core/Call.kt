@@ -379,6 +379,19 @@ public class Call(
         toRelease?.let { safeCall { it.release() } }
     }
 
+    /** Recreates the shared EGL context after a previous leave released it. */
+    internal fun resetEglAfterRelease() {
+        synchronized(eglLock) {
+            if (!eglReleaseRequested && eglBaseOrNull != null) return
+            // Keep a still-attached renderer context; only drop the user count once leave
+            // already released the root.
+            if (eglBaseOrNull == null) {
+                eglUsers = 0
+            }
+            eglReleaseRequested = false
+        }
+    }
+
     /** Delegate that restarts ICE when the publisher/subscriber connections drop. */
     private val iceMonitor: CallIceConnectionMonitor =
         CallIceConnectionMonitor(type, id, scope, sessionManager)
@@ -508,6 +521,7 @@ public class Call(
         sessionManager = sessionManager,
         eglBase = { eglBase },
         mediaManagerFactory = mediaManagerFactory,
+        resetEglAfterRelease = { resetEglAfterRelease() },
     )
 
     /** Delegate that owns leave / end / cleanup teardown and the destroyed flag. */
@@ -539,6 +553,7 @@ public class Call(
         id = id,
         onLeaveStarted = { clearIncomingAcceptState() },
         onCleanup = { joinCoordinator.clearJoinInterceptors() },
+        teardownScope = UserScope(ClientScope()),
     )
 
     @Volatile
