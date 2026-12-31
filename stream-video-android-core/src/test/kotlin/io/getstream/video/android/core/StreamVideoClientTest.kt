@@ -632,6 +632,54 @@ class StreamVideoClientTest {
     }
 
     @Test
+    fun `createDevice waits for startGuestUserSetup before registering`() = runTest {
+        val tokenGate = CompletableDeferred<StreamToken>()
+        val harness = prepareClient(
+            user = User(id = "guest-1", type = UserType.Guest),
+            tokenProvider = StreamTokenProvider { tokenGate.await() },
+        )
+        val guestClient = harness.client
+        val notificationManager = guestClient.streamNotificationManager
+        coEvery { notificationManager.createDevice(any(), any()) } returns
+            Success(Device("fid1", "firebase", "firebase"))
+
+        guestClient.startGuestUserSetup()
+        val createJob = launch {
+            guestClient.createDevice(
+                PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID),
+            )
+        }
+
+        runCurrent()
+        coVerify(exactly = 0) { notificationManager.createDevice(any(), any()) }
+
+        tokenGate.complete(StreamToken.fromString("guest-jwt"))
+        createJob.join()
+        coVerify(exactly = 1) { notificationManager.createDevice(any(), any()) }
+        verify { harness.tokenRepository.updateToken("guest-jwt") }
+    }
+
+    @Test
+    fun `createDevice returns a failure without registering when startGuestUserSetup failed`() = runTest {
+        val harness = prepareClient(
+            user = User(id = "guest-1", type = UserType.Guest),
+            tokenProvider = StreamTokenProvider {
+                throw IllegalStateException("Failed to create guest user")
+            },
+        )
+        val guestClient = harness.client
+        val notificationManager = guestClient.streamNotificationManager
+
+        guestClient.startGuestUserSetup()
+        val result = guestClient.createDevice(
+            PushDevice("fid1", PushProvider.FIREBASE, "firebase", PushDeviceIdType.FID),
+        )
+
+        assertTrue(result is Failure, "expected Failure, got $result")
+        coVerify(exactly = 0) { notificationManager.createDevice(any(), any()) }
+    }
+
+    @Test
     fun `createDevice stays cancelled when it is cancelled during the guest setup`() = runTest {
         client.guestUserJob = CompletableDeferred()
         var continued = false

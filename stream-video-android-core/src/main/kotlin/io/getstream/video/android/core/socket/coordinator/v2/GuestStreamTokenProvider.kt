@@ -25,6 +25,12 @@ import io.getstream.android.video.internal.generated.apis.ProductvideoApi
 import io.getstream.video.android.core.utils.toUser
 import io.getstream.video.android.model.User
 import io.getstream.video.android.model.UserType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * Writable sink for the SDK's currently active [User]. Introduced here as a minimal seam so the
@@ -50,20 +56,80 @@ internal interface WritableUserRepository {
  * iOS expresses the same invariant through its single `tokenSubject`.
  *
  * Token refresh matches iOS: an expired guest token is renewed by calling `createGuest` again
- * (`StreamTokenManager` re-invokes this provider).
+ * (`StreamTokenManager` re-invokes this provider). An unexpired token is reused so the guest
+ * setup that runs at builder time and the later socket connect share one `createGuest` call.
  *
- * `StreamTokenManager` wraps this provider in a `StreamSingleFlightProcessor`, so concurrent
- * callers share the same in-flight request. No additional deduplication is needed here (unlike
- * the legacy `guestUserJob: Deferred<Unit>` synchronization layer that this replaces).
+ * Concurrent [loadToken] callers share one in-flight `createGuest`. `StreamTokenManager` also
+ * single-flights its own loads; this provider still coalesces because guest setup and REST
+ * waits can call [loadToken] before the socket connects.
  */
 internal class GuestStreamTokenProvider(
     private val api: ProductvideoApi,
     private val initialUser: User,
     private val userRepository: WritableUserRepository,
     private val onTokenIssued: (String) -> Unit,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) : StreamTokenProvider {
 
+    private companion object {
+        @OptIn(ExperimentalEncodingApi::class)
+        fun jwtExpiryMs(token: String): Long? {
+            val payload = token.split('.').getOrNull(1) ?: return null
+            val decoded = runCatching {
+                Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL)
+                    .decode(payload)
+                    .decodeToString()
+            }.getOrNull() ?: return null
+            val expSeconds = EXP_CLAIM.find(decoded)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            return expSeconds?.times(1_000L)
+        }
+
+        val EXP_CLAIM = Regex("\"exp\"\\s*:\\s*(\\d+)")
+    }
+
+    private val mutex = Mutex()
+    private var inFlight: CompletableDeferred<StreamToken>? = null
+
+    @Volatile
+    private var cachedToken: StreamToken? = null
+
     override suspend fun loadToken(userId: StreamUserId): StreamToken {
+        cachedUnexpiredToken()?.let { return it }
+
+        val (deferred, owner) = mutex.withLock {
+            cachedUnexpiredToken()?.let { return it }
+            inFlight?.let { existing ->
+                return@withLock existing to false
+            }
+            CompletableDeferred<StreamToken>().also { created ->
+                inFlight = created
+            } to true
+        }
+
+        if (!owner) {
+            return deferred.await()
+        }
+
+        return try {
+            val token = createGuestToken()
+            deferred.complete(token)
+            token
+        } catch (cancelled: CancellationException) {
+            deferred.completeExceptionally(cancelled)
+            throw cancelled
+        } catch (error: Throwable) {
+            deferred.completeExceptionally(error)
+            throw error
+        } finally {
+            mutex.withLock {
+                if (inFlight === deferred) {
+                    inFlight = null
+                }
+            }
+        }
+    }
+
+    private suspend fun createGuestToken(): StreamToken {
         val response = api.createGuest(
             createGuestRequest = CreateGuestRequest(
                 user = UserRequest(
@@ -79,7 +145,17 @@ internal class GuestStreamTokenProvider(
         userRepository.setUser(adoptServerUser(response.user.toUser()))
         // Sync the JWT into the legacy REST auth path before core proceeds to WS auth.
         onTokenIssued(response.accessToken)
-        return StreamToken.fromString(response.accessToken)
+        val token = StreamToken.fromString(response.accessToken)
+        mutex.withLock {
+            cachedToken = token
+        }
+        return token
+    }
+
+    private fun cachedUnexpiredToken(): StreamToken? {
+        val token = cachedToken ?: return null
+        val expiresAtMs = jwtExpiryMs(token.rawValue) ?: return null
+        return token.takeIf { expiresAtMs > clockMs() }
     }
 
     /**

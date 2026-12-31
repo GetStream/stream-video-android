@@ -650,6 +650,26 @@ internal class StreamVideoClient internal constructor(
         return streamNotificationManager.deleteDevice(device)
     }
 
+    /**
+     * Starts guest token setup through [tokenProvider] and stores the work in [guestUserJob].
+     *
+     * The builder calls this for guest users so [createDevice], [registerPushDevice], [apiCall]
+     * and join wait until the guest JWT is on the REST auth path.
+     */
+    internal fun startGuestUserSetup() {
+        if (guestUserJob != null) return
+        guestUserJob = scope.async {
+            val loadedToken = tokenProvider.loadToken(StreamUserId.fromString(user.id)).rawValue
+            if (loadedToken.isBlank()) {
+                throw IllegalStateException("Failed to create guest user")
+            }
+            tokenRepository.updateToken(loadedToken)
+            token = loadedToken
+            coordinatorConnectionModule.updateAuthType("jwt")
+            coordinatorConnectionModule.updateToken(loadedToken)
+        }
+    }
+
     // TODO : Check if we need this block in v2
     fun setupGuestUser(user: User) {
         coordinatorConnectionModule.updateToken("")
