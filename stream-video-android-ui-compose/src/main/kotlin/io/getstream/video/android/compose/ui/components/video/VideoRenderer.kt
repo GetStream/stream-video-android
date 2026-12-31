@@ -156,13 +156,15 @@ public fun VideoRenderer(
                 key(mediaTrack?.streamId) {
                     var view: VideoTextureViewRenderer? by remember { mutableStateOf(null) }
 
-                    if (videoRendererConfig.updateVisibility) {
-                        DisposableEffect(call, video) {
+                    DisposableEffect(call, video) {
+                        if (videoRendererConfig.updateVisibility) {
                             // inform the call that we want to render this video track. (this will trigger a subscription to the track)
                             call.setVisibility(sessionId, trackType, true, viewportId)
+                        }
 
-                            onDispose {
-                                cleanTrack(view, mediaTrack)
+                        onDispose {
+                            cleanTrack(view, mediaTrack)
+                            if (videoRendererConfig.updateVisibility) {
                                 // inform the call that we no longer want to render this video track
                                 call.setVisibility(sessionId, trackType, false, viewportId)
                             }
@@ -279,7 +281,7 @@ private fun cleanTrack(
     view: VideoTextureViewRenderer?,
     mediaTrack: MediaTrack?,
 ) {
-    if (view != null && mediaTrack is VideoTrack) {
+    if (view != null && mediaTrack is VideoTrack && !mediaTrack.video.isDisposed) {
         try {
             mediaTrack.video.removeSink(view)
         } catch (e: Exception) {

@@ -47,7 +47,7 @@ public class VideoRendererView : VideoTextureViewRenderer {
     /**
      * The video track that should be drawn.
      */
-    private val video: ParticipantState.Media? = null
+    private var video: ParticipantState.Media? = null
 
     private val viewportId = UUID.randomUUID().toString()
 
@@ -69,8 +69,13 @@ public class VideoRendererView : VideoTextureViewRenderer {
      * Set the video track with [ParticipantState.Media] for the given [streamCallId].
      */
     public fun setVideo(streamCallId: StreamCallId, video: ParticipantState.Media?) {
-        if (video == null || !video.enabled) return
+        if (video == null || !video.enabled) {
+            cleanTrack()
+            this.video = null
+            return
+        }
 
+        this.video = video
         this.cid = streamCallId
         val mediaTrack = video.track
         val sessionId = video.sessionId
@@ -113,14 +118,15 @@ public class VideoRendererView : VideoTextureViewRenderer {
 
     private fun cleanTrack() {
         val track = video?.track
-        if (track is VideoTrack) {
+        if (track is VideoTrack && !track.video.isDisposed) {
             track.video.removeSink(this)
         }
 
         val streamCallId = this.cid
-        if (streamCallId != null && video != null) {
-            val sessionId = video.sessionId
-            val trackType = video.type
+        val currentVideo = video
+        if (streamCallId != null && currentVideo != null) {
+            val sessionId = currentVideo.sessionId
+            val trackType = currentVideo.type
 
             // inform the call that we no longer want to render this video track
             val call = StreamVideo.instance().call(type = streamCallId.type, id = streamCallId.id)

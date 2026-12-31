@@ -39,11 +39,20 @@ public class ParticipantItemView : VideoTextureViewRenderer {
     }
 
     public fun cleanUp() {
-        this.track?.removeSink(this)
+        this.track?.let { current ->
+            if (!current.isDisposed) {
+                current.removeSink(this)
+            }
+        }
         this.track = null
     }
 
     public fun initialize(call: Call, streamId: String, onRender: (View) -> Unit = {}) {
         this.isInitialized = true
+    }
+
+    override fun onDetachedFromWindow() {
+        cleanUp()
+        super.onDetachedFromWindow()
     }
 }

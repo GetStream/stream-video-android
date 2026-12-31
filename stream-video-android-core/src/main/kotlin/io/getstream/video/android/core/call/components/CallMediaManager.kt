@@ -205,13 +205,6 @@ internal class CallMediaManager(
         val previous = _peerConnectionFactory
         // Next access to peerConnectionFactory will recreate it with current profile
         _peerConnectionFactory = null
-        if (previous?.hasAudioProcessingAttached() == true) {
-            // The shared audio processor is torn down when the native factory holding it is
-            // released, which would leave the client without one for every later call. Dropping
-            // the factory instead leaks it, the same way a factory is dropped on call cleanup.
-            logger.i { "Keeping the previous factory alive: it holds the shared audio processor" }
-            return
-        }
         previous?.dispose()
     }
 
@@ -400,9 +393,8 @@ internal class CallMediaManager(
      * Flips the wanted audio-processing state, applying it if a factory exists.
      *
      * Goes through [setAudioProcessingEnabled] rather than the factory so a toggle before joining
-     * cannot build one: a factory created there captures the pre-join audio bitrate profile, and
-     * one holding the shared processor is kept rather than released, so the profile would be
-     * pinned for the rest of the call.
+     * cannot build one: a factory created there captures the pre-join audio bitrate profile and
+     * would need to be rebuilt once join supplies the call's settings.
      */
     fun toggleAudioProcessing(): Boolean {
         setAudioProcessingEnabled(!desiredAudioProcessingEnabled)
@@ -470,5 +462,18 @@ internal class CallMediaManager(
         } else {
             mediaManager.cleanup(releaseAudioRouting = false)
         }
+        // After tracks, the capturer, and the peer connections. The factory's threads, audio
+        // device, and codec factories are freed here. The shared audio processor is not: the
+        // WebRTC binding keeps its own reference, so a later factory still finds it.
+        disposePeerConnectionFactory()
+    }
+
+    private fun disposePeerConnectionFactory() {
+        val factory = _peerConnectionFactory ?: return
+        _peerConnectionFactory = null
+        logger.i {
+            "[disposePeerConnectionFactory] disposing factory, krispAttached=${factory.hasAudioProcessingAttached()}"
+        }
+        factory.dispose()
     }
 }
