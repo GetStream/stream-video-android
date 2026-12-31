@@ -35,6 +35,7 @@ public object Serializer {
         .add(io.getstream.android.video.api.generated.models.CallRecordingStartedEvent.RecordingType.RecordingTypeAdapter())
         .add(io.getstream.android.video.api.generated.models.CallRecordingStoppedEvent.RecordingType.RecordingTypeAdapter())
         .add(io.getstream.android.video.api.generated.models.CreateDeviceRequest.PushProvider.PushProviderAdapter())
+        .add(io.getstream.android.video.api.generated.models.CreateDeviceRequest.IdType.IdTypeAdapter())
         .add(io.getstream.android.video.api.generated.models.EncryptionSettingsRequest.Mode.ModeAdapter())
         .add(io.getstream.android.video.api.generated.models.EncryptionSettingsResponse.Mode.ModeAdapter())
         .add(io.getstream.android.video.api.generated.models.FrameRecordingSettingsRequest.Mode.ModeAdapter())

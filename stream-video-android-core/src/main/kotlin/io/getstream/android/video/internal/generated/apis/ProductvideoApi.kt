@@ -122,6 +122,17 @@ public interface ProductvideoApi {
     
     /**
      * Accept Call
+     *
+     */
+    @POST("/video/call/{type}/{id}/accept")
+    public suspend fun acceptCall(
+        @Path("type") type: String,
+        @Path("id") id: String,
+        @Body acceptCallRequest: io.getstream.android.video.api.generated.models.AcceptCallRequest
+    ): io.getstream.android.video.api.generated.models.AcceptCallResponse
+
+    /**
+     * Accept Call
      * 
      */
     @POST("/video/call/{type}/{id}/accept")

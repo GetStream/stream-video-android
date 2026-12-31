@@ -107,7 +107,13 @@ class LoginViewModel @Inject constructor(
                         custom = mapOf("email" to authData.userId),
                     )
                     // Store the data in the demo app
-                    dataStore.updateUser(user)
+                    StreamVideoInitHelper.cacheCredentials(
+                        dataStore = dataStore,
+                        user = user,
+                        apiKey = authData.apiKey,
+                        token = authData.token,
+                        environment = it.env,
+                    )
                     // Init the Video SDK with the data
                     StreamVideoInitHelper.loadSdk(dataStore)
                     flowOf(LoginUiState.SignInComplete(authData))
@@ -134,7 +140,13 @@ class LoginViewModel @Inject constructor(
                         StreamService.TOKEN_EXPIRY_TIME,
                     )
                     // Store the data in the demo app
-                    dataStore.updateUser(user)
+                    StreamVideoInitHelper.cacheCredentials(
+                        dataStore = dataStore,
+                        user = user,
+                        apiKey = authData.apiKey,
+                        token = authData.token,
+                        environment = it.env,
+                    )
                     // Init the Video SDK with the data
                     StreamVideoInitHelper.loadSdk(dataStore)
                     flowOf(LoginUiState.SignInComplete(authData))

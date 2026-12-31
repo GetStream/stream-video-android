@@ -47,6 +47,7 @@ import io.getstream.android.video.api.generated.models.UpdateCallRequest
 import io.getstream.android.video.api.generated.models.UpdateCallResponse
 import io.getstream.android.video.api.generated.models.UpdateUserPermissionsResponse
 import io.getstream.log.taggedLogger
+import io.getstream.result.Error
 import io.getstream.result.Result
 import io.getstream.video.android.core.CallState
 import io.getstream.video.android.core.CreateCallOptions
@@ -84,6 +85,12 @@ internal class CallApiClient(
     // Used when a caller omits [e2ee] — rejoin and migrate. First join passes the flag
     // itself. The manager lives on Call and is attached after this client is built.
     private val e2eeRequested: () -> Boolean = { false },
+    // Leave detaches the registry before the call job is cancelled. A create(ring=true)
+    // response that lands in that window must not re-register the outgoing ring.
+    private val hasLeaveStarted: () -> Boolean = { false },
+    // Create's post-response writes do not suspend, so cancelling the call job cannot
+    // stop them. The lock keeps leave from landing between the leave check and those writes.
+    private val withLeaveLock: (() -> Unit) -> Unit = { it() },
 ) {
     private val logger by taggedLogger("Call:ApiClient:$type:$id")
 
@@ -135,6 +142,7 @@ internal class CallApiClient(
             e2ee = requestE2ee,
             playbackCapabilities = playbackCapabilities,
             unifiedSessionId = sessionManager.unifiedSessionId,
+            ringId = knownRingId(),
         )
         result.onSuccess {
             callAnalytics.joinAnalytics.onJoinRequestSuccess(
@@ -193,21 +201,39 @@ internal class CallApiClient(
             )
         }
 
+        var shouldAwaitOutgoingTelecom = false
         response.onSuccess {
-            // Ordering matters: updateFromResponse reads the client's ringing call, so this
-            // call has to occupy that slot before the update and join the registry after it.
-            if (ring) {
-                callRegistry.markRinging()
-            }
-            state.updateFromResponse(it)
-            if (ring) {
-                callRegistry.registerOutgoingRing()
+            withLeaveLock {
+                if (hasLeaveStarted()) {
+                    logger.w {
+                        "[create] Leave already started — skipping create state and ring registration"
+                    }
+                    return@withLeaveLock
+                }
+                // Ordering matters: updateFromResponse reads the client's ringing call, so this
+                // call has to occupy that slot before the update and join the registry after it.
+                if (ring) {
+                    callRegistry.markRinging()
+                }
+                state.updateFromResponse(it)
+                // updateFromResponse can leave() synchronously when the session is already
+                // rejected. The leave lock is reentrant, so re-check before ringing again.
+                if (ring && !hasLeaveStarted()) {
+                    callRegistry.registerOutgoingRing()
+                    shouldAwaitOutgoingTelecom = true
+                }
             }
         }
-        if (ring && response is Result.Success) {
+        if (shouldAwaitOutgoingTelecom && !hasLeaveStarted()) {
             callRegistry.awaitOutgoingTelecomRegistration()
         }
-        return response
+        // A rejected-session response can leave() inside updateFromResponse. Returning the
+        // HTTP success would race cleanup cancelling the call job, so pin Failure instead.
+        return if (hasLeaveStarted()) {
+            Result.Failure(Error.GenericError("Call was left before create finished"))
+        } else {
+            response
+        }
     }
 
     suspend fun update(
@@ -428,6 +454,7 @@ internal class CallApiClient(
     suspend fun ring(ringCallRequest: RingCallRequest): Result<RingCallResponse> {
         logger.d { "[ring] #ringing ringCallRequest: $ringCallRequest" }
         return clientImpl.ring(type, id, ringCallRequest)
+            .onSuccess { state.updateFromResponse(it) }
     }
 
     suspend fun notify(): Result<GetCallResponse> {
@@ -437,16 +464,34 @@ internal class CallApiClient(
 
     suspend fun accept(): Result<AcceptCallResponse> {
         logger.d { "[accept] #ringing; no args, call_id:$id" }
-        state.acceptedOnThisDevice = true
-
-        callRegistry.markAccepted()
-        return clientImpl.accept(type, id)
+        var leaveBlocked = false
+        withLeaveLock {
+            if (hasLeaveStarted()) {
+                logger.w { "[accept] Leave already started — skipping accept state" }
+                leaveBlocked = true
+                return@withLeaveLock
+            }
+            state.acceptedOnThisDevice = true
+            callRegistry.markAccepted()
+        }
+        if (leaveBlocked) {
+            return Result.Failure(Error.GenericError("Call was left before accept finished"))
+        }
+        val response = clientImpl.accept(type, id, ringId = knownRingId())
+        return if (hasLeaveStarted()) {
+            Result.Failure(Error.GenericError("Call was left before accept finished"))
+        } else {
+            response
+        }
     }
 
     suspend fun reject(reason: RejectReason? = null): Result<RejectCallResponse> {
         logger.d { "[reject] #ringing; rejectReason: $reason, call_id:$id" }
-        return clientImpl.reject(type, id, reason)
+        return clientImpl.reject(type, id, reason, ringId = knownRingId())
     }
+
+    /** The ring id to send back, or null so the request stays as it was without one. */
+    private fun knownRingId(): String? = state.ringId()?.takeIf { it.isNotBlank() }
 
     fun collectUserFeedback(
         rating: Int,

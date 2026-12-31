@@ -20,7 +20,9 @@ import android.content.Context
 import android.net.ConnectivityManager
 import io.getstream.android.core.api.StreamClient
 import io.getstream.android.core.api.authentication.StreamTokenProvider
+import io.getstream.android.core.api.model.connection.StreamConnectionState
 import io.getstream.android.core.api.model.value.StreamToken
+import io.getstream.android.core.api.subscribe.StreamSubscription
 import io.getstream.video.android.core.socket.coordinator.v2.AnonymousStreamTokenProvider
 import io.getstream.video.android.core.socket.coordinator.v2.GuestStreamTokenProvider
 import io.getstream.video.android.model.User
@@ -28,6 +30,7 @@ import io.getstream.video.android.model.UserType
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -87,6 +90,29 @@ internal class StreamVideoBuilderDispatchTest {
         assertTrue(
             capturedProvider is GuestStreamTokenProvider,
             "Expected GuestStreamTokenProvider, got: ${capturedProvider?.javaClass}",
+        )
+    }
+
+    @Test
+    fun `Guest path starts guest user setup so device registration can wait`() {
+        val builder = builderFor(
+            user = User(id = "guest-1", type = UserType.Guest),
+            token = "",
+        )
+        builder.streamClientFactory = {
+            mockk<StreamClient>(relaxed = true).also { streamClient ->
+                every {
+                    streamClient.subscribe(any())
+                } returns Result.success(mockk<StreamSubscription>(relaxed = true))
+                every { streamClient.connectionState } returns MutableStateFlow(StreamConnectionState.Idle)
+            }
+        }
+        builder.build()
+
+        val client = StreamVideo.instance() as StreamVideoClient
+        assertTrue(
+            client.guestUserJob != null,
+            "guest builder must start guestUserJob so createDevice waits for the guest token",
         )
     }
 

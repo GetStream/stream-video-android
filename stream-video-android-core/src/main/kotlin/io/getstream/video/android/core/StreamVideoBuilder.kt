@@ -417,6 +417,12 @@ public class StreamVideoBuilder @JvmOverloads constructor(
         // exists. Bound before the connect launch below, so no token load can race the binding.
         guestUserAdoptionSink.bind { adoptedUser -> client.state.updateUser(adoptedUser) }
 
+        // Guest JWT is loaded through GuestStreamTokenProvider. Start that load now so
+        // guestUserJob is set before registerPushDevice() and createDevice() wait on it.
+        if (user.type == UserType.Guest) {
+            client.startGuestUserSetup()
+        }
+
         // Auto-register push and open the coordinator WS for any user with an
         // identity. Anonymous users don't have one, so neither path applies.
         // Guest setup runs asynchronously inside StreamVideoClient — both
