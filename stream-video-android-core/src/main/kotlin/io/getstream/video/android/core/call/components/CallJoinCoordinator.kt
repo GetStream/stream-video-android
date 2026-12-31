@@ -497,6 +497,7 @@ internal class CallJoinCoordinator(
         // factory, coordinator request) must stay visible to the checks below, not be reset.
         if (resetLeaveGuard) {
             lifecycle.resetLeaveGuard()
+            media.prepareForReuse()
         }
         pendingDeferredMediaInit.set(false)
 

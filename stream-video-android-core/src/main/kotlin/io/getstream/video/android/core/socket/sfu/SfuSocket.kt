@@ -304,6 +304,20 @@ internal open class SfuSocket(
         logger.d { "[disconnect] no args" }
         connectionConf = null
         sfuSocketStateService.onRequiredDisconnect()
+        // The state observer runs on [userScope] and does not complete on its own. Cancel it
+        // here so a left call cannot keep the socket, health monitor, and Call reachable.
+        streamWebSocket?.close(
+            "SfuSocket.disconnect",
+            DISPOSE_SOCKET_RECONNECT,
+            DISPOSE_SOCKET_REASON,
+        )
+        healthMonitor.stop()
+        disposeObservers()
+        cancelJoinResponseTimeout()
+        socketListenerJob?.cancel()
+        socketListenerJob = null
+        socketStateObserverJob?.cancel()
+        socketStateObserverJob = null
     }
 
     private suspend fun handleEvent(sfuEvent: SfuDataEvent) {
